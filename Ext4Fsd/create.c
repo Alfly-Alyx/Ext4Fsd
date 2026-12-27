@@ -613,6 +613,11 @@ Ext2ScanDir (
         }
 
         bh = ext3_find_entry(IrpContext, de, &dir_entry);
+        if (!dir_entry && Ext2SplitSurrogates(Vcb, de)) {
+            if (bh)
+                __brelse(bh);
+            bh = ext3_find_entry(IrpContext, de, &dir_entry);
+        }
         if (dir_entry) {
             Status = STATUS_SUCCESS;
             *Inode = dir_entry->inode;

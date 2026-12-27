@@ -2921,6 +2921,12 @@ Ext2UnicodeToOEM (
     IN PUNICODE_STRING  Unicode
 );
 
+BOOLEAN
+Ext2SplitSurrogates(
+    IN PEXT2_VCB         Vcb,
+    IN OUT struct dentry *de
+);
+
 VOID
 Ext2Sleep(ULONG ms);
 

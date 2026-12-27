@@ -1052,6 +1052,8 @@ extern struct nls_table *load_nls(char *);
 extern void unload_nls(struct nls_table *);
 extern struct nls_table *load_nls_default(void);
 
+extern int utf8_mbtouc(long *, const __u8 *, int);
+extern int utf8_uctomb(__u8 *, long, int);
 extern int utf8_mbtowc(wchar_t *, const __u8 *, int);
 extern int utf8_mbstowcs(wchar_t *, const __u8 *, int);
 extern int utf8_wctomb(__u8 *, wchar_t, int);
