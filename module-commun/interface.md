@@ -147,13 +147,14 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 
 ## 5. Transition d'Ext4Fsd
 
-La [PR 120](https://github.com/bobranten/Ext4Fsd/pull/120) (pas encore fusionnée) installe `uext.dll` sous le nom `uraw.dll`, l'écrase et le supprime sans regarder à qui il est. Un correctif de l'installateur est en préparation (commit `b6243db`, branche `ci/uraw-test` du fork) : Ext4Fsd ne touche `uraw.dll` que s'il est identique à son `uext4.dll`.
+La [PR 120](https://github.com/bobranten/Ext4Fsd/pull/120) (pas encore fusionnée) installe `uext.dll` sous le nom `uraw.dll`, l'écrase et le supprime sans regarder à qui il est. Un correctif de l'installateur est prêt, pas encore dans la PR (commit `b6243db`, branche `fix/keep-foreign-uraw` du fork) : Ext4Fsd ne touche `uraw.dll` que s'il est identique, octet pour octet, à son `uext4.dll`. Essayé sous Windows Server 2022 avec de faux fichiers de driver.
 
 1. **D'abord** ce correctif : un `uraw.dll` de VolFormat n'est plus écrasé ni supprimé.
 2. **Puis** Ext4Fsd écrit toujours sa clé, sans effet tant que VolFormat n'a pas `Checkers` :
    `Checkers\ext2/ext3/ext4`, `Library` = `C:\Windows\System32\uext4.dll`, `Signatures` = ligne de la partie 3. `uext.dll` ne change pas : son `ChkdskEx` respecte déjà les règles de la partie 2. Il a besoin de `System32\e2fsck.exe`.
-3. VolFormat remplace un `uraw.dll` dont `ProductName` est `Ext2Fsd` et `InternalName` est `uext` **seulement si** une clé `Checkers` pointe vers `uext4.dll` ; sinon ext perdrait `chkdsk`.
-4. Plus tard, quand Ext4Fsd installe un VolFormat qui a `uraw.dll`, il cesse d'installer le sien.
+3. VolFormat reconnaît le `uraw.dll` d'Ext4Fsd de la même façon (identique à `System32\uext4.dll`) et le remplace **seulement si** une clé `Checkers` pointe vers `uext4.dll` ; sinon ext perdrait `chkdsk`.
+4. Si VolFormat a remplacé ce fichier, il le remet à sa désinstallation, en copiant `uext4.dll` (s'il existe encore) sous le nom `uraw.dll`. Sinon il faudrait réinstaller Ext4Fsd pour retrouver `chkdsk`.
+5. Plus tard, quand Ext4Fsd installe un VolFormat qui a `uraw.dll`, il cesse d'installer le sien.
 
 Tant que l'étape 1 n'est pas dans la version installée d'Ext4Fsd, l'installer ou le désinstaller après VolFormat casse le module commun.
 
