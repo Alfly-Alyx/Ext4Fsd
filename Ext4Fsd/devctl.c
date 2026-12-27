@@ -87,7 +87,12 @@ Ext2DeviceControlNormal (IN PEXT2_IRP_CONTEXT IrpContext)
         Irp = IrpContext->Irp;
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
-        Vcb = (PEXT2_VCB) IrpSp->FileObject->FsContext;
+        if (IrpSp->FileObject != NULL) {
+            Vcb = (PEXT2_VCB) IrpSp->FileObject->FsContext;
+        } else {
+            /* sent by another driver with IoBuildDeviceIoControlRequest */
+            Vcb = (PEXT2_VCB) DeviceObject->DeviceExtension;
+        }
 
         if (!((Vcb) && (Vcb->Identifier.Type == EXT2VCB) &&
                 (Vcb->Identifier.Size == sizeof(EXT2_VCB)))) {

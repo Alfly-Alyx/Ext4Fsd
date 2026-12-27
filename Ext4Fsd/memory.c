@@ -98,8 +98,11 @@ Ext2AllocateIrpContext (IN PDEVICE_OBJECT   DeviceObject,
             SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
         }
 
-    } else if (IoIsOperationSynchronous(Irp)) {
+    } else if (IrpContext->FileObject == NULL ||
+               IoIsOperationSynchronous(Irp)) {
 
+        /* IoIsOperationSynchronous needs a file object, but a driver can
+           send us a request without one */
         SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
     }
 
