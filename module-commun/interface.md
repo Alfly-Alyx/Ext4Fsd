@@ -4,7 +4,7 @@ But : que `chkdsk X:` de Windows vérifie et répare aussi les disques XFS, APFS
 
 Complété le 2026-12-27 avec un essai du vrai `chkdsk` (version 10.0.20348.5499).
 
-Rien n'est encore codé. La partie 1 décrit ce qui a été constaté. Les parties 2 à 6 sont une proposition.
+Le module est en cours d'écriture dans la branche [`chkdsk`](https://github.com/Alfly-Alyx/VolFormat/tree/chkdsk) de VolFormat, dont `sdk/volchk.h` et `chkdsk/signature.h` font foi pour l'interface. La partie 1 décrit ce qui a été constaté. Les parties 2 à 6 sont la proposition d'origine, tenue à jour.
 
 ## 1. Ce que fait chkdsk
 
@@ -114,18 +114,21 @@ Ce sont les codes de sortie documentés de `chkdsk` (0 à 3). État actuel : `ue
 
 ## 3. Reconnaissance du disque
 
-`Signatures` contient une ou plusieurs possibilités séparées par des espaces. Une possibilité est faite d'un ou plusieurs `position:octets` reliés par `+`, qui doivent tous correspondre. Position en décimal depuis le début du volume, octets en hexadécimal.
+`Signatures` contient une ou plusieurs possibilités séparées par des espaces. Une possibilité est faite d'une ou plusieurs conditions reliées par `+`, toutes nécessaires : `position:octets` (le volume a ces octets) ou `position!octets` (il ne les a pas). Position en décimal depuis le début du volume, octets en hexadécimal.
 
 | Système | `Signatures` |
 |---|---|
 | ext2/3/4 | `1080:53EF+1100:00000000 1080:53EF+1100:01000000` |
 | XFS | `0:58465342` |
 | APFS | `32:4E585342` |
-| HFS+, HFSX, HFS+ dans une enveloppe HFS | `1024:482B0004 1024:48580005 1024:4244+1148:482B` |
+| HFS+, HFSX, ou l'un d'eux dans une enveloppe HFS | `1024:482B0004 1024:48580005 1024:4244+1148:482B 1024:4244+1148:4858` |
+| HFS | `1024:4244+1148!482B+1148!4858` |
 | FATX, XTAF (Xbox 360) | `0:46415458 0:58544146` |
-| ReiserFS | `65588:5265497345724673 65588:526549734572324673 65588:526549734572334673 8244:5265497345724673 8212:5265497345724673` |
+| ReiserFS | `65588:5265497345724673 65588:526549734572324673 65588:526549734572334673` |
 
-Positions d'ext, XFS, APFS, HFS+ (sauf son numéro de version) et ReiserFS relevées dans libblkid (util-linux 2.40). Chaque projet doit confirmer sa ligne, surtout FATX et les versions de HFS+, écrits de mémoire. ReiserFS a deux emplacements du superbloc (64 Kio, et 8 Kio pour l'ancien format) : plusieurs possibilités suffisent. Une signature ne sert qu'au tri ; la DLL garde le dernier mot, et peut donc faire un contrôle plus complexe.
+Positions d'ext, XFS, APFS, HFS, HFS+ et ReiserFS relevées dans libblkid (util-linux 2.40), qui accepte aussi `HX` (4858) dans une enveloppe HFS. Lignes FATX et HFS+ confirmées par leurs projets, sauf la variante `HX` dans une enveloppe, ajoutée ensuite.
+
+N'inscrire que ce que la DLL accepte vraiment. ReiserFS a aussi un ancien emplacement à 8 Kio (`8244:5265497345724673 8212:5265497345724673`) : à ajouter seulement si la DLL du driver le lit. Une signature ne sert qu'au tri ; la DLL garde le dernier mot, et peut donc faire un contrôle plus complexe.
 
 Règles de sûreté :
 
@@ -173,16 +176,24 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 
 ## 5. Transition d'Ext4Fsd
 
-La [PR 120](https://github.com/bobranten/Ext4Fsd/pull/120) (pas encore fusionnée) installe `uext.dll` sous le nom `uraw.dll`, l'écrase et le supprime sans regarder à qui il est. Un correctif de l'installateur est prêt, pas encore dans la PR (commit `b6243db`, branche `fix/keep-foreign-uraw` du fork) : Ext4Fsd ne touche `uraw.dll` que s'il est identique, octet pour octet, à son `uext4.dll`. Essayé sous Windows Server 2022 avec de faux fichiers de driver.
+**VolFormat peut être publié avec `uraw.dll` sans attendre la fusion de la [PR 120](https://github.com/bobranten/Ext4Fsd/pull/120).** Vérifié le 2026-12-27 :
 
-1. **D'abord** ce correctif : un `uraw.dll` de VolFormat n'est plus écrasé ni supprimé.
-2. **Puis** Ext4Fsd écrit toujours sa clé, sans effet tant que VolFormat n'a pas `Checkers` :
-   `Checkers\ext2/ext3/ext4`, `Library` = `C:\Windows\System32\uext4.dll`, `Signatures` = ligne de la partie 3. `uext.dll` ne change pas : son `ChkdskEx` respecte déjà les règles de la partie 2. Il a besoin de `System32\e2fsck.exe`.
-3. VolFormat reconnaît le `uraw.dll` d'Ext4Fsd de la même façon (identique à `System32\uext4.dll`) et le remplace **seulement si** une clé `Checkers` pointe vers `uext4.dll` ; sinon ext perdrait `chkdsk`.
-4. Si VolFormat a remplacé ce fichier, il le remet à sa désinstallation, en copiant `uext4.dll` (s'il existe encore) sous le nom `uraw.dll`. Sinon il faudrait réinstaller Ext4Fsd pour retrouver `chkdsk`.
-5. Plus tard, quand Ext4Fsd installe un VolFormat qui a `uraw.dll`, il cesse d'installer le sien.
+- La version publiée 0.71 (la dernière) n'installe ni ne supprime de `uraw.dll` : contenu de `Ext2Fsd-0.71-setup.exe` listé, et aucune mention de `uraw` ni de `uext` dans la branche `master` de Bo.
+- Seule la PR 120 ajoute un `uraw.dll` (une copie de `uext.dll`). Sa tête actuelle, `b6243db`, contient déjà la protection : Ext4Fsd n'écrase et ne supprime `uraw.dll` que s'il est identique, octet pour octet, au `uext4.dll` installé avec lui. Si elle est fusionnée telle quelle, elle ne casse donc pas le module commun.
+- Les premiers états de la PR 120, sans cette protection, n'ont jamais été publiés dans une version.
 
-Tant que l'étape 1 n'est pas dans la version installée d'Ext4Fsd, l'installer ou le désinstaller après VolFormat casse le module commun.
+Sans la PR 120, `uext.dll` et `e2fsck.exe` ne sont pas installés : le module sert alors aux autres drivers, et `chkdsk` reste sans effet sur ext.
+
+**Si la PR 120 est fusionnée**, l'ordre d'installation compte :
+
+| Cas | Conduite |
+|---|---|
+| Ext4Fsd d'abord, puis VolFormat | `uraw.dll` est identique à `System32\uext4.dll`. VolFormat écrit lui-même la clé `Checkers\ext2/ext3/ext4` (`Library` = `C:\Windows\System32\uext4.dll`, `Signatures` = ligne de la partie 3) si elle manque, **puis** remplace `uraw.dll`. Sans cette clé, ext perdrait `chkdsk`. |
+| VolFormat d'abord, puis Ext4Fsd | Ext4Fsd garde le `uraw.dll` commun, mais n'écrit pas encore de clé : `chkdsk` ne traite pas ext. Un ajout à l'installateur d'Ext4Fsd est à prévoir ; en attendant, réinstaller VolFormat suffit. |
+| VolFormat désinstallé | Si `uext4.dll` existe encore, VolFormat le recopie sous le nom `uraw.dll`. Sinon il faudrait réinstaller Ext4Fsd pour retrouver `chkdsk`. |
+| Ext4Fsd désinstallé | La clé écrite par VolFormat peut rester. Sans danger : la DLL n'existe plus, `uraw.dll` l'annonce et rend 3. |
+
+`uext.dll` ne change pas : son `ChkdskEx` respecte déjà les règles de la partie 2.
 
 ## 6. Place pour defrag
 
