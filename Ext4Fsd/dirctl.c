@@ -465,9 +465,9 @@ static int Ext2FillEntry(void *context, const char *name, int namlen,
     Oem.Length = namlen & 0xFF;
     Oem.MaximumLength = Oem.Length;
 
-    /* skip . and .. */
-    if ((Oem.Length == 1 && name[0] == '.') || (Oem.Length == 2 &&
-            name[0] == '.' && name[1] == '.' )) {
+    /* only the root directory has no . and .. entries on Windows */
+    if (IsMcbRoot(Fcb->Mcb) && ((Oem.Length == 1 && name[0] == '.') ||
+            (Oem.Length == 2 && name[0] == '.' && name[1] == '.'))) {
         goto errorout;
     }
 
@@ -871,9 +871,9 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
                 goto ProcessNextEntry;
             }
 
-            /* skip . and .. */
-            if ((pDir->name_len == 1 && pDir->name[0] == '.') ||
-                    (pDir->name_len == 2 && pDir->name[0] == '.' && pDir->name[1] == '.' )) {
+            /* only the root directory has no . and .. entries on Windows */
+            if (IsMcbRoot(Mcb) && ((pDir->name_len == 1 && pDir->name[0] == '.') ||
+                    (pDir->name_len == 2 && pDir->name[0] == '.' && pDir->name[1] == '.'))) {
                 goto ProcessNextEntry;
             }
 

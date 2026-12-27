@@ -393,7 +393,13 @@ Finish:
 static __s32 ext4_xattr_inode_space(struct ext4_xattr_ref *xattr_ref)
 {
 	int inode_size = xattr_ref->fs->InodeSize;
-	int size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
+	int size_rem;
+
+	/* an inode of 128 bytes has no i_extra_isize and no room for attributes */
+	if (inode_size <= EXT4_GOOD_OLD_INODE_SIZE)
+		return 0;
+
+	size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
 			    xattr_ref->OnDiskInode->i_extra_isize;
 	return size_rem;
 }
@@ -876,6 +882,9 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 				xattr_ref->inode_ref->Inode.i_file_acl = 0;
 
 				xattr_ref->IsOnDiskInodeDirty = TRUE;
+				ext4_xattr_block_csum_set(
+					&xattr_ref->inode_ref->Inode,
+					xattr_ref->block_bh);
 				extents_mark_buffer_dirty(xattr_ref->block_bh);
 			}
 		}
@@ -922,8 +931,8 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 	if (block_modified) {
 		ext4_xattr_rehash(block_header,
 				  EXT4_XATTR_BFIRST(xattr_ref->block_bh));
-		/*ext4_xattr_block_csum_set(inode,
-					      xattr_ref->block_bh);*/
+		ext4_xattr_block_csum_set(&xattr_ref->inode_ref->Inode,
+					  xattr_ref->block_bh);
 		extents_mark_buffer_dirty(xattr_ref->block_bh);
 	}
 
@@ -1135,8 +1144,6 @@ int ext4_fs_put_xattr_ref(struct ext4_xattr_ref *ref)
 	sector_t orig_file_acl = ref->inode_ref->Inode.i_file_acl;
 	ret = ext4_xattr_write_to_disk(ref);
 	if (ref->IsOnDiskInodeDirty) {
-		ASSERT(ref->fs->InodeSize > EXT4_GOOD_OLD_INODE_SIZE);
-
 		/* As we may do block allocation in ext4_xattr_write_to_disk */
 		if (ret)
 			ref->inode_ref->Inode.i_file_acl = orig_file_acl;
@@ -1144,7 +1151,7 @@ int ext4_fs_put_xattr_ref(struct ext4_xattr_ref *ref)
 		if (!ret) {
 			ret = Ext2SaveInode(ref->IrpContext, ref->fs, &ref->inode_ref->Inode)
 				? 0 : -EIO;
-			if (!ret) {
+			if (!ret && ref->fs->InodeSize > EXT4_GOOD_OLD_INODE_SIZE) {
 				ret = Ext2SaveInodeXattr(ref->IrpContext,
 						ref->fs,
 						&ref->inode_ref->Inode,

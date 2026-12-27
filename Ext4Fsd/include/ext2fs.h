@@ -1648,6 +1648,13 @@ Ext2IsEaNameValid(
 	IN OEM_STRING Name
 );
 
+struct ext4_xattr_item;
+
+BOOLEAN
+Ext2IsXattrVisible(
+	IN struct ext4_xattr_item *item
+);
+
 NTSTATUS
 Ext2SetEa(
 	IN PEXT2_IRP_CONTEXT    IrpContext
@@ -2981,6 +2988,12 @@ Ext2UnicodeToOEM (
     IN PEXT2_VCB        Vcb,
     IN OUT POEM_STRING  Oem,
     IN PUNICODE_STRING  Unicode
+);
+
+BOOLEAN
+Ext2SplitSurrogates(
+    IN PEXT2_VCB         Vcb,
+    IN OUT struct dentry *de
 );
 
 VOID
