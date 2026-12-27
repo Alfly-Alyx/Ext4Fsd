@@ -41,7 +41,7 @@ State on 27 December 2026. "Proposed" means that a pull request is open in the o
 | Ext2Mgr: letter of the DVD drive, names of the disks | In a branch: [feature/ext2mgr-disk-names](../../tree/feature/ext2mgr-disk-names) |
 | Other blue screens (0x22 and memory corruption) | In a branch: [fix/bluescreens-97-107](../../tree/fix/bluescreens-97-107) |
 | Journaling of the metadata on ext3 and ext4 | Being tested: [feature/journaling](../../tree/feature/journaling) |
-| TRIM for SSDs | In a branch: [feature/trim](../../tree/feature/trim) |
+| TRIM for SSDs | Being tested: [feature/trim](../../tree/feature/trim) |
 | Defragmentation and automatic optimization | Being tested: [feature/defrag](../../tree/feature/defrag) |
 
 ### Supported ext4 features
@@ -112,7 +112,7 @@ Autres fichiers de la version 0.71 : [fichiers signés pour une installation man
 | Ext2Mgr : lettre du lecteur DVD, noms des disques | Dans une branche : [feature/ext2mgr-disk-names](../../tree/feature/ext2mgr-disk-names) |
 | Autres écrans bleus (0x22 et corruption de mémoire) | Dans une branche : [fix/bluescreens-97-107](../../tree/fix/bluescreens-97-107) |
 | Journalisation des métadonnées en ext3 et ext4 | En cours d'essai : [feature/journaling](../../tree/feature/journaling) |
-| TRIM pour les SSD | Dans une branche : [feature/trim](../../tree/feature/trim) |
+| TRIM pour les SSD | En cours d'essai : [feature/trim](../../tree/feature/trim) |
 | Défragmentation et optimisation automatique | En cours d'essai : [feature/defrag](../../tree/feature/defrag) |
 
 ### Fonctions ext4 prises en charge
