@@ -12,6 +12,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Ext2Srv", "Ext2Srv\Ext2Srv.
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Ext4Fsd", "Ext4Fsd\Ext4Fsd.vcxproj", "{E98007B5-02C6-4C8F-BB89-E0D530991559}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Ext2Defrag", "Ext2Defrag\Ext2Defrag.vcxproj", "{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|ARM = Debug|ARM
@@ -80,6 +82,22 @@ Global
 		{E98007B5-02C6-4C8F-BB89-E0D530991559}.Release|x86.ActiveCfg = Release|Win32
 		{E98007B5-02C6-4C8F-BB89-E0D530991559}.Release|x86.Build.0 = Release|Win32
 		{E98007B5-02C6-4C8F-BB89-E0D530991559}.Release|x86.Deploy.0 = Release|Win32
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|ARM.ActiveCfg = Debug|ARM
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|ARM.Build.0 = Debug|ARM
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|ARM64.Build.0 = Debug|ARM64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|x64.ActiveCfg = Debug|x64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|x64.Build.0 = Debug|x64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|x86.ActiveCfg = Debug|Win32
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Debug|x86.Build.0 = Debug|Win32
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|ARM.ActiveCfg = Release|ARM
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|ARM.Build.0 = Release|ARM
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|ARM64.ActiveCfg = Release|ARM64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|ARM64.Build.0 = Release|ARM64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|x64.ActiveCfg = Release|x64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|x64.Build.0 = Release|x64
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|x86.ActiveCfg = Release|Win32
+		{4B0F9D1E-52C6-4E0B-9C55-7D1B7C2E8A64}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
