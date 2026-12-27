@@ -511,7 +511,9 @@ void Ext2DecodeInode(struct inode *dst, struct ext4_inode *src)
     dst->i_dtime = src->i_dtime;
     dst->i_blocks = ext3_inode_blocks(src, dst);
     memcpy(&dst->i_block[0], &src->i_block[0], sizeof(__u32) * 15);
-    if (EXT4_HAS_RO_COMPAT_FEATURE(dst->i_sb,
+    /* i_extra_isize is not part of a 128 byte inode */
+    if (EXT4_INODE_SIZE(dst->i_sb) > EXT4_GOOD_OLD_INODE_SIZE &&
+        EXT4_HAS_RO_COMPAT_FEATURE(dst->i_sb,
                                    EXT4_FEATURE_RO_COMPAT_EXTRA_ISIZE))
         dst->i_extra_isize = src->i_extra_isize;
     else
@@ -550,7 +552,10 @@ void Ext2EncodeInode(struct ext4_inode *dst,  struct inode *src)
     ASSERT(src->i_sb);
     ext3_inode_blocks_set(dst, src);
     memcpy(&dst->i_block[0], &src->i_block[0], sizeof(__u32) * 15);
-    if (EXT4_HAS_RO_COMPAT_FEATURE(src->i_sb,
+    /* i_extra_isize is not part of a 128 byte inode, writing it would
+       corrupt the memory after the buffer */
+    if (EXT4_INODE_SIZE(src->i_sb) > EXT4_GOOD_OLD_INODE_SIZE &&
+        EXT4_HAS_RO_COMPAT_FEATURE(src->i_sb,
                                    EXT4_FEATURE_RO_COMPAT_EXTRA_ISIZE))
         dst->i_extra_isize = src->i_extra_isize;
     if (EXT4_INODE_SIZE(src->i_sb) > EXT4_GOOD_OLD_INODE_SIZE &&
@@ -710,7 +715,7 @@ Ext2SaveInodeXattr(IN PEXT2_IRP_CONTEXT IrpContext,
 	BOOLEAN             rc = 0;
 
 	/* There is no way to put EA information in such a small inode */
-	if (InodeSize == EXT2_GOOD_OLD_INODE_SIZE)
+	if (InodeSize < EXT2_GOOD_OLD_INODE_SIZE + (ULONG)Inode->i_extra_isize + 1)
 		return FALSE;
 
 	DEBUG(DL_INF, ("Ext2SaveInodeXattr: Saving Inode %xh: Mode=%xh Size=%xh\n",

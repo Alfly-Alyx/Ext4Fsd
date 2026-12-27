@@ -98,8 +98,11 @@ Ext2AllocateIrpContext (IN PDEVICE_OBJECT   DeviceObject,
             SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
         }
 
-    } else if (IoIsOperationSynchronous(Irp)) {
+    } else if (IrpContext->FileObject == NULL ||
+               IoIsOperationSynchronous(Irp)) {
 
+        /* IoIsOperationSynchronous needs a file object, but a driver can
+           send us a request without one */
         SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
     }
 
@@ -2724,7 +2727,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         Vcb->sbi.s_first_ino = sb->s_first_ino;
         Vcb->sbi.s_desc_size = sb->s_desc_size;
         Vcb->sbi.s_clusters_per_group = sb->s_clusters_per_group;
-        Vcb->sbi.s_inode_size = sb->s_inode_size;
+        Vcb->sbi.s_inode_size = Vcb->InodeSize;
 
         /* Precompute checksum seed for all metadata */
         if (ext4_has_feature_csum_seed(&Vcb->sb))
