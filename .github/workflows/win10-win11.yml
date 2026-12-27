@@ -1,7 +1,6 @@
 name: windows 10 and 11
 on: { push: { branches: [ 'ci/win10-win11' ] } }
 permissions: { contents: read }
-concurrency: { group: win10-win11, cancel-in-progress: false }
 jobs:
   e2fsck:
     runs-on: ubuntu-24.04
@@ -29,6 +28,7 @@ jobs:
         with: { name: pkg, path: pkg, retention-days: 1 }
   vm:
     needs: build
+    if: false # until the installation of Windows is known to work
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy: { fail-fast: false, matrix: { os: [ win10, win11 ], part: [ a, b, c ] } }
