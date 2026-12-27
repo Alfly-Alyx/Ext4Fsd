@@ -3,7 +3,7 @@ trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 . C:\t\driver.ps1; $sys = 'C:\Windows\System32'; Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
 function Key($k) { Note "KEY $k"; Start-Sleep 6 }; function Shot($n) { Note "SHOT $n"; Start-Sleep 6 }
 function Setup($f = 'Ext2Fsd-setup.exe') { $p = Start-Process C:\t\$f $(if ($foreign) { '/S /D=C:\Other folder\Ext2' } else { '/S' }) -PassThru; foreach ($i in 1..12) { if ($p.WaitForExit(25000)) { break }; if ($i -in 2, 5, 8) { Shot "setup$i" }; Key ret }; if (!$p.HasExited) { 'timeout' } else { $p.ExitCode } }
-function Chkr { ('ext2', 'ext3', 'ext4' | ? { $n = $_; 'SOFTWARE', 'SOFTWARE\WOW6432Node' | ? { Test-Path "HKLM:\$_\VolFormat\Checkers\$n" } }) -join ' ' }
+function Chkr { ('Registry64', 'Registry32' | % { $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $_).OpenSubKey('Software\VolFormat\Checkers\ext2/ext3/ext4'); if ($k) { $k.GetValue('Library') } }) -join ' ' }
 function Vf { Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat' }
 function Reg { ('ext2', 'ext3', 'ext4' | ? { (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\VolFormat\FileSystems\$_" -EA 0).Library -eq "$sys\u$_.dll" }) -join ' ' }
 $foreign = Test-Path C:\t\foreign.txt; $vol = Test-Path C:\t\volformat.txt
@@ -17,7 +17,7 @@ if (Test-Path C:\t\upgrade.txt) { check 'old version: exit code' (Setup 'old-set
 check 'exit code' (Setup) 0; Note "programs: $(Apps)"; check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; check 'driver' (Get-Service Ext2Fsd).Status Running; if (!$foreign) { check 'license of e2fsck' (Test-Path 'C:\Program Files\Ext2Fsd\Documents\e2fsck-licenses.txt') True }; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
 $menu = (Get-ItemProperty HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check -EA 0).'(default)'; $name = (Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Ext2Fsd -EA 0).DisplayName
 Note "language $((Get-UICulture).Name), right-click entry '$menu', program name '$name', start menu: $((Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ext2Fsd" -Recurse -EA 0 | % BaseName) -join ', ')"
-check 'chkdsk registration' (Chkr) 'ext2 ext3 ext4'
+check 'chkdsk registration' (Chkr) "$env:windir\System32\uext4.dll $env:windir\System32\uext4.dll"
 if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }
 if ($foreign) { check 'foreign uraw.dll kept' "$(Get-Content $sys\uraw.dll)" 'another program' }
 $dir = Split-Path (Get-ChildItem 'C:\Program Files*', 'C:\Other folder' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process; Note "installed in $dir"; if ($vol) { Set-Content "$dir\mine.txt" 'mine' }
