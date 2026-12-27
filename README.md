@@ -72,6 +72,8 @@ This project is open source and based on the one by Bo Branten. You may reuse, m
 
 Some branches also contain commits from pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) and [#110](https://github.com/bobranten/Ext4Fsd/pull/110) of the original project, with their authors kept.
 
+Changes made in this version: Copyright (c) 2026 ExtFS for Windows contributors. The original authors keep the copyright on their work.
+
 This is free software under the [GNU General Public License, version 2](LICENSE).
 
 ---
@@ -145,5 +147,7 @@ Ce projet est open source et basé sur celui de Bo Branten. Vous pouvez le repre
 - **Olof Lagerkvist :** aide importante à Ext4Fsd, [GitHub](https://github.com/LTRData)
 
 Certaines branches contiennent aussi des commits des pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) et [#110](https://github.com/bobranten/Ext4Fsd/pull/110) du projet d'origine, dont les auteurs sont conservés.
+
+Changements faits dans cette version : Copyright (c) 2026 ExtFS for Windows contributors. Les auteurs d'origine gardent le copyright sur leur travail.
 
 C'est un logiciel libre sous [licence publique générale GNU, version 2](LICENSE).
