@@ -768,6 +768,7 @@ typedef struct _EXT2_VCB {
 #define VCB_USER_EIDS           0x00000080  /* euid/egid specified by user */
 #define VCB_GD_LOADED           0x00000100  /* group desc loaded */
 
+#define VCB_NEEDS_REPAIR        0x00001000  /* e2fsck should be run */
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
