@@ -1,0 +1,414 @@
+file version: 10.0.20348.5499 (WinBuild.160101.0800)
+uraw.dll in a clean Windows: False
+===== A. no uraw.dll
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### A empty :: chkdsk X:
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+### A empty :: chkdsk X: /f
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### A good :: chkdsk X:
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+### A good :: chkdsk X: /f
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### A xfs :: chkdsk X:
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+### A xfs :: chkdsk X: /f
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+===== B. only the DLL with the name of the filesystem (uxfs.dll)
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### B xfs :: chkdsk X:
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+===== C. uraw.dll only in the current directory, then in a directory of PATH
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### C cwd :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=D:\a\Ext4Fsd\Ext4Fsd\cwd\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### C PATH :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=D:\a\Ext4Fsd\Ext4Fsd\cwd\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+===== D. uraw.dll in System32: arguments
+### D :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /r
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000006 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /x
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000100 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /v
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000001 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /f /v
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000001 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /b
+    The type of the file system is RAW.
+    Windows supports re-evaluating bad clusters on NTFS volumes only.
+    => exit 3
+### D :: chkdsk X: /i
+    The type of the file system is RAW.
+    The /I option functions only on NTFS volumes.
+    => exit 3
+### D :: chkdsk X: /c
+    The type of the file system is RAW.
+    The /C option functions only on NTFS volumes.
+    => exit 3
+### D :: chkdsk X: /scan
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    A snapshot error occured while scanning this drive. Run an offline scan and fix.
+    => exit 11
+### D :: chkdsk X: /spotfix
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00004000 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /l
+    The type of the file system is RAW.
+    Windows can set log file size on NTFS volumes only.
+    => exit 3
+### D :: chkdsk X: /f /offlinescanandfix
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /f /sdcleanup
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00010000 status_before=-404298268 message=yes
+    => exit 0
+### D :: chkdsk X: /f /freeorphanedchains
+    The type of the file system is RAW.
+    You can only use /FREEORPHANEDCHAINS or /MARKCLEAN on FAT/FAT32/exFAT.
+    => exit 3
+### D :: chkdsk X: /f /markclean
+    /F and /MARKCLEAN are mutually exclusive.
+    => exit 3
+### D volume name :: chkdsk \\?\Volume{34e21234-0000-0000-0000-100000000000}
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### D mount point :: chkdsk D:\a\Ext4Fsd\Ext4Fsd\mnt
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+===== E. volume in use
+handle valid: True
+### E in use :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### E in use :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+===== F. what chkdsk does with the result
+### F returns=0 status=0 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### F returns=0 status=1 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 3
+### F returns=0 status=2 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 2
+### F returns=0 status=3 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 3
+### F returns=1 status=0 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 0
+### F returns=1 status=1 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 3
+### F returns=1 status=2 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 2
+### F returns=1 status=3 :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    => exit 3
+===== G. 32-bit chkdsk
+    The type of the file system is RAW.
+    CHKDSK is not available for RAW drives.
+    => exit 3
+===== H. filesystems of Windows, uraw.dll installed
+    \\?\Volume{a411e314-0000-0000-0000-010000000000}\
+### H ntfs :: chkdsk X:
+    The type of the file system is NTFS.
+    WARNING!  /F parameter not specified.
+    Running CHKDSK in read-only mode.
+      256 file records processed.                                                        
+    File verification completed.
+     Phase duration (File record verification): 0.80 milliseconds.
+      0 large file records processed.                                   
+     Phase duration (Orphan file record recovery): 0.02 milliseconds.
+      0 bad file records processed.                                     
+     Phase duration (Bad file record checking): 0.03 milliseconds.
+      278 index entries processed.                                                       
+    Index verification completed.
+     Phase duration (Index verification): 0.65 milliseconds.
+      0 unindexed files scanned.                                        
+    => exit 0
+### H ntfs :: chkdsk X: /f
+    The type of the file system is NTFS.
+      256 file records processed.                                                        
+    File verification completed.
+     Phase duration (File record verification): 0.55 milliseconds.
+      0 large file records processed.                                   
+     Phase duration (Orphan file record recovery): 0.02 milliseconds.
+      0 bad file records processed.                                     
+     Phase duration (Bad file record checking): 0.02 milliseconds.
+      278 index entries processed.                                                       
+    Index verification completed.
+     Phase duration (Index verification): 1.13 milliseconds.
+      0 unindexed files scanned.                                        
+     Phase duration (Orphan reconnection): 0.05 milliseconds.
+      0 unindexed files recovered to lost and found.                    
+    => exit 0
+    \\?\Volume{a411e307-0000-0000-0000-010000000000}\
+### H fat32 :: chkdsk X:
+    The type of the file system is FAT32.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    Volume Serial Number is AA8A-7B0D
+    Windows is verifying files and folders...
+    File and folder verification is complete.
+    Windows has scanned the file system and found no problems.
+    No further action is required.
+       99,549,184 bytes total disk space.
+       99,548,160 bytes available on disk.
+            1,024 bytes in each allocation unit.
+           97,216 total allocation units on disk.
+           97,215 allocation units available on disk.
+    => exit 0
+### H fat32 :: chkdsk X: /f
+    The type of the file system is FAT32.
+    Volume Serial Number is AA8A-7B0D
+    Windows is verifying files and folders...
+    File and folder verification is complete.
+    Windows has scanned the file system and found no problems.
+    No further action is required.
+       99,549,184 bytes total disk space.
+       99,548,160 bytes available on disk.
+            1,024 bytes in each allocation unit.
+           97,216 total allocation units on disk.
+           97,215 allocation units available on disk.
+    => exit 0
+    \\?\Volume{a411e30b-0000-0000-0000-010000000000}\
+### H exfat :: chkdsk X:
+    The type of the file system is exFAT.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    Volume Serial Number is 148C-9697
+    Windows is verifying files and folders...
+    File and folder verification is complete.
+    Windows has scanned the file system and found no problems.
+    No further action is required.
+        101120 KB total disk space.
+             0 KB in 0 files.
+             4 KB in 1 indexes.
+             0 KB in bad sectors.
+            12 KB in use by the system.
+        101104 KB available on disk.
+          4096 bytes in each allocation unit.
+    => exit 0
+### H exfat :: chkdsk X: /f
+    The type of the file system is exFAT.
+    Volume Serial Number is 148C-9697
+    Windows is verifying files and folders...
+    File and folder verification is complete.
+    Windows has scanned the file system and found no problems.
+    No further action is required.
+        101120 KB total disk space.
+             0 KB in 0 files.
+             4 KB in 1 indexes.
+             0 KB in bad sectors.
+            12 KB in use by the system.
+        101104 KB available on disk.
+          4096 bytes in each allocation unit.
+         25280 total allocation units on disk.
+    => exit 0
+===== I. one uraw.dll that calls the ChkdskEx of a driver
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### I good :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 0
+### I good :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 0
+### I good again :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 0
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### I bad :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Inode 49 ref count is 9, should be 1.  Fix? no
+    Pass 5: Checking group summary information
+    \\.\X_: ********** WARNING: Filesystem still has errors **********
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    Errors were found. Run chkdsk with /f to repair them.
+    => exit 3
+### I bad :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Inode 49 ref count is 9, should be 1.  Fix? yes
+    Pass 5: Checking group summary information
+    \\.\X_: ***** FILE SYSTEM WAS MODIFIED *****
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 1
+### I bad again :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 0
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+### I xfs :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    No ext2, ext3 or ext4 filesystem was found. If there was one and its
+    superblock is damaged, use e2fsck.
+    => exit 3
+### I xfs :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    No ext2, ext3 or ext4 filesystem was found. If there was one and its
+    superblock is damaged, use e2fsck.
+    => exit 3
+### I xfs again :: chkdsk X:
+    The type of the file system is RAW.
+    Insufficient storage available to create either the shadow copy storage file or other shadow copy data.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    No ext2, ext3 or ext4 filesystem was found. If there was one and its
+    superblock is damaged, use e2fsck.
+    => exit 3
+===== J. the same with a driver that mounts the volume (Ext2Fsd 0.71)
+
+        STATE              : 4  RUNNING 
+    \\?\Volume{34e21234-0000-0000-0000-100000000000}\
+filesystem reported by the driver: EXT4
+### J mounted :: chkdsk X:
+    The type of the file system is RAW.
+    Shadow copying the specified volume is not supported.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=0 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    \\.\X_: 51/8192 files (2.0% non-contiguous), 1709/8192 blocks
+    => exit 0
+### J mounted :: chkdsk X: /f
+    The type of the file system is RAW.
+    PROBE dll=C:\Windows\System32\URAW.DLL exe=C:\Windows\System32\chkdsk.exe volume=\??\X: fix=1 version=1.1 flags=0x00000000 status_before=-404298268 message=yes
+    e2fsck 1.47.4 (6-Mar-2025)
+    Error writing block 11 (Read-only file system).  Ignore error? yes
+    Pass 1: Checking inodes, blocks, and sizes
+    Pass 2: Checking directory structure
+    Pass 3: Checking directory connectivity
+    Pass 4: Checking reference counts
+    Pass 5: Checking group summary information
+    Error writing block 1 (Read-only file system).  Ignore error? yes
+    Error writing file system info: Read-only file system
+    \\.\X_: ***** FILE SYSTEM WAS MODIFIED *****
+    => exit 3
+===== K. rights on a new key
+    BUILTIN\Users ReadKey Allow
+    BUILTIN\Administrators FullControl Allow
+    NT AUTHORITY\SYSTEM FullControl Allow
+    CREATOR OWNER FullControl Allow
+    APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES ReadKey Allow
+    S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-3232135806-4053264122-3456934681 ReadKey Allow
+FINISHED

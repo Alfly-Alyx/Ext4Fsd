@@ -2,7 +2,7 @@
 
 But : que `chkdsk X:` de Windows vérifie et répare aussi les disques XFS, APFS, FATX, ReiserFS, ext2/3/4, etc. VolFormat installe **un seul** `uraw.dll`, qui reconnaît le système de fichiers et appelle la DLL du bon driver. Aucun fichier de Windows n'est remplacé.
 
-**Dossier pas encore définitif** : un essai avec le vrai `chkdsk` est en attente, voir la fin du premier tableau.
+Complété le 2026-12-27 avec un essai du vrai `chkdsk` (version 10.0.20348.5499).
 
 Rien n'est encore codé. La partie 1 décrit ce qui a été constaté. Les parties 2 à 6 sont une proposition.
 
@@ -10,16 +10,40 @@ Rien n'est encore codé. La partie 1 décrit ce qui a été constaté. Les parti
 
 L'interface n'est pas documentée par Microsoft. Constats faits sous Windows Server 2022 x64 ; Windows 10, 11, ARM64 et 32 bits n'ont pas été essayés.
 
-| Constat | Source |
-|---|---|
-| Un système de fichiers qui n'est pas de Microsoft est vu comme `RAW`, même quand un driver monte le volume et donne un autre nom. `chkdsk` charge `System32\uraw.dll` et appelle `ChkdskEx`. | essais de la PR 120, [run 52103827414](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52103827414) |
-| Avec `uext.dll` installée sous le nom `uraw.dll` : volume ext abîmé, `chkdsk X:` rend 3, `chkdsk X: /f` rend 1, puis `chkdsk X:` rend 0. Essayé avec le driver. | même run |
-| Windows n'a pas de `uraw.dll` d'origine. | [run 52122916470](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52122916470) |
-| Sans `uraw.dll` : « CHKDSK is not available for RAW drives ». | rapporté par un autre driver, à confirmer par notre essai |
-| `Flags` : `/v` = 0x1, `/r` = 0x6, `/x` = 0x100. | code d'Ext4Fsd (`uext.c`), relevé avec un volume FAT32 |
-| Le volume est donné sous la forme `\??\X:`. Sans `/f`, ce peut être une copie instantanée (`HarddiskVolumeShadowCopyN`). | constaté pendant la mise au point de la PR 120 |
+Source, sauf mention contraire : [essai](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52123959565), sortie complète dans `essai/resultat.txt`.
 
-**Vérification en attente** ([run 52123959565](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52123959565), en file) : valeur de `Fix` et de `Flags` pour chaque option, effet de la valeur de retour, `uxfs.dll` seule, `uraw.dll` dans le dossier courant ou `PATH`, `chkdsk` 32 bits, NTFS, FAT32 et exFAT avec `uraw.dll` présent. Ce dossier sera complété avec le résultat.
+**Quelle DLL est appelée**
+
+- Tout système de fichiers qui n'est pas de Microsoft est vu comme `RAW`, même quand un driver monte le volume et annonce `EXT4`. `chkdsk` charge alors `uraw.dll` et appelle `ChkdskEx`.
+- Windows n'a pas de `uraw.dll` d'origine. Sans elle : « CHKDSK is not available for RAW drives. », code 3.
+- `uxfs.dll` seule n'est **pas** appelée pour un disque XFS.
+- Si `System32` n'a pas de `uraw.dll`, `chkdsk` prend celle du **dossier courant** ou de `PATH`. Voir Sécurité, partie 4.
+- `chkdsk` 32 bits ne charge pas la DLL 64 bits : même message « not available », code 3.
+- NTFS, FAT32 et exFAT, avec `uraw.dll` présente : c'est la vérification habituelle de Windows qui tourne, sans trace d'appel (sortie limitée à ses 14 premières lignes).
+- Le principe du module commun marche : une `uraw.dll` d'essai a transmis l'appel à `uext.dll`. Volume ext sain : 0. Volume abîmé : 3, puis 1 avec `/f`, puis 0. Volume XFS : refusé par `uext.dll`, code 3.
+
+**Options**
+
+| Commande | `Fix` | `Flags` |
+|---|---|---|
+| aucune option | 0 | 0 |
+| `/f` | 1 | 0 |
+| `/r` | 1 | 0x6 |
+| `/x` | 1 | 0x100 |
+| `/v` | 0 | 0x1 (s'ajoute à `/f`) |
+| `/spotfix` | **1** | 0x4000 |
+| `/f /offlinescanandfix` | 1 | 0 |
+| `/f /sdcleanup` | 1 | 0x10000 |
+| `/b`, `/i`, `/c`, `/l`, `/f /freeorphanedchains` | refusées par `chkdsk`, code 3 | |
+| `/scan` | n'arrive pas à la DLL ici : erreur d'instantané, code 11 | |
+
+**Volume et résultat**
+
+- Le volume est donné sous la forme `\??\X:`, aussi pour `\\?\Volume{...}` ou un dossier de montage quand il a une lettre. Sans `/f`, Windows essaie d'abord une copie instantanée. Elle a échoué dans nos essais (volume trop petit, ou refusée avec le driver), avec un message sans conséquence. Si elle réussit, le nom peut être celui de la copie (`HarddiskVolumeShadowCopyN`).
+- `chkdsk` ne vérifie pas si le volume est utilisé : il appelle la DLL quand même, avec ou sans `/f`.
+- **`chkdsk` ignore la valeur de retour** : `FALSE` avec le code 0 donne une sortie 0, comme si le disque était sain. Seul `*ExitStatus` compte.
+- `*ExitStatus` n'est pas initialisé à l'entrée. 0, 2 et 3 sont rendus tels quels ; 1 devient 3 sans `/f`, et reste 1 avec `/f`.
+- Avec le driver Ext2Fsd 0.71 publié, `/f` échoue sur un volume monté (« Read-only file system », code 3). C'est un défaut du driver, corrigé par la PR 116 ; `chkdsk` et la DLL ne sont pas en cause.
 
 ### Signature de ChkdskEx
 
@@ -35,7 +59,7 @@ BOOL WINAPI ChkdskEx(DSTRING *Volume, PVOID Message, BOOLEAN Fix,
 |---|---|
 | `Volume->String` | chemin NT, à ouvrir avec `NtCreateFile`. Pour `CreateFile`, remplacer `\??\` par `\\.\`, et mettre `\\.\GLOBALROOT` devant `\Device\...`. Ce n'est pas toujours une lettre. |
 | `Message` | objet C++ interne. Ne pas s'en servir ; écrire le texte sur `STD_OUTPUT_HANDLE`. |
-| `Fix` | `/f`. Seul l'octet de poids faible est valable : le déclarer `BOOLEAN`, pas `BOOL`. |
+| `Fix` | 1 si une réparation est demandée. Seul l'octet de poids faible est valable : le déclarer `BOOLEAN`, pas `BOOL`. |
 | `Options->Flags` | voir le tableau des options ci-dessus |
 | `*ExitStatus` et retour | voir « Codes de retour », partie 2 |
 
@@ -66,7 +90,7 @@ Une clé séparée de `FileSystems` est nécessaire : `ReadFileSystems` (src/Vol
 | vérification impossible ou interrompue (volume occupé, lecture impossible, outil absent) | 3 | `FALSE` | code Win32 |
 | **pas mon système de fichiers**, rien d'écrit | 3 | `FALSE` | `ERROR_UNRECOGNIZED_VOLUME` (1005) |
 
-Ce sont les codes de sortie documentés de `chkdsk` (0 à 3). État actuel : `uext.dll` suit ce tableau et n'utilise pas 2. Une DLL qui rend `FALSE` dès que le code vaut 3 est à corriger pour le cas « erreurs restantes ». L'effet exact de `FALSE` sur le code de sortie de `chkdsk` est en cours d'essai.
+Ce sont les codes de sortie documentés de `chkdsk` (0 à 3). État actuel : `uext.dll` suit ce tableau et n'utilise pas 2. Une DLL qui rend `FALSE` dès que le code vaut 3 est à corriger pour le cas « erreurs restantes ». `chkdsk` n'utilise que `*ExitStatus` ; la valeur de retour et `SetLastError` servent à `uraw.dll`. Toujours écrire `*ExitStatus`, sur tous les chemins.
 
 ### Ce que la DLL du driver doit respecter
 
@@ -82,7 +106,8 @@ Ce sont les codes de sortie documentés de `chkdsk` (0 à 3). État actuel : `ue
    | aucune | lecture seule |
    | `/f` | réparer, seulement si le volume peut être verrouillé |
    | `/x` | comme `/f`, avec démontage forcé si le volume est occupé. Un driver peut le refuser : il n'écrit rien, le dit, et rend 3 et `FALSE`. |
-   | `/r`, `/b` | comme `/f` ; dire que la recherche de secteurs défectueux n'est pas faite, si c'est le cas |
+   | `/r` | comme `/f` ; dire que la recherche de secteurs défectueux n'est pas faite, si c'est le cas |
+   | `/spotfix` | comme `/f` |
    | autres | ignorer les bits inconnus de `Flags`, ne jamais les prendre pour une demande de réparation : seul `Fix` autorise à écrire |
 
 7. Même architecture que Windows (x64, ARM64 ou x86). Pas de fenêtre. Une option non prise en charge (`/r`, par exemple) est signalée par un texte.
@@ -116,7 +141,7 @@ Règles de sûreté :
 2. **Fermer ce handle avant d'appeler le driver**, sinon son verrouillage échoue.
 3. Charger la DLL, appeler son `ChkdskEx` avec les **mêmes** arguments, sans les modifier (chaîne, `Message`, `Options`).
 4. Type de retour : `BOOL` pour tous. `uraw.dll` ne teste que l'octet bas (une DLL écrite avec `BOOLEAN` laisse les autres octets indéfinis) et rend lui-même un `BOOL` propre, 0 ou 1.
-5. Rendre sans changement `*ExitStatus` et `GetLastError()` (à sauver avant `FreeLibrary`).
+5. Rendre `*ExitStatus` et `GetLastError()` (à sauver avant `FreeLibrary`). Si le driver rend `FALSE` avec un code inférieur à 3, mettre 3 : sinon `chkdsk` annoncerait un disque sain.
 
 N'exporter que `ChkdskEx`, pas `FormatEx`.
 
@@ -141,9 +166,10 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 `chkdsk` tourne en administrateur, donc toute DLL chargée aussi.
 
 - `Library` : chemin complet `X:\...` seulement. Refuser les chemins relatifs, réseau (`\\...`) et `\\?\`. Charger avec `LoadLibraryExW(chemin, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)` : ni le dossier courant ni `PATH` ne servent.
-- `chkdsk` 32 bits (`SysWOW64\chkdsk.exe`) sur un Windows 64 bits : il lui faudrait un `uraw.dll` 32 bits, qui ne peut pas charger les DLL x64 des drivers. Prévoir un petit `uraw.dll` 32 bits dans `SysWOW64`, qui affiche seulement d'utiliser le `chkdsk` 64 bits et rend 3 sans rien lire.
+- `chkdsk` 32 bits (`SysWOW64\chkdsk.exe`) : rien à installer, Windows affiche déjà un message clair et rend 3.
+- Tant que `System32\uraw.dll` existe, elle doit passer avant celle du dossier courant (ordre de recherche habituel de Windows, pas essayé avec les deux). Ne jamais laisser un `uraw.dll` ailleurs dans `PATH`.
 - La DLL doit être dans un dossier où seuls les administrateurs écrivent (`System32` ou `Program Files`).
-- Lire seulement `HKEY_LOCAL_MACHINE`, jamais `HKEY_CURRENT_USER`. Ne pas élargir les droits des clés.
+- Lire seulement `HKEY_LOCAL_MACHINE`, jamais `HKEY_CURRENT_USER`. Ne pas élargir les droits des clés : par défaut, les utilisateurs ne peuvent que lire (vérifié sur `Checkers`).
 
 ## 5. Transition d'Ext4Fsd
 
@@ -167,7 +193,7 @@ Tant que l'étape 1 n'est pas dans la version installée d'Ext4Fsd, l'installer 
 Machine `windows-2022` standard, gratuite pour un dépôt public ; l'essai y est administrateur et peut créer des disques virtuels avec `diskpart`. Ne pas lancer sur un vrai PC.
 
 - `essai/probe.c` : un `uraw.dll` qui affiche les arguments reçus, puis peut appeler la DLL d'un driver (`PROBE_CHAIN`).
-- `essai/probe.ps1`, `essai/probe.yml` : l'essai complet. `essai/resultat.txt` : sa sortie, à venir.
+- `essai/probe.ps1`, `essai/probe.yml` : l'essai complet. `essai/resultat.txt` : sa sortie.
 - Les disques virtuels, `uext.dll` (source) et `e2fsck.exe` sont dans la branche publique `ci/common-chkdsk` de https://github.com/Alfly-Alyx/Ext4Fsd.
 
 À vérifier pour le module lui-même :
