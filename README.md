@@ -6,7 +6,7 @@
 
 extfs-windows is a file system driver that lets Windows read and write ext2, ext3 and ext4 disks, the usual formats of Linux.
 
-It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Branten, which continues the Ext2Fsd project by Matt Wu. The fixes made here are proposed to the original project as pull requests.
+It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Brantén, which continues the Ext2Fsd project by Matt Wu. The fixes made here are proposed to the original project as pull requests.
 
 ### Current state
 
@@ -18,7 +18,7 @@ It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Branten, w
 
 ### Download
 
-The last signed driver is version 0.71, published by Bo Branten for Windows 10 and 11: [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **It does not contain the changes listed below.**
+The last signed driver is version 0.71, published by Bo Brantén for Windows 10 and 11: [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **It does not contain the changes listed below.**
 
 Other files of version 0.71: [signed files for manual installation, including ARM and ARM64](https://www.accum.se/~bosse/ext2fsd/0.71/signed/), and an [unsigned version for Windows XP, Vista, 7 and 8](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe).
 
@@ -61,14 +61,23 @@ A driver that you build yourself is not signed by Microsoft. 64-bit Windows only
 
 ### Contributing
 
-This project is open source and based on the one by Bo Branten. You may reuse, modify and share it. If possible, propose your changes [in the original repository](https://github.com/bobranten/Ext4Fsd), or here if they only concern this version.
+This project is open source and based on the one by Bo Brantén. You may reuse, modify and share it. If possible, propose your changes [in the original repository](https://github.com/bobranten/Ext4Fsd), or here if they only concern this version.
 
 ### Authors and license
 
-- **Matt Wu:** author of [Ext2Fsd](http://www.ext2fsd.com), [GitHub](https://github.com/matt-wu)
-- **KaHo Ng:** previous developer, [GitHub](https://github.com/ngkaho1234)
-- **Bo Branten:** author of Ext4Fsd, metadata checksums and 64-bit jbd2, [GitHub](https://github.com/bobranten). Bo dedicated this work to their mother, Berit Ingegerd Branten.
-- **Olof Lagerkvist:** important help to Ext4Fsd, [GitHub](https://github.com/LTRData)
+The original author is **Matt Wu**, with the [Ext2Fsd](http://www.ext2fsd.com) project ([GitHub](https://github.com/matt-wu)): most of the files of the driver itself have this name at the top. **Bo Brantén** made the Ext4Fsd version from it, with metadata checksums and 64-bit jbd2 ([GitHub](https://github.com/bobranten)). extfs-windows starts from Ext4Fsd. Bo dedicated this work to their mother, Berit Ingegerd Branten.
+
+Other people contributed to it:
+
+- **Kaho Ng:** ext4 code, including writing to extents, extended attributes and symbolic links, [GitHub](https://github.com/ngkaho1234)
+- **Vincent Franchomme:** fixes and cleanup of the driver
+- **Olof Lagerkvist (LTRData):** compatibility with recent build tools, signing scripts and important help to Ext4Fsd, [GitHub](https://github.com/LTRData)
+- **HorusGod:** fixes for hangs when a removable disk is unplugged
+- **Dmitry Bolshakov:** a fix in the file structures of the driver
+- **Grzegorz Kostka:** extended attributes code, with Kaho Ng
+- **Stefan Kanthak:** the `Ext2Fsd.inf` installation file
+
+Part of the code also comes from Linux, with copyrights of Red Hat and Cluster File Systems, among others. The files keep the names and copyrights of their authors.
 
 Some branches also contain commits from pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) and [#110](https://github.com/bobranten/Ext4Fsd/pull/110) of the original project, with their authors kept.
 
@@ -82,7 +91,7 @@ This is free software under the [GNU General Public License, version 2](LICENSE)
 
 extfs-windows est un pilote de systèmes de fichiers qui permet à Windows de lire et d'écrire sur des disques ext2, ext3 et ext4, les formats habituels de Linux.
 
-C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Branten, qui prolonge le projet Ext2Fsd de Matt Wu. Les correctifs faits ici sont proposés au projet d'origine sous forme de pull requests.
+C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Brantén, qui prolonge le projet Ext2Fsd de Matt Wu. Les correctifs faits ici sont proposés au projet d'origine sous forme de pull requests.
 
 ### État actuel
 
@@ -94,7 +103,7 @@ C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Branten, 
 
 ### Téléchargement
 
-Le dernier pilote signé est la version 0.71, publiée par Bo Branten pour Windows 10 et 11 : [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **Il ne contient pas les changements présentés plus bas.**
+Le dernier pilote signé est la version 0.71, publiée par Bo Brantén pour Windows 10 et 11 : [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **Il ne contient pas les changements présentés plus bas.**
 
 Autres fichiers de la version 0.71 : [fichiers signés pour une installation manuelle, ARM et ARM64 compris](https://www.accum.se/~bosse/ext2fsd/0.71/signed/), et une [version non signée pour Windows XP, Vista, 7 et 8](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe).
 
@@ -137,14 +146,23 @@ Un pilote que vous compilez vous-même n'est pas signé par Microsoft. Windows 6
 
 ### Contribuer
 
-Ce projet est open source et basé sur celui de Bo Branten. Vous pouvez le reprendre, le modifier et le partager. Si possible, proposez vos changements [sur son dépôt](https://github.com/bobranten/Ext4Fsd), ou ici s'ils concernent seulement cette version.
+Ce projet est open source et basé sur celui de Bo Brantén. Vous pouvez le reprendre, le modifier et le partager. Si possible, proposez vos changements [sur son dépôt](https://github.com/bobranten/Ext4Fsd), ou ici s'ils concernent seulement cette version.
 
 ### Auteurs et licence
 
-- **Matt Wu :** auteur d'[Ext2Fsd](http://www.ext2fsd.com), [GitHub](https://github.com/matt-wu)
-- **KaHo Ng :** développement précédent, [GitHub](https://github.com/ngkaho1234)
-- **Bo Branten :** auteur d'Ext4Fsd, sommes de contrôle des métadonnées et jbd2 en 64 bits, [GitHub](https://github.com/bobranten). Bo a dédié ce travail à sa mère, Berit Ingegerd Branten.
-- **Olof Lagerkvist :** aide importante à Ext4Fsd, [GitHub](https://github.com/LTRData)
+L'auteur d'origine est **Matt Wu**, avec le projet [Ext2Fsd](http://www.ext2fsd.com) ([GitHub](https://github.com/matt-wu)) : son nom figure en tête de la plupart des fichiers du pilote lui-même. **Bo Brantén** en a fait la version Ext4Fsd, avec les sommes de contrôle des métadonnées et jbd2 en 64 bits ([GitHub](https://github.com/bobranten)). extfs-windows part d'Ext4Fsd. Bo a dédié ce travail à sa mère, Berit Ingegerd Branten.
+
+D'autres personnes y ont contribué :
+
+- **Kaho Ng :** code ext4, dont l'écriture dans les extents, les attributs étendus et les liens symboliques, [GitHub](https://github.com/ngkaho1234)
+- **Vincent Franchomme :** corrections et nettoyage du pilote
+- **Olof Lagerkvist (LTRData) :** compatibilité avec les outils de compilation récents, scripts de signature et aide importante à Ext4Fsd, [GitHub](https://github.com/LTRData)
+- **HorusGod :** correction de blocages au débranchement d'un disque amovible
+- **Dmitry Bolshakov :** une correction dans les structures de fichiers du pilote
+- **Grzegorz Kostka :** code des attributs étendus, avec Kaho Ng
+- **Stefan Kanthak :** le fichier d'installation `Ext2Fsd.inf`
+
+Une partie du code vient aussi de Linux, avec notamment des copyrights Red Hat et Cluster File Systems. Les fichiers gardent les noms et les copyrights de leurs auteurs.
 
 Certaines branches contiennent aussi des commits des pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) et [#110](https://github.com/bobranten/Ext4Fsd/pull/110) du projet d'origine, dont les auteurs sont conservés.
 
