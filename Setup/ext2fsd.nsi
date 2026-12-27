@@ -13,14 +13,23 @@
 ;  ext2, ext3 and ext4 filesystems)
 ;
 Unicode true
-Name "Ext2,Ext3,Ext4 filesystem driver"
+Name "$(DRIVER_NAME)"
 !define PROJECTNAME "Ext2Fsd"
 !define DRIVERNAME "Ext2Fsd"
 Icon "..\Ext2Mgr\res\Ext2Mgr.ico"
 Caption "${PROJECTNAME} 0.71"
-DirText "This is a release of the ${PROJECTNAME} project from Bo Brantén to test the new ext4 features metadata checksums and 64-bit block numbers. You may choose the install directory:"
+DirText "$(DIR_TEXT)"
 InstallDir "$PROGRAMFILES\${PROJECTNAME}"
 OutFile "${PROJECTNAME}-setup.exe"
+
+; the install and uninstall programs use the display language of Windows, or the
+; default language if it is missing here. The texts are in the directory lang.
+!macro LANGUAGE NAME
+LoadLanguageFile "${NSISDIR}\Contrib\Language files\${NAME}.nlf"
+!include /CHARSET=UTF8 "lang\${NAME}.nsh"
+!macroend
+!insertmacro LANGUAGE "English" ; the default language, must be first
+!insertmacro LANGUAGE "French"
 
 ; the paths to the binaries when compiled with Visual Studio to support Windows 10.
 ; (the driver files are automatically signed or testsigned by Visual Studio)
@@ -128,19 +137,21 @@ endif32:
 
 ; create the uninstaller.
 WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
-            "DisplayName" "Ext2,Ext3,Ext4 filesystem driver"
+            "DisplayName" "$(DRIVER_NAME)"
 WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
             "UninstallString" '"$INSTDIR\Uninstall.exe"'
 WriteUninstaller "Uninstall.exe"
 
-; create the start menu items.
+; create the start menu items. An old version could have used another language.
+Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\*.lnk"
+Delete "$SMPROGRAMS\${PROJECTNAME}\*.lnk"
 createDirectory "$SMPROGRAMS\${PROJECTNAME}"
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Ext2 Volume Manager.lnk" "$INSTDIR\Ext2Mgr.exe" "" "$INSTDIR\Ext2Mgr.exe" "" SW_SHOWNORMAL "" "Ext2 Volume Manager"
-createShortCut "$SMPROGRAMS\${PROJECTNAME}\Uninstall Ext2Fsd.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" "" SW_SHOWNORMAL "" "Uninstall Ext2Fsd"
+createShortCut "$SMPROGRAMS\${PROJECTNAME}\$(LINK_UNINSTALL).lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" "" SW_SHOWNORMAL "" "$(LINK_UNINSTALL)"
 createDirectory "$SMPROGRAMS\${PROJECTNAME}\Documents"
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\COPYRIGHT.lnk" "$INSTDIR\Documents\COPYRIGHT.txt" "" "" "" SW_SHOWNORMAL "" "COPYRIGHT"
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\FAQ.lnk" "$INSTDIR\Documents\FAQ.txt" "" "" "" SW_SHOWNORMAL "" "FAQ"
-createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\Release notes.lnk" "$INSTDIR\Documents\notes.txt" "" "" "" SW_SHOWNORMAL "" "Release notes"
+createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\$(LINK_NOTES).lnk" "$INSTDIR\Documents\notes.txt" "" "" "" SW_SHOWNORMAL "" "$(LINK_NOTES)"
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\README.lnk" "$INSTDIR\Documents\readme.txt" "" "" "" SW_SHOWNORMAL "" "README"
 
 ; install Ext2Srv and start the driver.
@@ -151,7 +162,7 @@ SectionEnd
 Function un.onInit
     SetShellVarContext all
 
-    MessageBox MB_YESNO "This will uninstall ${PROJECTNAME}. Continue?" IDYES continue
+    MessageBox MB_YESNO "$(UNINSTALL_QUESTION)" IDYES continue
         Abort
     continue:
 
@@ -185,13 +196,9 @@ else:
     Delete $INSTDIR\${VCDLL_X86}.dll"
 endif:
 
-; delete the start menu items.
-Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\COPYRIGHT.lnk"
-Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\FAQ.lnk"
-Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\Release notes.lnk"
-Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\README.lnk"
-Delete "$SMPROGRAMS\${PROJECTNAME}\Ext2 Volume Manager.lnk"
-Delete "$SMPROGRAMS\${PROJECTNAME}\Uninstall Ext2Fsd.lnk"
+; delete the start menu items, their names depend on the language of the installation.
+Delete "$SMPROGRAMS\${PROJECTNAME}\Documents\*.lnk"
+Delete "$SMPROGRAMS\${PROJECTNAME}\*.lnk"
 RMDir "$SMPROGRAMS\${PROJECTNAME}\Documents"
 RMDir "$SMPROGRAMS\${PROJECTNAME}"
 
