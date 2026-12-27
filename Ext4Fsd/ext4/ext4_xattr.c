@@ -393,7 +393,13 @@ Finish:
 static __s32 ext4_xattr_inode_space(struct ext4_xattr_ref *xattr_ref)
 {
 	int inode_size = xattr_ref->fs->InodeSize;
-	int size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
+	int size_rem;
+
+	/* an inode of 128 bytes has no i_extra_isize and no room for attributes */
+	if (inode_size <= EXT4_GOOD_OLD_INODE_SIZE)
+		return 0;
+
+	size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
 			    xattr_ref->OnDiskInode->i_extra_isize;
 	return size_rem;
 }
@@ -1135,8 +1141,6 @@ int ext4_fs_put_xattr_ref(struct ext4_xattr_ref *ref)
 	sector_t orig_file_acl = ref->inode_ref->Inode.i_file_acl;
 	ret = ext4_xattr_write_to_disk(ref);
 	if (ref->IsOnDiskInodeDirty) {
-		ASSERT(ref->fs->InodeSize > EXT4_GOOD_OLD_INODE_SIZE);
-
 		/* As we may do block allocation in ext4_xattr_write_to_disk */
 		if (ret)
 			ref->inode_ref->Inode.i_file_acl = orig_file_acl;
@@ -1144,7 +1148,7 @@ int ext4_fs_put_xattr_ref(struct ext4_xattr_ref *ref)
 		if (!ret) {
 			ret = Ext2SaveInode(ref->IrpContext, ref->fs, &ref->inode_ref->Inode)
 				? 0 : -EIO;
-			if (!ret) {
+			if (!ret && ref->fs->InodeSize > EXT4_GOOD_OLD_INODE_SIZE) {
 				ret = Ext2SaveInodeXattr(ref->IrpContext,
 						ref->fs,
 						&ref->inode_ref->Inode,
