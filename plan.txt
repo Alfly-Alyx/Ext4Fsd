@@ -54,3 +54,16 @@ k request-without-file crashes blue nofo
 k 128-byte-inodes crashes blue inode
 k all-request-without-file crashes all nofo
 k all-128-byte-inodes crashes all inode
+m control-071-letters letters v071 new
+m control-master-letters letters master new
+m control-071-letters-again letters v071 new
+n control-071-uninstall installer v071 plain
+n control-071-uninstall-again installer v071 plain
+n control-master-uninstall installer master plain
+n control-master-uninstall-again installer master plain
+o pr117 installer pr117 volformat
+o all-copy copy all
+o all-letters letters all new
+o all-uninstall installer all plain
+o all-ext234 ext234 all
+o all-repair repair all

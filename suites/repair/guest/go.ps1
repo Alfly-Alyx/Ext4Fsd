@@ -1,4 +1,4 @@
-. C:\t\note.ps1
+. C:\t\note.ps1; . C:\t\dialogs.ps1
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 $bad = 0; function check($w, $g, $e) { if ("$g" -eq "$e") { Note "OK   $w = $g" } else { Note "FAIL $w = $g, expected $e"; $script:bad++ } }
 function Shot($n) { Note "SHOT $n"; Start-Sleep 9 }
@@ -8,7 +8,7 @@ Get-Process ServerManager -EA 0 | Stop-Process -Force
 Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Note "test signing: $((bcdedit | Select-String testsigning) -replace '\s+', ' ')"
 "--- installation" | % { Note $_ }
-$p = Start-Process C:\t\Ext2Fsd-setup.exe /S -PassThru; if (!$p.WaitForExit(40000)) { Shot setup; Key ret }; if (!$p.WaitForExit(120000)) { Note 'setup still running'; Shot setup }
+$p = Start-Process C:\t\Ext2Fsd-setup.exe /S -PassThru; if (!$p.WaitForExit(40000)) { Shot setup; Answer }; foreach ($i in 1..40) { if ($p.WaitForExit(3000)) { break }; Answer }; if (!$p.HasExited) { Note 'setup still running'; Shot setup }
 check 'setup exit code' $p.ExitCode 0
 foreach ($f in 'uext2.dll', 'uext3.dll', 'uext4.dll', 'uraw.dll') { check "installed $f" ((Get-FileHash $sys\$f -EA 0).Hash -eq (Get-FileHash C:\t\uext.dll).Hash) $true }
 check 'installed e2fsck.exe' ((Get-FileHash $sys\e2fsck.exe -EA 0).Hash -eq (Get-FileHash C:\t\e2fsck.exe).Hash) $true
@@ -68,7 +68,7 @@ Stop-Process $p -Force -EA 0
 Start-Process explorer 'shell:MyComputerFolder'; Start-Sleep 6; Shot explorer
 Off
 "--- uninstallation" | % { Note $_ }
-$dir = Split-Path $mgr; $p = Start-Process "$dir\Uninstall.exe" -PassThru; Start-Sleep 6; Shot uninstall; Key y; Start-Sleep 25; Key ret; Start-Sleep 20; Shot uninstalled; Key alt-l; Start-Sleep 20; Shot uninstalled2
+$dir = Split-Path $mgr; $p = Start-Process "$dir\Uninstall.exe" -PassThru; Start-Sleep 6; Shot uninstall; Key y; foreach ($i in 1..30) { Start-Sleep 3; Answer; if (!(Test-Path "$dir\Uninstall.exe")) { break } }; Start-Sleep 6; Answer; Shot uninstalled
 foreach ($f in 'uext2.dll', 'uext3.dll', 'uext4.dll', 'uraw.dll', 'e2fsck.exe') { check "removed $f" (Test-Path $sys\$f) $false }
 check 'removed right-click entry' (Test-Path HKLM:\Software\Classes\Drive\shell\Ext2Fsd.Check) $false
 Note "left in $dir : $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ', ')"

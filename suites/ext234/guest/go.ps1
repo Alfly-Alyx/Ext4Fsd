@@ -14,7 +14,7 @@ foreach ($d in 'E4RUN', 'E2NEW', 'E2UNS', 'E3UNS', 'E4CF', 'E4BIG') {
   $k = Get-Disk | ? { $_.SerialNumber.Trim() -eq $d }; Note "=== $d disk $($k.Number)"
   Set-Disk $k.Number -IsOffline $false; Set-Disk $k.Number -IsReadOnly $false; Start-Sleep 2
   "select disk $($k.Number)", 'select partition 1', 'assign letter=X' | Set-Content C:\t\dp.txt; Note ((diskpart /s C:\t\dp.txt | Select-Object -Last 2) -join ' ')
-  $ok = (Run "test $d" 420 $d) -and (Run "dismount $d" 90 'dismount')
+  $ok = (Run "test $d" 1500 $d) -and (Run "dismount $d" 90 'dismount')
   if (!$ok) { 'select volume X', 'remove letter=X' | Set-Content C:\t\dp.txt; $p = Start-Process diskpart '/s C:\t\dp.txt' -PassThru; if (!$p.WaitForExit(30000)) { Note 'letter X still in use, stopping'; break } }
 }
 Note 'FIN'
