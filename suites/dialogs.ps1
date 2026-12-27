@@ -11,5 +11,6 @@ public static class Dlg { delegate bool EP(IntPtr h, IntPtr l); [DllImport("user
    string t = T(h); EnumChildWindows(h, (k, m) => { string x = T(k); if (x != "") t += " / " + x; return true; }, IntPtr.Zero); r.Add(new object[] { h, p, h == GetForegroundWindow() ? "in front" : "BEHIND", t }); } return true; }, IntPtr.Zero); return r; } }
 '@
 # answers OK to the messages of Ext2Srv and "later" to the question of Windows about a restart, also when they are behind other windows
+$seen = @{}
 function Answer { foreach ($w in [Dlg]::All()) { $n = (Get-Process -Id $w[1] -EA 0).ProcessName
-  if ($n -in 'Ext2Srv', 'rundll32') { Note "window of $n, $($w[2]) : $($w[3])"; if ($n -eq 'Ext2Srv') { [void][Dlg]::PostMessageW($w[0], 0x111, 1, 0) } else { [void][Dlg]::PostMessageW($w[0], 0x10, 0, 0) } } } }
+  if ($n -in 'Ext2Srv', 'rundll32') { $t = "window of $n, $($w[2]) : $($w[3])"; if (!$seen["$($w[0])"]) { $seen["$($w[0])"] = 1; Note $t }; [void][Dlg]::PostMessageW($w[0], 0x10, 0, 0) } } }

@@ -29,6 +29,7 @@ e drive-letters letters letters new
 d all-drive-letters letters all new
 f all-installer installer all volformat
 f all-installer-foreign installer all foreign
+f all-upgrade installer all upgrade
 h control-master bluescreen master
 h pr114 bluescreen pr114
 h pr115 automount pr115
