@@ -2484,7 +2484,7 @@ int ext4_ext_get_blocks(void *icb, handle_t *handle, struct inode *inode, ext4_f
 	if (err) {
 		/* free data blocks we just allocated */
 		ext4_free_blocks(icb, handle, inode, NULL, ext4_ext_pblock(&newex),
-				le16_to_cpu(newex.ee_len), get_default_free_blocks_flags(inode));
+				ext4_ext_get_actual_len(&newex), get_default_free_blocks_flags(inode));
 		goto out2;
 	}
 	
