@@ -13,4 +13,5 @@ copy    fix/copy-emoji-empty-dirs           sys
 freedirs fix/free-deleted-directories       sys
 ext2mgr feature/ext2mgr-disk-names          uses=pr114 mgr
 letters fix/drive-letter-non-ext           uses=pr114 srv mgr
+chkreg  fix/register-chkdsk                 setup
 all     test/all-prs                        setup
