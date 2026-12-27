@@ -12,5 +12,5 @@ jobs:
         run: |
           $c = Get-Content run.json | ConvertFrom-Json; $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
           gh run download $c.run -R $env:GITHUB_REPOSITORY -p 'dump-*' -D d
-          foreach ($z in Get-ChildItem d -Recurse -Filter MEMORY.DMP.zst) { $o = $z.DirectoryName; "########## $($o.Substring($pwd.Path.Length)) : $(Get-Content $o\commit.txt -ErrorAction SilentlyContinue)"
-            zstd -q -d $z.FullName -o $o\MEMORY.DMP; & $kd -z $o\MEMORY.DMP -y "$o;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $o -cf kd.txt | Select -First 700; Remove-Item $o\MEMORY.DMP }
+          foreach ($z in Get-ChildItem d -Recurse -Filter *.dmp.zst) { $o = $z.DirectoryName; "########## $($o.Substring($pwd.Path.Length)) : $(Get-Content $o\commit.txt -ErrorAction SilentlyContinue) $($z.Name)"
+            zstd -q -d $z.FullName -o $o\x.dmp; & $kd -z $o\x.dmp -y "$o;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $o -cf kd.txt | Select -First 700; Remove-Item $o\x.dmp }
