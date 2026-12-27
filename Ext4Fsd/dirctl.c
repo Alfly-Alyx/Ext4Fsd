@@ -324,6 +324,11 @@ Ext2ProcessEntry(
         }
 
         FBI->FileAttributes = FileAttributes;
+        if (IsEntrySymlink) {
+            /* the tag returned by FindFirstFile. Without it, programs such as
+               rd /s, robocopy and Explorer take the link for a directory */
+            FBI->EaSize = IO_REPARSE_TAG_SYMLINK;
+        }
 
         FBI->FileNameLength = NameLength;
         if (InfoLength + NameLength > Length) {
@@ -332,9 +337,6 @@ Ext2ProcessEntry(
 
         if (FIB) {
             FIB->FileId.QuadPart = (LONGLONG)in;
-            if (IsEntrySymlink) {
-                FIB->EaSize = IO_REPARSE_TAG_SYMLINK;
-            }
             RtlCopyMemory(&FIB->FileName[0], &pName->Buffer[0], NameLength);
         } else {
             RtlCopyMemory(&FBI->FileName[0], &pName->Buffer[0], NameLength);
