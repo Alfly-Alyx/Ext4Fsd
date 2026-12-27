@@ -27,3 +27,5 @@ d all-copy copy all
 e copy-emoji-empty-dirs copy copy
 e free-deleted-directories copy freedirs
 e all-upgrade installer all upgrade
+e drive-letters letters letters new
+d all-drive-letters letters all new

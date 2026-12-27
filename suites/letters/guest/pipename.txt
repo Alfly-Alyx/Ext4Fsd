@@ -1,0 +1,1 @@
+\\.\pipe\EXT2MGR_PSRV
