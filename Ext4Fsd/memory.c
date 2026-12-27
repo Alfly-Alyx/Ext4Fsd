@@ -2812,6 +2812,12 @@ Ext2TearDownStream(IN PEXT2_VCB Vcb)
 
     if (Stream) {
 
+        /* the flush below would wait forever for the group desc blocks, which
+           stay pinned until they are dropped */
+        ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
+        Ext2DropBH(Vcb);
+        ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+
         Vcb->Volume = NULL;
 
         if (IsFlagOn(Stream->Flags, FO_FILE_MODIFIED)) {
