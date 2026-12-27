@@ -393,9 +393,15 @@ Finish:
 static __s32 ext4_xattr_inode_space(struct ext4_xattr_ref *xattr_ref)
 {
 	int inode_size = xattr_ref->fs->InodeSize;
-	int size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
+	int size_rem;
+
+	/* a 128 byte inode has no i_extra_isize and no room for attributes */
+	if (inode_size <= EXT4_GOOD_OLD_INODE_SIZE)
+		return 0;
+
+	size_rem = inode_size - EXT4_GOOD_OLD_INODE_SIZE -
 			    xattr_ref->OnDiskInode->i_extra_isize;
-	return size_rem;
+	return size_rem > 0 ? size_rem : 0;
 }
 
 static __s32 ext4_xattr_block_space(struct ext4_xattr_ref *xattr_ref)
