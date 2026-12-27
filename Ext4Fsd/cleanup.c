@@ -64,6 +64,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN         FcbPagingIoResourceAcquired = FALSE;
     BOOLEAN         SymLinkDelete = FALSE;
     BOOLEAN         FileDelete = FALSE;
+    BOOLEAN         JournalAcquired = FALSE;
 
     __try {
 
@@ -130,6 +131,11 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         ASSERT((Fcb->Identifier.Type == EXT2FCB) &&
                (Fcb->Identifier.Size == sizeof(EXT2_FCB)));
+
+        if (IsVcbUsingJournalLock(Vcb)) {
+            Ext2JournalBegin(Vcb, 0, !IrpContext->IsTopLevel);
+            JournalAcquired = TRUE;
+        }
 
         FcbResourceAcquired =
             ExAcquireResourceExclusiveLite(
@@ -415,10 +421,18 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                 FcbResourceAcquired = FALSE;
             }
 
-            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-            VcbResourceAcquired = TRUE;
+            if (JournalAcquired) {
+                Ext2JournalEnd(Vcb);
+                JournalAcquired = FALSE;
+            }
 
-            FlushStatus = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            if (IsVcbJournaling(Vcb)) {
+                FlushStatus = Ext2JournalSync(Vcb, FALSE);
+            } else {
+                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                VcbResourceAcquired = TRUE;
+                FlushStatus = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            }
             if (!NT_SUCCESS(FlushStatus)) {
                 DEBUG(DL_ERR, ( "Ext2Cleanup: failed to flush metadata: %xh\n",
                                 FlushStatus));
@@ -437,6 +451,10 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (VcbResourceAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);
+        }
+
+        if (JournalAcquired) {
+            Ext2JournalEnd(Vcb);
         }
 
         if (!IrpContext->ExceptionInProgress) {

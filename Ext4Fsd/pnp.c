@@ -177,7 +177,9 @@ Ext2PnpQueryRemove (
         }
 
         DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2PurgeVolume ...\n"));
+        Ext2JournalSync(Vcb, FALSE);
         Ext2PurgeVolume(Vcb, TRUE);
+        Ext2JournalSync(Vcb, TRUE);
 
         if (!NT_SUCCESS(Status)) {
             __leave;

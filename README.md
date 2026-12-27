@@ -50,6 +50,13 @@ Changes to the source code in git after latest release
     - The fields s_wtime and s_wtime_hi in the superblock will be
       updated with the current time at shutdown.
 
+    - The blocks of deleted files are reported to the devices that
+      support it (TRIM on SSDs, UNMAP on SCSI and thin disks), once
+      the deletion is written to the disk. As for NTFS, this can be
+      disabled with "fsutil behavior set DisableDeleteNotify 1".
+      FSCTL_EXT2_TRIM_FREE_SPACE does it for all the free space of a
+      volume that has a journal, as fstrim on Linux.
+
     - Partitions with the GPT attribute "read only" are mounted read
       only.
 

@@ -911,6 +911,7 @@ int sync_blockdev(struct block_device *bdev)
 {
     PEXT2_VCB Vcb = (PEXT2_VCB) bdev->bd_priv;
     Ext2FlushVolume(NULL, Vcb, FALSE);
+    Ext2WriteRemainingMetadata(Vcb);
     return 0;
 }
 

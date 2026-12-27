@@ -525,6 +525,9 @@ typedef struct _EXT2_GLOBAL {
     /* Thread writing the metadata of the volumes regularly */
     EXT2_REAPER                 Flusher;
 
+    /* The user disabled TRIM for all the volumes, see ext3\trim.c */
+    BOOLEAN                     TrimDisabled;
+
     /* Look Aside table of IRP_CONTEXT, FCB, MCB, CCB */
     NPAGED_LOOKASIDE_LIST       Ext2IrpContextLookasideList;
     NPAGED_LOOKASIDE_LIST       Ext2FcbLookasideList;
@@ -614,6 +617,90 @@ typedef struct _EXT2_FCBVCB {
     ERESOURCE                   PagingIoResource;
 
 } EXT2_FCBVCB, *PEXT2_FCBVCB;
+
+//
+// EXT2_JOURNAL
+//
+// Journaling of the metadata of a volume, see ext3\commit.c
+//
+
+#define EXT2_JOURNAL_NONE       0   /* metadata is not journaled */
+#define EXT2_JOURNAL_CLEAN      1   /* nothing to recover on the disk */
+#define EXT2_JOURNAL_ACTIVE     2   /* there is a transaction in the log */
+#define EXT2_JOURNAL_ABORTED    3   /* writing failed, volume is read-only */
+
+#define EXT2_JOURNAL_HASH       1024
+
+/* contiguous blocks of the journal file */
+typedef struct _EXT2_JOURNAL_RUN {
+    ULONGLONG                   DiskBlock;
+    ULONG                       LogBlock;
+    ULONG                       Count;
+} EXT2_JOURNAL_RUN, *PEXT2_JOURNAL_RUN;
+
+typedef struct _EXT2_JOURNAL {
+
+    // Held shared to modify the metadata, exclusive to commit. Must be
+    // acquired before the MainResource of the Vcb and before any Fcb lock.
+    ERESOURCE                   Lock;
+
+    // Protects the Stash
+    ERESOURCE                   StashLock;
+
+    // Blocks freed since the last commit, protected by Vcb->MetaBlock
+    LARGE_MCB                   Freed;
+    ULONGLONG                   FreedBlocks;
+
+    // Modified metadata that left the cache before being committed
+    LIST_ENTRY                  Stash[EXT2_JOURNAL_HASH];
+    ULONG                       StashCount;
+
+    BOOLEAN                     Initialized;
+    BOOLEAN                     Is64Bit;
+    ULONG                       State;
+
+    // Modified units of Vcb->Extents, some could be counted many times
+    LONG                        DirtyUnits;
+
+    // Modified pages could be in the cache of the volume, even if committed
+    LONG                        CacheDirty;
+
+    // Asynchronous writes of file data in progress
+    LONG                        DataWrites;
+    KEVENT                      DataWritten;
+
+    // How many times the periodic commit gave up
+    ULONG                       BusyCount;
+
+    // Format of the journal
+    ULONG                       Csum;           /* 0, 2 or 3 */
+    ULONG                       CsumSeed;
+    ULONG                       TagSize;
+    ULONG                       TagsPerBlock;
+
+    // The log is the range [First, Last) of the journal file
+    ULONG                       LogBlocks;
+    ULONG                       First;
+    ULONG                       Last;
+    ULONG                       Head;           /* next block to be used */
+    ULONG                       TailBlocks;     /* size of last transaction */
+    ULONG                       Sequence;       /* next transaction */
+
+    // Where the journal file is on the disk
+    ULONG                       RunCount;
+    PEXT2_JOURNAL_RUN           Runs;
+
+    // Copy of the journal superblock, and buffer for a commit
+    PUCHAR                      Jsb;
+    PUCHAR                      Buffer;
+
+    // Superblock that is on the disk, and whether the current transaction
+    // leaves it as it is
+    struct ext4_super_block    *Super;
+    BOOLEAN                     SkipSuper;
+    ULONG                       BufferBlocks;
+
+} EXT2_JOURNAL, *PEXT2_JOURNAL;
 
 //
 // EXT2_VCB Volume Control Block
@@ -732,6 +819,14 @@ typedef struct _EXT2_VCB {
     // Metadata was modified since the last Ext2FlushVcb
     LONG                        MetadataDirty;
 
+    // Journal of the metadata
+    EXT2_JOURNAL                Journal;
+
+    // Tell the device which blocks are freed. TrimEnabled doesn't change while
+    // the volume is mounted, TrimFailed is set if the device refuses.
+    BOOLEAN                     TrimEnabled;
+    BOOLEAN                     TrimFailed;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -807,6 +902,9 @@ typedef struct _EXT2_VCB {
 #define IsExt3ForceWrite()   (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING))
 #define IsVcbForceWrite(Vcb) (IsFlagOn((Vcb)->Flags, VCB_FORCE_WRITING))
 #define CanIWrite(Vcb)       (IsExt3ForceWrite() || (!IsVcbReadOnly(Vcb) && IsVcbForceWrite(Vcb)))
+#define IsVcbJournaling(Vcb) ((Vcb)->Journal.State != EXT2_JOURNAL_NONE)
+/* Journal.Lock is held shared while blocks are freed or allocated */
+#define IsVcbUsingJournalLock(Vcb) (IsVcbJournaling(Vcb) || (Vcb)->TrimEnabled)
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -1243,6 +1341,16 @@ Ext2ReadSync(
     IN ULONG            Length,
     OUT PVOID           Buffer,
     IN BOOLEAN          bVerify );
+
+NTSTATUS
+Ext2WriteSync(
+    IN PEXT2_VCB        Vcb,
+    IN ULONGLONG        Offset,
+    IN ULONG            Length,
+    IN PVOID            Buffer );
+
+NTSTATUS
+Ext2FlushDisk(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2ReadDisk(
@@ -3070,6 +3178,118 @@ Ext2Read (IN PEXT2_IRP_CONTEXT IrpContext);
 
 
 //
+// ext3\commit.c
+//
+
+VOID
+Ext2JournalInitialize(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2JournalDestroy(IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2JournalSetup(IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2WriteRemainingMetadata(IN PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2IsMetadataWritten(IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2JournalSync(
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bClean
+);
+
+NTSTATUS
+Ext2JournalTryCommit(IN PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2JournalBegin(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Length,
+    IN BOOLEAN      bNested
+);
+
+VOID
+Ext2JournalEnd(IN PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2IsVolumeOpen(IN PFILE_OBJECT FileObject);
+
+PEXT2_VCB
+Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext);
+
+VOID
+Ext2JournalEndRequest(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2JournalDataStart(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2JournalDataEnd(IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2JournalStash(
+    IN PEXT2_VCB    Vcb,
+    IN LONGLONG     Offset,
+    IN ULONG        Length,
+    IN PUCHAR       Buffer
+);
+
+VOID
+Ext2JournalUnstash(
+    IN PEXT2_VCB    Vcb,
+    IN LONGLONG     Offset,
+    IN ULONG        Length,
+    OUT PUCHAR      Buffer
+);
+
+VOID
+Ext2JournalAddFreed(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Block,
+    IN ULONG        Number
+);
+
+VOID
+Ext2JournalHideFreed(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        First,
+    IN PRTL_BITMAP  Bitmap
+);
+
+//
+// ext3\trim.c
+//
+
+VOID
+Ext2TrimReadSetting(VOID);
+
+VOID
+Ext2TrimSetup(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimFreed(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimForget(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Block,
+    IN ULONG        Number
+);
+
+VOID
+Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
 // ext3\recover.c
 //
 
@@ -3124,6 +3344,7 @@ typedef struct _EXT2_RW_CONTEXT {
     PFILE_OBJECT        FileObject;
     ULONG               Flags;
     BOOLEAN             Wait;
+    PEXT2_VCB           Vcb;    /* set for file data the journal waits for */
 
 } EXT2_RW_CONTEXT, *PEXT2_RW_CONTEXT;
 

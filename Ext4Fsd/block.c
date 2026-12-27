@@ -214,6 +214,10 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
             pContext->MasterIrp->IoStatus.Information = 0;
         }
 
+        if (pContext->Vcb) {
+            Ext2JournalDataEnd(pContext->Vcb);
+        }
+
         /* release the locked resource acquired by the caller */
         if (pContext->Resource) {
             ExReleaseResourceForThread(pContext->Resource, pContext->ThreadId);
@@ -391,6 +395,14 @@ Ext2ReadWriteBlocks(
             IoMarkIrpPending(pContext->MasterIrp);
         }
 
+        /* the metadata of this data can't be committed before it's written */
+        if (!pContext->Wait && IrpContext->MajorFunction == IRP_MJ_WRITE &&
+            IrpContext->Fcb->Identifier.Type == EXT2FCB &&
+            IsVcbJournaling(Vcb)) {
+            pContext->Vcb = Vcb;
+            Ext2JournalDataStart(Vcb);
+        }
+
         bBugCheck = TRUE;
 
         for (Extent = Chain; Extent != NULL; Extent = Extent->Next) {
@@ -540,6 +552,86 @@ Ext2ReadSync(
             Ext2FreePool(Event, 'EK2E');
             DEC_MEM_COUNT(PS_DISK_EVENT, Event, sizeof(KEVENT));
         }
+    }
+
+    return Status;
+}
+
+/* Write to the disk without the cache. Buffer must be non paged. */
+NTSTATUS
+Ext2WriteSync(
+    IN PEXT2_VCB        Vcb,
+    IN ULONGLONG        Offset,
+    IN ULONG            Length,
+    IN PVOID            Buffer
+)
+{
+    PIRP            Irp;
+    KEVENT          Event;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER   ByteOffset;
+    NTSTATUS        Status;
+
+    ASSERT(Vcb->TargetDeviceObject != NULL);
+    ASSERT((Offset & (SECTOR_SIZE - 1)) == 0);
+    ASSERT((Length & (SECTOR_SIZE - 1)) == 0);
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    ByteOffset.QuadPart = (LONGLONG)Offset;
+
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_WRITE,
+                                       Vcb->TargetDeviceObject,
+                                       Buffer,
+                                       Length,
+                                       &ByteOffset,
+                                       &Event,
+                                       &IoStatus);
+    if (!Irp) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+    if (Status == STATUS_PENDING) {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    return Status;
+}
+
+/* Make sure that the device wrote everything it was given */
+NTSTATUS
+Ext2FlushDisk(IN PEXT2_VCB Vcb)
+{
+    PIRP            Irp;
+    KEVENT          Event;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS        Status;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_FLUSH_BUFFERS,
+                                       Vcb->TargetDeviceObject,
+                                       NULL,
+                                       0,
+                                       NULL,
+                                       &Event,
+                                       &IoStatus);
+    if (!Irp) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+    if (Status == STATUS_PENDING) {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    /* the device has no cache to flush */
+    if (Status == STATUS_INVALID_DEVICE_REQUEST ||
+        Status == STATUS_NOT_SUPPORTED ||
+        Status == STATUS_NOT_IMPLEMENTED) {
+        Status = STATUS_SUCCESS;
     }
 
     return Status;

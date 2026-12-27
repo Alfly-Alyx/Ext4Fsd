@@ -688,6 +688,8 @@ Again:
                    FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
     InterlockedExchange(&Vcb->MetadataDirty, 1);
+    InterlockedExchangeAdd(&Vcb->Journal.DirtyUnits, (LONG)Length);
+    InterlockedExchange(&Vcb->Journal.CacheDirty, 1);
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
@@ -2696,6 +2698,15 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
         ExtentsInitialized = TRUE;
 
+        __try {
+            Ext2JournalInitialize(Vcb);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
+
         /* set block device */
         Vcb->bd.bd_dev = Vcb->RealDevice;
         Vcb->bd.bd_geo = Vcb->DiskGeometry;
@@ -2916,6 +2927,12 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* query parameters from registry */
         Ext2PerformRegistryVolumeParams(Vcb);
 
+        /* from now on, journal the changes of the metadata */
+        Ext2JournalSetup(Vcb);
+
+        /* does the device want to know which blocks are freed ? */
+        Ext2TrimSetup(Vcb);
+
         SetLongFlag(Vcb->Flags, VCB_INITIALIZED);
 
     } __finally {
@@ -2942,6 +2959,8 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             if (Vcb->Volume) {
                 Ext2TearDownStream(Vcb);
             }
+
+            Ext2JournalDestroy(Vcb);
 
             if (ExtentsInitialized) {
                 if (Vcb->bd.bd_bh_cache) {
@@ -3017,6 +3036,8 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
         Ext2TearDownStream(Vcb);
     }
     ASSERT(NULL == Vcb->Volume);
+
+    Ext2JournalDestroy(Vcb);
 
     FsRtlNotifyUninitializeSync(&Vcb->NotifySync);
     Ext2ListExtents(&Vcb->Extents);
@@ -3647,13 +3668,33 @@ static BOOLEAN
 Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
 {
     NTSTATUS        Status;
+    BOOLEAN         bTrim = FALSE;
 
-    if (!Vcb->MetadataDirty) {
+    if (IsVcbJournaling(Vcb)) {
+        return Ext2JournalPeriodicCommit(Vcb);
+    }
+
+    if (!Vcb->MetadataDirty && !Vcb->Journal.FreedBlocks) {
         return TRUE;
+    }
+
+    /* freed blocks can be trimmed if no operation is in progress, otherwise
+       it's done the next time. Only wait if that failed for a long time. */
+    if (Vcb->Journal.FreedBlocks) {
+        bTrim = ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE);
+        if (!bTrim && ++Vcb->Journal.BusyCount >= 6) {
+            bTrim = ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+        }
+        if (bTrim) {
+            Vcb->Journal.BusyCount = 0;
+        }
     }
 
     /* don't wait with the global lock held, it would block the other volumes */
     if (!ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+        if (bTrim) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
         return FALSE;
     }
 
@@ -3666,10 +3707,15 @@ Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
         if (!NT_SUCCESS(Status)) {
             DEBUG(DL_ERR, ( "Ext2FlushDirtyVcb: failed to flush metadata: %xh\n",
                             Status));
+        } else if (bTrim) {
+            Ext2TrimWithoutJournal(Vcb);
         }
     }
 
     ExReleaseResourceLite(&Vcb->MainResource);
+    if (bTrim) {
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+    }
 
     return TRUE;
 }
@@ -3710,6 +3756,9 @@ Ext2FlusherThread(
         if (IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP))
             break;
 
+        if (!Busy) {
+            Ext2TrimReadSetting();
+        }
         Busy = FALSE;
 
         FsRtlEnterFileSystem();

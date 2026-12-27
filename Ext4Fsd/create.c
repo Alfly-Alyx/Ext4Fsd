@@ -2033,15 +2033,12 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
     PIO_STACK_LOCATION  IrpSp;
     PEXT2_VCB           Vcb = 0;
     NTSTATUS            Status = STATUS_OBJECT_NAME_NOT_FOUND;
-    PEXT2_FCBVCB        Xcb = NULL;
     BOOLEAN             PostIrp = FALSE;
     BOOLEAN             VcbResourceAcquired = FALSE;
 
     DeviceObject = IrpContext->DeviceObject;
     Irp = IrpContext->Irp;
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
-    Xcb = (PEXT2_FCBVCB) (IrpSp->FileObject->FsContext);
 
     if (IsExt2FsDevice(DeviceObject)) {
 
@@ -2088,10 +2085,18 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        if ( ((IrpSp->FileObject->FileName.Length == 0) &&
-                (IrpSp->FileObject->RelatedFileObject == NULL)) ||
-                (Xcb && Xcb->Identifier.Type == EXT2VCB)  ) {
+        if (Ext2IsVolumeOpen(IrpSp->FileObject)) {
             Status = Ext2CreateVolume(IrpContext, Vcb);
+
+            /* same condition as in Ext2CreateVolume to flush the volume */
+            if (NT_SUCCESS(Status) && IsVcbJournaling(Vcb) &&
+                (Vcb->LockFile == IrpSp->FileObject ||
+                 FlagOn(IrpSp->Parameters.Create.SecurityContext->DesiredAccess,
+                        FILE_READ_DATA | FILE_WRITE_DATA))) {
+                ExReleaseResourceLite(&Vcb->MainResource);
+                VcbResourceAcquired = FALSE;
+                Ext2JournalSync(Vcb, (Vcb->LockFile == IrpSp->FileObject));
+            }
         } else {
 
             Status = Ext2CreateFile(IrpContext, Vcb, &PostIrp);
