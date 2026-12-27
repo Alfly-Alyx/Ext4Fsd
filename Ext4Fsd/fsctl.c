@@ -1279,6 +1279,156 @@ Ext2GetRetrievalPointerBase (
     return Status;
 }
 
+/* Is Name, such as X: or Volume{...}, the name of this volume ? */
+static BOOLEAN
+Ext2IsNameOfVolume (
+    IN PEXT2_VCB            Vcb,
+    IN PUNICODE_STRING      Name
+)
+{
+    OBJECT_ATTRIBUTES           Attributes;
+    UNICODE_STRING              Device;
+    POBJECT_NAME_INFORMATION    Info = NULL;
+    HANDLE                      Handle = NULL;
+    PWCHAR                      Buffer = NULL;
+    ULONG                       Length = 0;
+    BOOLEAN                     Result = FALSE;
+
+    InitializeObjectAttributes(&Attributes, Name,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenSymbolicLinkObject(&Handle, GENERIC_READ, &Attributes))) {
+        return FALSE;
+    }
+
+    Buffer = Ext2AllocatePool(PagedPool, PAGE_SIZE, 'NL2E');
+    Info = Ext2AllocatePool(PagedPool, PAGE_SIZE, 'NL2E');
+    if (Buffer && Info) {
+        Device.Buffer = Buffer;
+        Device.Length = 0;
+        Device.MaximumLength = PAGE_SIZE;
+        if (NT_SUCCESS(ZwQuerySymbolicLinkObject(Handle, &Device, NULL)) &&
+            NT_SUCCESS(ObQueryNameString(Vcb->Vpb->RealDevice, Info,
+                                         PAGE_SIZE, &Length))) {
+            Result = Info->Name.Length > 0 &&
+                     RtlEqualUnicodeString(&Device, &Info->Name, TRUE);
+        }
+    }
+
+    if (Buffer)
+        Ext2FreePool(Buffer, 'NL2E');
+    if (Info)
+        Ext2FreePool(Info, 'NL2E');
+    ZwClose(Handle);
+
+    return Result;
+}
+
+/* Get the target to be stored in the symlink. A path from the root of the
+   volume (absolute symlink or junction) is made relative to the directory of
+   the link: Linux has no drive letters, and it could mount the volume anywhere.
+   Target->Buffer is to be freed by the caller. */
+static NTSTATUS
+Ext2ReparseDataToTarget (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN PREPARSE_DATA_BUFFER RDB,
+    OUT PUNICODE_STRING     Target
+)
+{
+    UNICODE_STRING  Prefix = RTL_CONSTANT_STRING(L"\\??\\");
+    UNICODE_STRING  Path, Volume;
+    PEXT2_MCB       Parent;
+    ULONG           Depth = 0, Length, i;
+    BOOLEAN         Relative = FALSE;
+
+    if (RDB->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) {
+        Path.Buffer = (PWCHAR)((PUCHAR)RDB->MountPointReparseBuffer.PathBuffer +
+                               RDB->MountPointReparseBuffer.SubstituteNameOffset);
+        Path.Length = RDB->MountPointReparseBuffer.SubstituteNameLength;
+    } else {
+        Path.Buffer = (PWCHAR)((PUCHAR)RDB->SymbolicLinkReparseBuffer.PathBuffer +
+                               RDB->SymbolicLinkReparseBuffer.SubstituteNameOffset);
+        Path.Length = RDB->SymbolicLinkReparseBuffer.SubstituteNameLength;
+        Relative = IsFlagOn(RDB->SymbolicLinkReparseBuffer.Flags, SYMLINK_FLAG_RELATIVE);
+    }
+    Path.Length &= ~1;
+    Path.MaximumLength = Path.Length;
+    if (Path.Length == 0) {
+        return STATUS_IO_REPARSE_DATA_INVALID;
+    }
+
+    if (!Relative) {
+
+        /* \??\X:\dir\file: only a target in this volume can be stored */
+        if (!RtlPrefixUnicodeString(&Prefix, &Path, TRUE)) {
+            return STATUS_NOT_SUPPORTED;
+        }
+        for (i = Prefix.Length / sizeof(WCHAR); i < Path.Length / sizeof(WCHAR); i++) {
+            if (Path.Buffer[i] == L'\\')
+                break;
+        }
+        Volume = Path;
+        Volume.Length = Volume.MaximumLength = (USHORT)(i * sizeof(WCHAR));
+        if (!Ext2IsNameOfVolume(Vcb, &Volume)) {
+            return STATUS_NOT_SUPPORTED;
+        }
+        Path.Buffer += i;
+        Path.Length -= Volume.Length;
+
+    } else if (Path.Buffer[0] != L'\\') {
+
+        /* already relative to the directory of the link */
+        Target->Buffer = Ext2AllocatePool(PagedPool, Path.Length, 'NL2E');
+        if (!Target->Buffer) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlCopyMemory(Target->Buffer, Path.Buffer, Path.Length);
+        Target->Length = Target->MaximumLength = Path.Length;
+        return STATUS_SUCCESS;
+    }
+
+    while (Path.Length && Path.Buffer[0] == L'\\') {
+        Path.Buffer++;
+        Path.Length -= sizeof(WCHAR);
+    }
+    while (Path.Length && Path.Buffer[Path.Length / sizeof(WCHAR) - 1] == L'\\') {
+        Path.Length -= sizeof(WCHAR);
+    }
+
+    ExAcquireResourceSharedLite(&Vcb->McbLock, TRUE);
+    for (Parent = Mcb->Parent; Parent && !IsMcbRoot(Parent); Parent = Parent->Parent) {
+        Depth++;
+    }
+    ExReleaseResourceLite(&Vcb->McbLock);
+
+    /* "..\" for every directory above the link, "." for the root itself */
+    Length = Depth * 3 * sizeof(WCHAR) + Path.Length + sizeof(WCHAR);
+    if (Length > USHRT_MAX) {
+        return STATUS_NAME_TOO_LONG;
+    }
+    Target->Buffer = Ext2AllocatePool(PagedPool, Length, 'NL2E');
+    if (!Target->Buffer) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    for (i = 0; i < Depth; i++) {
+        RtlCopyMemory(&Target->Buffer[i * 3], L"..\\", 3 * sizeof(WCHAR));
+    }
+    i *= 3;
+    if (Path.Length) {
+        RtlCopyMemory(&Target->Buffer[i], Path.Buffer, Path.Length);
+        i += Path.Length / sizeof(WCHAR);
+    } else if (Depth) {
+        i--;    /* no backslash at the end */
+    } else {
+        Target->Buffer[i++] = L'.';
+    }
+    Target->Length = (USHORT)(i * sizeof(WCHAR));
+    Target->MaximumLength = (USHORT)Length;
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 Ext2InspectReparseData(
     IN PREPARSE_DATA_BUFFER RDB,
@@ -1302,6 +1452,16 @@ Ext2InspectReparseData(
         goto out;
     }
 
+    if (RDB->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) {
+        if ((PUCHAR)RDB->MountPointReparseBuffer.PathBuffer
+              + RDB->MountPointReparseBuffer.SubstituteNameOffset
+              + RDB->MountPointReparseBuffer.SubstituteNameLength
+            > (PUCHAR)RDB + InputBufferLength ) {
+            Status = STATUS_BUFFER_OVERFLOW;
+        }
+        goto out;
+    }
+
     if (RDB->ReparseTag != IO_REPARSE_TAG_SYMLINK) {
         Status = STATUS_NOT_IMPLEMENTED;
         goto out;
@@ -1320,11 +1480,6 @@ Ext2InspectReparseData(
           + RDB->SymbolicLinkReparseBuffer.PrintNameLength
         > (PUCHAR)RDB + InputBufferLength) {
         Status = STATUS_BUFFER_OVERFLOW;
-        goto out;
-    }
-
-    if (RDB->SymbolicLinkReparseBuffer.Flags != SYMLINK_FLAG_RELATIVE) {
-        Status = STATUS_NOT_IMPLEMENTED;
         goto out;
     }
 
@@ -1593,6 +1748,8 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN             MainResourceAcquired = FALSE;
     BOOLEAN             FcbLockAcquired = FALSE;
 
+    RtlZeroMemory(&UniName, sizeof(UNICODE_STRING));
+
     __try {
 
         Ccb = IrpContext->Ccb;
@@ -1643,11 +1800,30 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        UniName.Length = RDB->SymbolicLinkReparseBuffer.SubstituteNameLength;
-        UniName.MaximumLength = UniName.Length;
-        UniName.Buffer =
-            (PWCHAR)((PUCHAR)&RDB->SymbolicLinkReparseBuffer.PathBuffer
-             + RDB->SymbolicLinkReparseBuffer.SubstituteNameOffset);
+        if (IsVcbReadOnly(Vcb)) {
+            Status = STATUS_MEDIA_WRITE_PROTECTED;
+            __leave;
+        }
+
+        /* the content would be lost */
+        if (S_ISDIR(Mcb->Inode.i_mode)) {
+            if (!Ext2IsDirectoryEmpty(IrpContext, Vcb, Mcb)) {
+                Status = STATUS_DIRECTORY_NOT_EMPTY;
+                __leave;
+            }
+        } else if (RDB->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT &&
+                   !IsMcbDirectory(Mcb)) {
+            Status = STATUS_NOT_A_DIRECTORY;
+            __leave;
+        } else if (S_ISREG(Mcb->Inode.i_mode) && Mcb->Inode.i_size) {
+            Status = STATUS_NOT_SUPPORTED;
+            __leave;
+        }
+
+        Status = Ext2ReparseDataToTarget(Vcb, Mcb, RDB, &UniName);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         OemNameLength = Ext2UnicodeToOEMSize(Vcb, &UniName);
         if (OemNameLength > USHRT_MAX) {
@@ -1713,6 +1889,10 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
         
         if (OemNameBuffer) {
             Ext2FreePool(OemNameBuffer, 'NL2E');
+        }
+
+        if (UniName.Buffer) {
+            Ext2FreePool(UniName.Buffer, 'NL2E');
         }
         
         if (NT_SUCCESS(Status)) {
