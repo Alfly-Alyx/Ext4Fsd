@@ -344,6 +344,10 @@ typedef VOID (__stdcall *PFORMATEX)( PWCHAR DriveRoot,
 
 typedef struct _EXT2_PARTITION *PEXT2_PARTITION;
 
+/* the descriptor is followed by the strings (vendor, product, serial)
+   that its offsets refer to */
+#define EXT2_SDD_SIZE   (1024)
+
 typedef struct _EXT2_DISK {
 
     ULONG               Magic;
@@ -358,7 +362,10 @@ typedef struct _EXT2_DISK {
     UCHAR               NumParts;
     UCHAR               ExtStart;
     DISK_GEOMETRY       DiskGeometry;
-    STORAGE_DEVICE_DESCRIPTOR   SDD;
+    union {
+        STORAGE_DEVICE_DESCRIPTOR   SDD;
+        CHAR                    SDDBuffer[EXT2_SDD_SIZE];
+    };
     STORAGE_ADAPTER_DESCRIPTOR  SAD;
     PDRIVE_LAYOUT_INFORMATION_EXT Layout;
 
@@ -380,7 +387,10 @@ typedef struct _EXT2_CDROM {
     ULONGLONG           DrvLetters;
 
     DISK_GEOMETRY       DiskGeometry;
-    STORAGE_DEVICE_DESCRIPTOR   SDD;
+    union {
+        STORAGE_DEVICE_DESCRIPTOR   SDD;
+        CHAR                    SDDBuffer[EXT2_SDD_SIZE];
+    };
     STORAGE_ADAPTER_DESCRIPTOR  SAD;
     EXT2_VOLUME_PROPERTY3       EVP;
 } EXT2_CDROM, *PEXT2_CDROM;
@@ -534,6 +544,17 @@ Ext2QueryProperty(
     STORAGE_PROPERTY_ID Id,
     PVOID               DescBuf,
     ULONG               DescSize
+    );
+
+NT::NTSTATUS
+Ext2QueryDeviceDescriptor(
+    HANDLE                      Handle,
+    PSTORAGE_DEVICE_DESCRIPTOR  SDD
+    );
+
+CString
+Ext2QueryDeviceName(
+    PSTORAGE_DEVICE_DESCRIPTOR  SDD
     );
 
 PDRIVE_LAYOUT_INFORMATION_EXT

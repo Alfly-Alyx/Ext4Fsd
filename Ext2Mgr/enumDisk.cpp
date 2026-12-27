@@ -877,6 +877,87 @@ Ext2QueryProperty(
 }
 
 /*
+ * Ext2QueryDeviceDescriptor
+ *     Get the device descriptor together with its strings
+ *
+ * ARGUMENTS:
+ *     Handle:    Disk or cdrom handle.
+ *     SDD:       Buffer of EXT2_SDD_SIZE bytes.
+ *
+ * RETURNS: 
+ *     Success or Fail
+ *
+ * NOTES: 
+ *     Offsets that do not point to a string in the buffer are cleared
+ */
+
+NT::NTSTATUS
+Ext2QueryDeviceDescriptor(
+    HANDLE                      Handle,
+    PSTORAGE_DEVICE_DESCRIPTOR  SDD
+    )
+{
+    NT::NTSTATUS    status;
+
+    /* the last byte is not used, the strings are always terminated */
+    memset(SDD, 0, EXT2_SDD_SIZE);
+    status = Ext2QueryProperty(Handle, StorageDeviceProperty,
+                               SDD, EXT2_SDD_SIZE - 1);
+
+    if (SDD->VendorIdOffset >= EXT2_SDD_SIZE) {
+        SDD->VendorIdOffset = 0;
+    }
+    if (SDD->ProductIdOffset >= EXT2_SDD_SIZE) {
+        SDD->ProductIdOffset = 0;
+    }
+    if (SDD->SerialNumberOffset >= EXT2_SDD_SIZE) {
+        SDD->SerialNumberOffset = 0;
+    }
+
+    return status;
+}
+
+/*
+ * Ext2QueryDeviceName
+ *     Get the name of a disk or cdrom: vendor and product
+ *
+ * ARGUMENTS:
+ *     SDD:       Descriptor filled by Ext2QueryDeviceDescriptor.
+ *
+ * RETURNS: 
+ *     The name, empty if the device doesn't give any
+ *
+ * NOTES: 
+ *     N/A
+ */
+
+CString
+Ext2QueryDeviceName(
+    PSTORAGE_DEVICE_DESCRIPTOR  SDD
+    )
+{
+    CString     vendor, name;
+
+    if (SDD->VendorIdOffset) {
+        vendor = (PCHAR)SDD + SDD->VendorIdOffset;
+        vendor.TrimLeft();
+        vendor.TrimRight();
+    }
+
+    if (SDD->ProductIdOffset) {
+        name = (PCHAR)SDD + SDD->ProductIdOffset;
+        name.TrimLeft();
+        name.TrimRight();
+    }
+
+    if (!vendor.IsEmpty() && !name.IsEmpty()) {
+        vendor += " ";
+    }
+
+    return vendor + name;
+}
+
+/*
  * Ext2QueryDisk
  *     Get volume gemmetry information ...
  *
@@ -1476,10 +1557,7 @@ Ext2LoadDisks()
             }
         }
 
-        status = Ext2QueryProperty( Handle, StorageDeviceProperty,
-                                    (PVOID)&gDisks[i].SDD,
-                                    sizeof(STORAGE_DEVICE_DESCRIPTOR)
-                                  );
+        status = Ext2QueryDeviceDescriptor(Handle, &gDisks[i].SDD);
         if (!NT_SUCCESS(status)) {
             goto Next;
         }
@@ -1918,10 +1996,7 @@ Ext2LoadCdroms()
             continue;
         }
 
-        status = Ext2QueryProperty( Handle, StorageDeviceProperty,
-                                    (PVOID)&gCdroms[i].SDD,
-                                    sizeof(STORAGE_DEVICE_DESCRIPTOR)
-                                  );
+        status = Ext2QueryDeviceDescriptor(Handle, &gCdroms[i].SDD);
         if (!NT_SUCCESS(status)) {
             goto Next;
         }
@@ -4081,6 +4156,8 @@ Ext2InsertDisk(
     nItem = List->InsertItem( LVIF_PARAM|LVIF_IMAGE, nItem, NULL,
                              0, 0, nImage, (LPARAM)Disk);
     List->SetItem( nItem, 0, LVIF_TEXT, (LPCSTR)devName, 0, 0, 0,0);
+    List->SetItem( nItem, 1, LVIF_TEXT,
+                   (LPCSTR)Ext2QueryDeviceName(&Disk->SDD), 0, 0, 0,0);
 
     if (Disk->NumParts > 0) {
         for (i=0; i < Disk->NumParts; i++) {
@@ -4166,6 +4243,8 @@ Ext2InsertCdromAsDisk(
     nItem = List->InsertItem( LVIF_PARAM|LVIF_IMAGE, nItem, NULL,
                              0, 0, nImage, (LPARAM)Cdrom);
     List->SetItem( nItem, 0, LVIF_TEXT, (LPCSTR)devName, 0, 0, 0,0);
+    List->SetItem( nItem, 1, LVIF_TEXT,
+                   (LPCSTR)Ext2QueryDeviceName(&Cdrom->SDD), 0, 0, 0,0);
 
     nItem = List->GetItemCount();
     nImage = 0;
