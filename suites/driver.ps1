@@ -1,0 +1,14 @@
+# dot-sourced by go.ps1: installs C:\t\Ext2Fsd.sys and starts it
+function Start-Ext2Fsd {
+  Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null; Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
+  sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null
+  $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'; New-Item "$k\Parameters", "$k\Volumes" -Force | Out-Null
+  foreach ($p in @{ AutoMount = 1; CheckingBitmap = 0; Ext3ForceWriting = 1; WritingSupport = 1 }.GetEnumerator()) { New-ItemProperty "$k\Parameters" $p.Key -Value $p.Value -PropertyType DWord -Force | Out-Null }
+  New-ItemProperty "$k\Parameters" CodePage -Value utf8 | Out-Null
+  Note "driver: $(sc.exe start Ext2Fsd | Select-String STATE, FAILED)" }
+function On($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"
+  Set-Disk $k.Number -IsOffline $false; Set-Disk $k.Number -IsReadOnly $false; Start-Sleep 2
+  "select disk $($k.Number)", 'select partition 1', 'assign letter=X' | Set-Content C:\t\dp.txt; Note ((diskpart /s C:\t\dp.txt | Select-Object -Last 2) -join ' '); Start-Sleep 2 }
+function Off { Write-VolumeCache X -EA 0; 'select volume X', 'remove letter=X' | Set-Content C:\t\dp.txt; $p = Start-Process diskpart '/s C:\t\dp.txt' -PassThru; if (!$p.WaitForExit(60000)) { Note 'TIMEOUT remove letter' }
+  $p = Start-Process powershell "-c Set-Disk $($k.Number) -IsOffline `$true" -PassThru; if (!$p.WaitForExit(60000)) { Note 'TIMEOUT offline' } }
+$bad = 0; function check($w, $g, $e) { if ("$g" -eq "$e") { Note "OK   $w = $g" } else { Note "FAIL $w = $g, expected $e"; $script:bad++ } }

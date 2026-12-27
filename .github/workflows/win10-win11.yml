@@ -1,14 +1,44 @@
 name: windows 10 and 11
 on: { push: { branches: [ 'ci/win10-win11' ] } }
 permissions: { contents: read }
-concurrency: { group: win10-win11, cancel-in-progress: true }
+concurrency: { group: win10-win11, cancel-in-progress: false }
 jobs:
-  base:
+  e2fsck:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { os: [ win10, win11 ] } }
     steps:
       - uses: actions/checkout@v4
+        with: { ref: feature/repair-ext2-ext3-ext4 }
       - run: |
-          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage >/dev/null
-          sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/win.raw
+          sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
+          (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
+  build:
+    needs: e2fsck
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: e2fsck, path: e2fsck }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: pkg, path: pkg, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy: { fail-fast: false, matrix: { os: [ win10, win11 ], part: [ a, b, c ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: pkg, path: pkg }
+      - run: |
+          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk >/dev/null
+          sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/base.raw
+      - run: |
+          grep "^${{ matrix.part }} " plan.txt | while read -r part label suite version arg; do sudo -E bash suite.sh "$label" $suite $version $arg </dev/null; done
+          echo "===== SUMMARY ${{ matrix.os }}"; cat /tmp/summary

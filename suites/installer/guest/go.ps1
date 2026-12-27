@@ -1,0 +1,22 @@
+. C:\t\note.ps1
+trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
+. C:\t\driver.ps1; $sys = 'C:\Windows\System32'; Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+function Key($k) { Note "KEY $k"; Start-Sleep 6 }; function Shot($n) { Note "SHOT $n"; Start-Sleep 6 }
+function Setup { $p = Start-Process C:\t\Ext2Fsd-setup.exe /S -PassThru; foreach ($i in 1..12) { if ($p.WaitForExit(25000)) { break }; if ($i -in 2, 5, 8) { Shot "setup$i" }; Key ret }; if (!$p.HasExited) { 'timeout' } else { $p.ExitCode } }
+function Vf { Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat' }
+function Reg { ('ext2', 'ext3', 'ext4' | ? { (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\VolFormat\FileSystems\$_" -EA 0).Library -eq "$sys\u$_.dll" }) -join ' ' }
+$foreign = Test-Path C:\t\foreign.txt; $vol = Test-Path C:\t\volformat.txt
+if ($foreign) { Set-Content $sys\uraw.dll 'another program' }
+if ($vol) { $hosts = "$sys\drivers\etc\hosts"; $old = Get-Content $hosts -Raw; Add-Content $hosts "`r`n127.0.0.1 github.com"; ipconfig /flushdns | Out-Null
+  check 'offline: exit code' (Setup) 0; check 'offline: VolFormat' (Vf) False; check 'offline: registered' (Reg) ''; check 'offline: driver' (Get-Service Ext2Fsd).Status Running
+  Set-Content $hosts $old; ipconfig /flushdns | Out-Null; Note "network: $((Test-NetConnection github.com -Port 443 -WarningAction SilentlyContinue).TcpTestSucceeded)"
+  Get-Process Ext2Mgr, Ext2Srv -EA 0 | Stop-Process -Force }
+check 'exit code' (Setup) 0; check 'driver' (Get-Service Ext2Fsd).Status Running; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
+if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }
+if ($foreign) { check 'foreign uraw.dll kept' "$(Get-Content $sys\uraw.dll)" 'another program' }
+$dir = Split-Path (Get-ChildItem 'C:\Program Files*' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process
+Start-Process "$dir\Uninstall.exe"; Start-Sleep 6; Key y; Start-Sleep 25; Key ret; Start-Sleep 20; Shot uninstalled; Key alt-l; Start-Sleep 20
+check 'uext4.dll removed' (Test-Path $sys\uext4.dll) False
+if ($vol) { check 'entries removed' (Reg) ''; check 'VolFormat kept' (Vf) True }
+if ($foreign) { check 'foreign uraw.dll kept after uninstall' "$(Get-Content $sys\uraw.dll)" 'another program' }
+Note "failed: $bad"; Note ' FIN'

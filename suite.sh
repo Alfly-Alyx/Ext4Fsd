@@ -1,0 +1,8 @@
+#!/bin/bash
+# suite.sh LABEL SUITE VERSION [ARG] : runs suites/SUITE with the files of pkg/VERSION on a fresh copy of /mnt/base.raw
+export TOP=$(cd "$(dirname "$0")" && pwd); export PK=$TOP/pkg SYS=$TOP/pkg/$3; export DRV=$SYS
+[ -f $SYS/uses ] && DRV=$PK/$(cat $SYS/uses)
+S=$(mktemp -d); cp -r $TOP/suites/$2/. $S; cd $S; rm -rf /mnt/w sys pkg; mkdir -p sys pkg; cp $DRV/Ext2Fsd.sys $PK/test.cer sys; cp $SYS/* $PK/test.cer pkg
+echo "##### BEGIN $1 ($2, version $3)"; T=$SECONDS; timeout -k 20 ${LIMIT:-60}m bash run.sh ${4:-fixed} 2>&1; R=$?
+pkill -9 qemu-system; losetup -D; umount $S/m $S/x 2>/dev/null; cd /; rm -rf /mnt/w $S; echo "##### END $1 : exit $R, $((SECONDS-T)) s"
+echo "$1 : exit $R, $((SECONDS-T)) s" >> /tmp/summary; exit 0
