@@ -8,6 +8,7 @@ b pr119 dataloss pr119
 b pr120 repair pr120
 b pr120-foreign-uraw installer pr120 foreign
 b symbolic-links links links
+b ext2mgr ext2mgr ext2mgr new
 c all-bluescreen bluescreen all
 c all-automount automount all
 c all-format format all
@@ -15,3 +16,5 @@ c all-ext234 ext234 all
 c all-dataloss dataloss all
 c all-repair repair all
 c all-links links all
+c all-ext2mgr ext2mgr all new
+c all-ext-card-replug ext2mgr all extcard
