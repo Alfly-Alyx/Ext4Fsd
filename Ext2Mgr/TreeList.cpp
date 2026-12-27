@@ -217,6 +217,18 @@ void CTreeList::DrawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
             ::DrawText(lpDrawItemStruct->hDC, lpBuffer, (int)strlen(lpBuffer), 
                               &rcText, DT_LEFT) ;
 
+            /* the name of the disk, at the right end of the line */
+            if (nCol == 0) {
+                CString name = GetItemText(lpDrawItemStruct->itemID, 1);
+                CRect rcName = rcText;
+
+                rcName.right = lpDrawItemStruct->rcItem.left +
+                               CRect(lpDrawItemStruct->rcItem).Width() * 7 / 8;
+                rcName.left += GetColumnWidth(0);
+                pDC->DrawText(name, &rcName, DT_RIGHT | DT_SINGLELINE |
+                                    DT_NOPREFIX | DT_END_ELLIPSIS);
+            }
+
             CRect rect = lpDrawItemStruct->rcItem;
             int rc = 0;
             BITMAP  cs;
