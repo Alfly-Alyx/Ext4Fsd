@@ -21,7 +21,10 @@ Note "language $((Get-UICulture).Name), right-click entry '$menu', program name 
 check 'chkdsk registration' (Chkr) "$env:windir\System32\uext4.dll $env:windir\System32\uext4.dll"
 if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }
 if ($foreign) { check 'foreign uraw.dll kept' "$(Get-Content $sys\uraw.dll)" 'another program' }
-$dir = Split-Path (Get-ChildItem 'C:\Program Files*', 'C:\Other folder' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process; Note "installed in $dir"; if ($vol) { Set-Content "$dir\mine.txt" 'mine' }
+$dir = Split-Path (Get-ChildItem 'C:\Program Files*', 'C:\Other folder' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process; Note "installed in $dir"
+Add-Type -AssemblyName System.Drawing; foreach ($f in 'C:\t\Ext2Fsd-setup.exe', "$dir\Uninstall.exe") { $m = New-Object IO.MemoryStream; [Drawing.Icon]::ExtractAssociatedIcon($f).ToBitmap().Save($m, [Drawing.Imaging.ImageFormat]::Png); Note "ICON $(Split-Path $f -Leaf) $([Convert]::ToBase64String($m.ToArray()))" }
+$l = Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ext2Fsd\*nstall*.lnk" | select -First 1; if ($l) { $c = (New-Object -ComObject WScript.Shell).CreateShortcut($l.FullName); Note "shortcut $($l.Name): $($c.TargetPath), icon $($c.IconLocation)" }
+; if ($vol) { Set-Content "$dir\mine.txt" 'mine' }
 Start-Process "$dir\Uninstall.exe"; Start-Sleep 6; Shot question; Key ret; foreach ($i in 1..30) { Start-Sleep 3; Answer; if (!(Test-Path "$dir\Uninstall.exe")) { break } }; Start-Sleep 6; Answer; Shot uninstalled; foreach ($w in [Dlg]::All()) { Note "still open: $($w[3])" }
 check 'chkdsk registration removed' (Chkr) ''; check 'license of e2fsck removed' (Test-Path "$dir\Documents\e2fsck-licenses.txt") False; check 'uext4.dll removed' (Test-Path $sys\uext4.dll) False
 if ($vol) { check 'entries removed' (Reg) ''; check 'VolFormat kept' (Vf) True }
