@@ -1214,6 +1214,10 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                 LARGE_INTEGER AllocationSize, Last;
 
+                /* if the request has to be done again, FileSize could already be
+                   the new one: don't append the data after it */
+                IoStackLocation->Parameters.Write.ByteOffset = ByteOffset;
+
                 if (!ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE)) {
                     Status = STATUS_PENDING;
                     __leave;
@@ -1612,7 +1616,8 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
 
     } __finally {
 
-        if (bCompleteRequest) {
+        /* after an exception, Ext2ExceptionHandler still needs the request */
+        if (bCompleteRequest && !IrpContext->ExceptionInProgress) {
             Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
