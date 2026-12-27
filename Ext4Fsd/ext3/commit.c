@@ -31,6 +31,11 @@
  * group descriptors do. So the cache of the volume is regularly cleaned by
  * Ext2FlushVcb, which needs Vcb->MainResource: never call it from a commit.
  *
+ * The superblock is not written when only its counts changed, as Linux does:
+ * they are computed again from the group descriptors at the next mount. It has
+ * a checksum that Linux verifies before it replays the journal, so the volume
+ * can't be mounted if the machine stops when half of it is written.
+ *
  * Blocks freed since the last commit are not allocated again before the next
  * one: the metadata on the disk still refers to them.
  *
@@ -106,6 +111,10 @@ Ext2JournalNextRun(
         /* two runs can be in the same block, if it's larger than a page */
         if (Start < Cursor->End) {
             Start = Cursor->End;
+        }
+        if (Vcb->Journal.SkipSuper &&
+            Start == (SUPER_BLOCK_OFFSET >> BLOCK_BITS)) {
+            Start++;
         }
         if (Start < End) {
             Cursor->Block = Start;
@@ -426,7 +435,28 @@ Ext2JournalWriteSuper(
                                                   s_checksum)));
     }
 
-    return Ext2WriteSync(Vcb, Start, Length, Journal->Buffer);
+    Status = Ext2WriteSync(Vcb, Start, Length, Journal->Buffer);
+    if (NT_SUCCESS(Status)) {
+        RtlCopyMemory(Journal->Super, es, sizeof(*es));
+    }
+
+    return Status;
+}
+
+/* Is the superblock the same as on the disk, except for what Linux does not
+   expect to be exact after a crash ? */
+static BOOLEAN
+Ext2JournalIsSuperWritten(IN PEXT2_VCB Vcb)
+{
+    struct ext4_super_block *Disk = Vcb->Journal.Super;
+    struct ext4_super_block *es = (struct ext4_super_block *)Vcb->SuperBlock;
+
+    Disk->s_free_blocks_count_lo = es->s_free_blocks_count_lo;
+    Disk->s_free_blocks_count_hi = es->s_free_blocks_count_hi;
+    Disk->s_free_inodes_count = es->s_free_inodes_count;
+    Disk->s_checksum = es->s_checksum;
+
+    return RtlEqualMemory(Disk, es, sizeof(*es));
 }
 
 /* Write all the modified metadata to its final place */
@@ -752,7 +782,7 @@ Ext2JournalWaitForData(IN PEXT2_VCB Vcb)
 
 /* Commit everything that was modified. Journal.Lock must be held exclusive. */
 static NTSTATUS
-Ext2JournalCommit(IN PEXT2_VCB Vcb)
+Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
 {
     PEXT2_JOURNAL   Journal = &Vcb->Journal;
     ULONG           Number, Needed, Size, Start, Head;
@@ -788,7 +818,13 @@ Ext2JournalCommit(IN PEXT2_VCB Vcb)
         }
     }
 
+    Journal->SkipSuper = Ext2JournalIsSuperWritten(Vcb);
     Number = Ext2JournalCountBlocks(Vcb);
+    if (Number == 0) {
+        /* Ext2JournalDeactivate will write the superblock */
+        Ext2JournalSetWritten(Vcb);
+        return STATUS_SUCCESS;
+    }
     Needed = Number + (Number + Journal->TagsPerBlock - 1) /
              Journal->TagsPerBlock + 1;
     Size = Journal->Last - Journal->First;
@@ -838,12 +874,23 @@ Ext2JournalCommit(IN PEXT2_VCB Vcb)
         return Status;
     }
 
+    RtlCopyMemory(Journal->Super, Vcb->SuperBlock, sizeof(*Journal->Super));
     Journal->TailBlocks = Needed;
     Journal->Head = Head;
     Journal->Sequence++;
     Ext2JournalSetWritten(Vcb);
 
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Ext2JournalCommit(IN PEXT2_VCB Vcb)
+{
+    NTSTATUS        Status = Ext2JournalCommitAll(Vcb);
+
+    Vcb->Journal.SkipSuper = FALSE;
+
+    return Status;
 }
 
 /* Mark the journal as empty: there is nothing to recover if the device is
@@ -1475,6 +1522,11 @@ Ext2JournalFreeBuffers(IN PEXT2_VCB Vcb)
         Journal->Jsb = NULL;
     }
 
+    if (Journal->Super) {
+        Ext2FreePool(Journal->Super, EXT2_JOURNAL_MAGIC);
+        Journal->Super = NULL;
+    }
+
     if (Journal->Buffer) {
         Ext2FreePool(Journal->Buffer, EXT2_JOURNAL_MAGIC);
         Journal->Buffer = NULL;
@@ -1512,7 +1564,10 @@ Ext2JournalSetup(IN PEXT2_VCB Vcb)
                                        BLOCK_BITS, EXT2_JOURNAL_MAGIC);
     Journal->Jsb = Ext2AllocatePool(NonPagedPool, BLOCK_SIZE,
                                     EXT2_JOURNAL_MAGIC);
-    if (Journal->Buffer == NULL || Journal->Jsb == NULL) {
+    Journal->Super = Ext2AllocatePool(NonPagedPool, sizeof(*Journal->Super),
+                                      EXT2_JOURNAL_MAGIC);
+    if (Journal->Buffer == NULL || Journal->Jsb == NULL ||
+        Journal->Super == NULL) {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto errorout;
     }

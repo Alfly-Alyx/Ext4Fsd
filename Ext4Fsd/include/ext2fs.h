@@ -690,6 +690,11 @@ typedef struct _EXT2_JOURNAL {
     // Copy of the journal superblock, and buffer for a commit
     PUCHAR                      Jsb;
     PUCHAR                      Buffer;
+
+    // Superblock that is on the disk, and whether the current transaction
+    // leaves it as it is
+    struct ext4_super_block    *Super;
+    BOOLEAN                     SkipSuper;
     ULONG                       BufferBlocks;
 
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
