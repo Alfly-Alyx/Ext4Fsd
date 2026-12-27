@@ -3530,9 +3530,15 @@ Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
     }
 
     /* freed blocks can be trimmed if no operation is in progress, otherwise
-       it's done the next time */
+       it's done the next time. Only wait if that failed for a long time. */
     if (Vcb->Journal.FreedBlocks) {
         bTrim = ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE);
+        if (!bTrim && ++Vcb->Journal.BusyCount >= 6) {
+            bTrim = ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+        }
+        if (bTrim) {
+            Vcb->Journal.BusyCount = 0;
+        }
     }
 
     /* don't wait with the global lock held, it would block the other volumes */
