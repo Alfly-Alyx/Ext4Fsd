@@ -59,6 +59,10 @@ The solution `Ext4Fsd.sln` opens in Visual Studio 2022 and needs the Windows Dri
 
 A driver that you build yourself is not signed by Microsoft. 64-bit Windows only loads it in test signing mode, which is best kept to a virtual machine.
 
+### Contributing
+
+This project is open source and based on the one by Bo Branten. You may reuse, modify and share it. If possible, propose your changes [in the original repository](https://github.com/bobranten/Ext4Fsd), or here if they only concern this version.
+
 ### Authors and license
 
 - **Matt Wu:** author of [Ext2Fsd](http://www.ext2fsd.com), [GitHub](https://github.com/matt-wu)
@@ -128,6 +132,10 @@ Cette liste décrit le code de la branche `master`.
 La solution `Ext4Fsd.sln` s'ouvre dans Visual Studio 2022 et demande le Windows Driver Kit (WDK). Elle contient le pilote (`Ext4Fsd`), le gestionnaire (`Ext2Mgr`) et le service (`Ext2Srv`).
 
 Un pilote que vous compilez vous-même n'est pas signé par Microsoft. Windows 64 bits ne le charge qu'en mode de signature de test, à réserver de préférence à une machine virtuelle.
+
+### Contribuer
+
+Ce projet est open source et basé sur celui de Bo Branten. Vous pouvez le reprendre, le modifier et le partager. Si possible, proposez vos changements [sur son dépôt](https://github.com/bobranten/Ext4Fsd), ou ici s'ils concernent seulement cette version.
 
 ### Auteurs et licence
 
