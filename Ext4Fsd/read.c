@@ -81,6 +81,7 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN             Nocache;
     BOOLEAN             SynchronousIo;
     BOOLEAN             MainResourceAcquired = FALSE;
+    BOOLEAN             StashLockAcquired = FALSE;
 
     PUCHAR              Buffer = NULL;
     EXT2_EXTENT         BlockArray;
@@ -151,6 +152,17 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
          */
 
         if (Ccb != NULL && !PagingIo) {
+
+            if (IsVcbJournaling(Vcb) &&
+                !FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE) &&
+                !FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+
+                if (!IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT)) {
+                    Status = STATUS_PENDING;
+                    __leave;
+                }
+                Ext2JournalSync(Vcb, FALSE);
+            }
 
             if (!ExAcquireResourceExclusiveLite(
                         &Vcb->MainResource,
@@ -233,6 +245,20 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             BlockArray.Length = Length;
             BlockArray.Next = NULL;
 
+            /* some modified blocks could be neither in the cache nor on the
+               disk, if the journal is waiting to commit them */
+            if (PagingIo && IsVcbJournaling(Vcb) && Vcb->Journal.StashCount) {
+
+                Buffer = Ext2GetUserBuffer(Irp);
+                if (Buffer == NULL) {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    __leave;
+                }
+                ExAcquireResourceSharedLite(&Vcb->Journal.StashLock, TRUE);
+                StashLockAcquired = TRUE;
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+            }
+
             Status = Ext2ReadWriteBlocks(IrpContext,
                                          Vcb,
                                          &BlockArray,
@@ -242,9 +268,17 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             if (!Irp) {
                 __leave;
             }
+
+            if (StashLockAcquired && NT_SUCCESS(Status)) {
+                Ext2JournalUnstash(Vcb, ByteOffset.QuadPart, Length, Buffer);
+            }
         }
 
     } __finally {
+
+        if (StashLockAcquired) {
+            ExReleaseResourceLite(&Vcb->Journal.StashLock);
+        }
 
         if (MainResourceAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);

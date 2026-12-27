@@ -92,8 +92,9 @@ Ext2FloppyFlush(IN PVOID Parameter)
         ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Vcb->PagingIoResource);
 
-        Ext2FlushVcb(Vcb);
+        Ext2FlushVolume(NULL, Vcb, FALSE);
         ExReleaseResourceLite(&Vcb->MainResource);
+        Ext2JournalSync(Vcb, FALSE);
     }
 
     IoSetTopLevelIrp(NULL);
@@ -349,6 +350,7 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             if (!FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE)) {
 
                 if (!FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+                    Ext2JournalSync(Vcb, FALSE);
                     Status = Ext2PurgeVolume( Vcb, TRUE);
                 }
 
@@ -449,6 +451,23 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             RemainLength = (LONGLONG) Length;
 
             ASSERT(Length >= SECTOR_SIZE);
+
+            if (IsVcbJournaling(Vcb)) {
+
+                /* only a commit can write the metadata to the disk */
+                Buffer = Ext2GetUserBuffer(Irp);
+                if (Buffer == NULL) {
+                    Status = STATUS_FILE_LOCK_CONFLICT;
+                    __leave;
+                }
+
+                Status = Ext2JournalStash(Vcb, ByteOffset.QuadPart,
+                                          Length, Buffer);
+                if (NT_SUCCESS(Status)) {
+                    Irp->IoStatus.Information = Length;
+                }
+                __leave;
+            }
 
             while (RemainLength > 0) {
 

@@ -74,13 +74,28 @@ Ext2ShutDown (IN PEXT2_IRP_CONTEXT IrpContext)
 
                     /* update mount count */
                     Vcb->SuperBlock->s_mnt_count++;
-                    Ext2SaveSuper(IrpContext, Vcb);
+                    if (!IsVcbReadOnly(Vcb)) {
+                        if (IsVcbJournaling(Vcb)) {
+                            Ext2JournalBegin(Vcb, 0, TRUE);
+                            Ext2SaveSuper(IrpContext, Vcb);
+                            Ext2JournalEnd(Vcb);
+                        } else {
+                            Ext2SaveSuper(IrpContext, Vcb);
+                        }
+                    }
 
                     /* flush dirty cache for all files */
                     Ext2FlushFiles(IrpContext, Vcb, TRUE);
 
                     /* flush volume stream's cache to disk */
                     Ext2FlushVolume(IrpContext, Vcb, TRUE);
+
+                    if (IsVcbJournaling(Vcb)) {
+                        /* commits need to wait without the Vcb lock */
+                        ExReleaseResourceLite(&Vcb->MainResource);
+                        Ext2JournalSync(Vcb, TRUE);
+                        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                    }
 
                     /* send shutdown request to underlying disk */
                     Ext2DiskShutDown(Vcb);

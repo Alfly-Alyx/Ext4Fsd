@@ -683,6 +683,7 @@ Again:
                    FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
     InterlockedExchange(&Vcb->MetadataDirty, 1);
+    InterlockedExchangeAdd(&Vcb->Journal.DirtyUnits, (LONG)Length);
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
@@ -2552,6 +2553,15 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
         ExtentsInitialized = TRUE;
 
+        __try {
+            Ext2JournalInitialize(Vcb);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
+
         /* set block device */
         Vcb->bd.bd_dev = Vcb->RealDevice;
         Vcb->bd.bd_geo = Vcb->DiskGeometry;
@@ -2772,6 +2782,9 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* query parameters from registry */
         Ext2PerformRegistryVolumeParams(Vcb);
 
+        /* from now on, journal the changes of the metadata */
+        Ext2JournalSetup(Vcb);
+
         SetLongFlag(Vcb->Flags, VCB_INITIALIZED);
 
     } __finally {
@@ -2794,6 +2807,8 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
                 }
                 FsRtlUninitializeLargeMcb(&(Vcb->Extents));
             }
+
+            Ext2JournalDestroy(Vcb);
 
             if (Vcb->Volume) {
                 if (Vcb->Volume->PrivateCacheMap) {
@@ -2862,6 +2877,8 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
         Ext2TearDownStream(Vcb);
     }
     ASSERT(NULL == Vcb->Volume);
+
+    Ext2JournalDestroy(Vcb);
 
     FsRtlNotifyUninitializeSync(&Vcb->NotifySync);
     Ext2ListExtents(&Vcb->Extents);
@@ -3492,6 +3509,10 @@ static BOOLEAN
 Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
 {
     NTSTATUS        Status;
+
+    if (IsVcbJournaling(Vcb)) {
+        return Ext2JournalPeriodicCommit(Vcb);
+    }
 
     if (!Vcb->MetadataDirty) {
         return TRUE;

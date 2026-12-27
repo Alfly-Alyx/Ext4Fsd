@@ -42,6 +42,10 @@ Ext2FlushVolume (
 {
     DEBUG(DL_INF, ( "Ext2FlushVolume: Flushing Vcb ...\n"));
 
+    if (IsVcbJournaling(Vcb)) {
+        return Ext2JournalTryCommit(Vcb);
+    }
+
     ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
     ExReleaseResourceLite(&Vcb->PagingIoResource);
 
@@ -79,7 +83,14 @@ Ext2FlushFile (
 
                 Ext2SetInodeTime(&SysTime, &Fcb->Inode->i_mtime, &Fcb->Inode->i_mtime_extra);
                 Fcb->Mcb->LastWriteTime = Ext2GetInodeTime(Fcb->Inode->i_mtime, Fcb->Inode->i_mtime_extra);
-                Ext2SaveInode(IrpContext, Fcb->Vcb, Fcb->Inode);
+
+                if (IsVcbJournaling(Fcb->Vcb)) {
+                    Ext2JournalBegin(Fcb->Vcb, 0, TRUE);
+                    Ext2SaveInode(IrpContext, Fcb->Vcb, Fcb->Inode);
+                    Ext2JournalEnd(Fcb->Vcb);
+                } else {
+                    Ext2SaveInode(IrpContext, Fcb->Vcb, Fcb->Inode);
+                }
             }
         }
 
@@ -218,6 +229,15 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
                 Status = VolumeStatus;
             }
 
+            if (IsVcbJournaling(Vcb)) {
+                ExReleaseResourceLite(&FcbOrVcb->MainResource);
+                MainResourceAcquired = FALSE;
+                VolumeStatus = Ext2JournalSync(Vcb, FALSE);
+                if (NT_SUCCESS(Status)) {
+                    Status = VolumeStatus;
+                }
+            }
+
             if (NT_SUCCESS(Status) && IsFlagOn(Vcb->Volume->Flags, FO_FILE_MODIFIED)) {
                 ClearFlag(Vcb->Volume->Flags, FO_FILE_MODIFIED);
             }
@@ -239,9 +259,13 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
                 ExReleaseResourceLite(&Fcb->MainResource);
                 MainResourceAcquired = FALSE;
 
-                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-                VcbResourceAcquired = TRUE;
-                Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+                if (IsVcbJournaling(Vcb)) {
+                    Status = Ext2JournalSync(Vcb, FALSE);
+                } else {
+                    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                    VcbResourceAcquired = TRUE;
+                    Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+                }
 
             } else if (Status == STATUS_FILE_DELETED) {
                 /* there is nothing to be flushed */

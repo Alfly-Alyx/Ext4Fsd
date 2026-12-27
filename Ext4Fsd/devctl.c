@@ -368,6 +368,21 @@ Ext2ProcessVolumeProperty(
     PEXT2_VOLUME_PROPERTY  Property = (PVOID)Property3;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN VcbResourceAcquired = FALSE;
+    BOOLEAN bSetReadonly;
+
+    /* commit before the volume is set as read-only */
+    bSetReadonly = IsFlagOn(Vcb->Flags, VCB_INITIALIZED) &&
+                   IsVcbJournaling(Vcb) &&
+                   (Property->Command == APP_CMD_SET_PROPERTY ||
+                    Property->Command == APP_CMD_SET_PROPERTY2 ||
+                    Property->Command == APP_CMD_SET_PROPERTY3) &&
+                   Property->bReadonly;
+    if (bSetReadonly) {
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        Ext2FlushFiles(NULL, Vcb, FALSE);
+        ExReleaseResourceLite(&Vcb->MainResource);
+        Ext2JournalSync(Vcb, TRUE);
+    }
 
     __try {
 
@@ -467,8 +482,13 @@ Ext2ProcessVolumeProperty(
                     } else {
                         ClearLongFlag(Vcb->Flags, VCB_READ_ONLY);
                     }
-                } else {
+                } else if (Vcb->Journal.State != EXT2_JOURNAL_ABORTED) {
                     ClearLongFlag(Vcb->Flags, VCB_READ_ONLY);
+                }
+
+                /* the mount does it later */
+                if (IsFlagOn(Vcb->Flags, VCB_INITIALIZED)) {
+                    Ext2JournalSetup(Vcb);
                 }
             }
 

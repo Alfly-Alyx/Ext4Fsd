@@ -1031,6 +1031,8 @@ Ext2NewBlock(
     ext4_fsblk_t            bitmap_blk;
 
     RTL_BITMAP              BlockBitmap;
+    RTL_BITMAP              SearchBitmap;
+    PULONG                  SearchBuffer = NULL;
 
     ULONG                   Group = 0;
     ULONG                   Index = 0xFFFFFFFF;
@@ -1122,20 +1124,43 @@ Again:
         /* initialize bitmap buffer */
         RtlInitializeBitMap(&BlockBitmap, (PULONG)bh->b_data, Length);
 
+        /* until the next commit, the metadata on the disk still refers to the
+           blocks that were freed, so they can't be reused */
+        SearchBitmap = BlockBitmap;
+        if (Vcb->Journal.FreedBlocks) {
+            if (!SearchBuffer) {
+                SearchBuffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE,
+                                                EXT2_DATA_MAGIC);
+                if (!SearchBuffer) {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto errorout;
+                }
+            }
+            RtlCopyMemory(SearchBuffer, bh->b_data, BLOCK_SIZE);
+            RtlInitializeBitMap(&SearchBitmap, SearchBuffer, Length);
+            Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
+                                      EXT2_FIRST_DATA_BLOCK, &SearchBitmap);
+        }
+
         /* try to find a clear bit range */
-        Index = RtlFindClearBits(&BlockBitmap, *Number, dwHint);
+        Index = RtlFindClearBits(&SearchBitmap, *Number, dwHint);
 
         /* We could not get new block in the prefered group */
         if (Index == 0xFFFFFFFF) {
 
             /* search clear bits from the hint block */
-            Count = RtlFindNextForwardRunClear(&BlockBitmap, dwHint, &Index);
+            Count = RtlFindNextForwardRunClear(&SearchBitmap, dwHint, &Index);
             if (dwHint != 0 && Count == 0) {
                 /* search clear bits from the very beginning */
-                Count = RtlFindNextForwardRunClear(&BlockBitmap, 0, &Index);
+                Count = RtlFindNextForwardRunClear(&SearchBitmap, 0, &Index);
             }
 
-            if (Count == 0) {
+            if (Count == 0 && RtlNumberOfClearBits(&BlockBitmap) != 0) {
+
+                /* the only free blocks are waiting for the next commit */
+                goto NextGroup;
+
+            } else if (Count == 0) {
 
                 RtlZeroMemory(&BlockBitmap, sizeof(RTL_BITMAP));
 
@@ -1157,6 +1182,8 @@ Again:
         }
 
     } else {
+
+NextGroup:
 
         /* try next group */
         dwHint = 0;
@@ -1216,6 +1243,9 @@ Again:
 errorout:
 
     ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    if (SearchBuffer)
+        Ext2FreePool(SearchBuffer, EXT2_DATA_MAGIC);
 
     if (bh)
         fini_bh(&bh);
@@ -1360,6 +1390,9 @@ Again:
         } else {
             DbgBreak();
             Ext2RemoveBlockExtent(Vcb, NULL, Block, Count);
+        }
+        if (IsVcbJournaling(Vcb)) {
+            Ext2JournalAddFreed(Vcb, Block, Count);
         }
 
         /* save super block (used/unused blocks statics) */

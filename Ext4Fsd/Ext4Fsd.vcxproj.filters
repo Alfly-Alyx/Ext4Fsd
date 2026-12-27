@@ -124,6 +124,9 @@
     <ClCompile Include="ext3\indirect.c">
       <Filter>Source Files\ext3</Filter>
     </ClCompile>
+    <ClCompile Include="ext3\commit.c">
+      <Filter>Source Files\ext3</Filter>
+    </ClCompile>
     <ClCompile Include="ext3\recover.c">
       <Filter>Source Files\ext3</Filter>
     </ClCompile>

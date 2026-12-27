@@ -186,6 +186,13 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Status = Ext2LockVcb(Vcb, IrpSp->FileObject);
 
+        if (NT_SUCCESS(Status) && IsVcbJournaling(Vcb)) {
+            /* the owner of the lock can read and write the disk */
+            ExReleaseResourceLite(&Vcb->MainResource);
+            VcbResourceAcquired = FALSE;
+            Ext2JournalSync(Vcb, TRUE);
+        }
+
     } __finally {
 
         if (VcbResourceAcquired) {
@@ -2568,7 +2575,9 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ExReleaseResourceLite(&Vcb->MainResource);
         VcbResourceAcquired = FALSE;
 
+        Ext2JournalSync(Vcb, FALSE);
         Ext2PurgeVolume(Vcb, TRUE);
+        Ext2JournalSync(Vcb, TRUE);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
@@ -2597,6 +2606,7 @@ Ext2CheckDismount (
     KIRQL   Irql;
     PVPB    Vpb = Vcb->Vpb, NewVpb = NULL;
     BOOLEAN bDeleted = FALSE, bTearDown = FALSE;
+    BOOLEAN bJournalLocked = FALSE;
     ULONG   UnCleanCount = 0;
 
     NewVpb = Ext2AllocatePool(NonPagedPool, VPB_SIZE, TAG_VPB);
@@ -2614,6 +2624,18 @@ Ext2CheckDismount (
 
     ExAcquireResourceExclusiveLite(
         &Vcb->MainResource, TRUE );
+
+    /* another Vcb could use the disk afterwards, so wait for the end of a
+       commit. Don't wait with the Vcb lock held, or it could deadlock. */
+    if (IsVcbJournaling(Vcb)) {
+        while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
+            ExReleaseResourceLite(&Vcb->MainResource);
+            ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        }
+        bJournalLocked = TRUE;
+    }
 
     if (IrpContext && 
         IrpContext->MajorFunction == IRP_MJ_CREATE &&
@@ -2677,6 +2699,9 @@ Ext2CheckDismount (
 
     IoReleaseVpbSpinLock(Irql);
 
+    if (bJournalLocked) {
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+    }
     ExReleaseResourceLite(&Vcb->MainResource);
     ExReleaseResourceLite(&Ext2Global->Resource);
 

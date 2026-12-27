@@ -516,6 +516,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
     BOOLEAN                 FcbMainResourceAcquired = FALSE;
     BOOLEAN                 FcbPagingIoResourceAcquired = FALSE;
+    BOOLEAN                 JournalAcquired = FALSE;
 
     __try {
 
@@ -617,6 +618,22 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             //
 
             Fcb->Header.IsFastIoPossible = Ext2IsFastIoPossible(Fcb);
+        }
+
+        /* The oplock was checked before, since that waits for other threads.
+           The memory manager can set the size with Fcb locks held. */
+        if (FileInformationClass != FilePositionInformation &&
+            IsVcbJournaling(Vcb)) {
+            LONGLONG NewSize = 0;
+            if (FileInformationClass == FileEndOfFileInformation ||
+                FileInformationClass == FileAllocationInformation) {
+                NewSize = *(PLONGLONG)Buffer - Fcb->Header.AllocationSize.QuadPart;
+            }
+            Ext2JournalBegin(Vcb, (NewSize > 0) ? NewSize : 0,
+                             !IrpContext->IsTopLevel ||
+                             ExIsResourceAcquiredSharedLite(&Fcb->MainResource) ||
+                             ExIsResourceAcquiredSharedLite(&Fcb->PagingIoResource));
+            JournalAcquired = TRUE;
         }
 
         /* for renaming or set link, we must not grab any Fcb locks,
@@ -1044,6 +1061,10 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (FcbMainResourceAcquired) {
             ExReleaseResourceLite(&Fcb->MainResource);
+        }
+
+        if (JournalAcquired) {
+            Ext2JournalEnd(Vcb);
         }
 
         if (!IrpContext->ExceptionInProgress) {

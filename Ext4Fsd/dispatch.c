@@ -212,8 +212,8 @@ Ext2DeQueueRequest (IN PVOID Context)
 }
 
 
-NTSTATUS
-Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
+static NTSTATUS
+Ext2ProcessRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 {
     ASSERT(IrpContext);
 
@@ -285,6 +285,27 @@ Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
         return STATUS_DRIVER_INTERNAL_ERROR;
     }
+}
+
+
+NTSTATUS
+Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
+{
+    PEXT2_VCB   Vcb;
+    NTSTATUS    Status = STATUS_UNSUCCESSFUL;
+
+    /* no commit until the end of the request if it modifies the metadata */
+    Vcb = Ext2JournalBeginRequest(IrpContext);
+
+    __try {
+        Status = Ext2ProcessRequest(IrpContext);
+    } __finally {
+        if (Vcb) {
+            Ext2JournalEndRequest(Vcb);
+        }
+    }
+
+    return Status;
 }
 
 
