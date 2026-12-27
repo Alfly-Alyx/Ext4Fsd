@@ -1005,6 +1005,11 @@ Ext2NewBlock(
         GroupHint = Vcb->sbi.s_groups_count - 1;
     }
 
+    /* the last extent of the file can be at the end of the volume */
+    if (BlockHint >= TOTAL_BLOCKS) {
+        BlockHint = 0;
+    }
+
     if (BlockHint != 0) {
         GroupHint = (BlockHint - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP;
         dwHint = (BlockHint - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
