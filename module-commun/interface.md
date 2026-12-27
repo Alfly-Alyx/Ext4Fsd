@@ -121,14 +121,14 @@ Ce sont les codes de sortie documentés de `chkdsk` (0 à 3). État actuel : `ue
 | ext2/3/4 | `1080:53EF+1100:00000000 1080:53EF+1100:01000000` |
 | XFS | `0:58465342` |
 | APFS | `32:4E585342` |
-| HFS+, HFSX, ou l'un d'eux dans une enveloppe HFS | `1024:482B0004 1024:48580005 1024:4244+1148:482B 1024:4244+1148:4858` |
+| HFS+, HFSX, HFS+ dans une enveloppe HFS | `1024:482B0004 1024:48580005 1024:4244+1148:482B` |
 | HFS | `1024:4244+1148!482B+1148!4858` |
 | FATX, XTAF (Xbox 360) | `0:46415458 0:58544146` |
 | ReiserFS | `65588:5265497345724673 65588:526549734572324673 65588:526549734572334673` |
 
-Positions d'ext, XFS, APFS, HFS, HFS+ et ReiserFS relevées dans libblkid (util-linux 2.40), qui accepte aussi `HX` (4858) dans une enveloppe HFS. Lignes FATX et HFS+ confirmées par leurs projets, sauf la variante `HX` dans une enveloppe, ajoutée ensuite.
+Positions d'ext, XFS, APFS, HFS, HFS+ et ReiserFS relevées dans libblkid (util-linux 2.40). Lignes APFS, HFS, HFS+, FATX et ReiserFS confirmées par leurs projets.
 
-N'inscrire que ce que la DLL accepte vraiment. ReiserFS a aussi un ancien emplacement à 8 Kio (`8244:5265497345724673 8212:5265497345724673`) : à ajouter seulement si la DLL du driver le lit. Une signature ne sert qu'au tri ; la DLL garde le dernier mot, et peut donc faire un contrôle plus complexe.
+N'inscrire que ce que la DLL accepte vraiment. Deux cas connus de libblkid sont donc laissés de côté, car les drivers ne les lisent pas : `HX` (4858) dans une enveloppe HFS, et l'ancien emplacement de ReiserFS à 8 Kio. Ces volumes ne sont reconnus par personne, et rien n'y est écrit. Une signature ne sert qu'au tri ; la DLL garde le dernier mot, et peut donc faire un contrôle plus complexe.
 
 Règles de sûreté :
 
