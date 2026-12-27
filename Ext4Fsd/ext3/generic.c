@@ -1956,6 +1956,7 @@ Ext2SetFileType (
             __leave;
 
         ext3_set_de_type(inode->i_sb, de, mode);
+        ext4_dirent_csum_set(dir, (struct ext4_dir_entry *)bh->b_data);
         mark_buffer_dirty(bh);
 
         if (S_ISDIR(inode->i_mode) == S_ISDIR(mode)) {

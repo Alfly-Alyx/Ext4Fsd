@@ -337,6 +337,7 @@ Ext2AllocateCcb (ULONG Flags, PEXT2_MCB SymLink)
     if (SymLink) {
         ASSERT(SymLink->Refercount > 0);
         Ext2ReferMcb(SymLink);
+        InterlockedIncrement(&SymLink->LinkHandles);
         DEBUG(DL_INF, ( "ExtAllocateCcb: Ccb SymLink: %wZ.\n",
                         &Ccb->SymLink->FullName));
     }
@@ -362,6 +363,7 @@ Ext2FreeCcb (IN PEXT2_VCB Vcb, IN PEXT2_CCB Ccb)
     if (Ccb->SymLink) {
         DEBUG(DL_INF, ( "Ext2FreeCcb: Ccb SymLink: %wZ.\n",
                         &Ccb->SymLink->FullName));
+        InterlockedDecrement(&Ccb->SymLink->LinkHandles);
         if (IsFileDeleted(Ccb->SymLink) || IsLinkInvalid(Ccb->SymLink)) {
             Ext2UnlinkMcb(Vcb, Ccb->SymLink);
             Ext2DerefMcb(Ccb->SymLink);
