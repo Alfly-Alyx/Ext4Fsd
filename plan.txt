@@ -49,3 +49,8 @@ j all-ext2mgr ext2mgr all new
 j all-ext-card-replug ext2mgr all extcard
 j all-drive-letters letters all new
 j all-installer installer all volformat
+k control-request-without-file crashes master nofo
+k request-without-file crashes blue nofo
+k 128-byte-inodes crashes blue inode
+k all-request-without-file crashes all nofo
+k all-128-byte-inodes crashes all inode
