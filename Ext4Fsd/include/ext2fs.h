@@ -1622,7 +1622,7 @@ Ext2MapExtent(
     IN PEXT2_MCB            Mcb,
     IN ULONG                Index,
     IN BOOLEAN              Alloc,
-    OUT PULONG              Block,
+    OUT PULONGLONG          Block,
     OUT PULONG              Number
     );
 
@@ -1892,7 +1892,7 @@ Ext2BlockMap(
     IN PEXT2_MCB            Mcb,
     IN ULONG                Index,
     IN BOOLEAN              bAlloc,
-    OUT PULONG              pBlock,
+    OUT PULONGLONG          pBlock,
     OUT PULONG              Number
 );
 
@@ -2705,7 +2705,7 @@ Ext2AddBlockExtent(
     IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Start,
-    IN ULONG        Block,
+    IN ULONGLONG    Block,
     IN ULONG        Number
 );
 
@@ -2714,7 +2714,7 @@ Ext2LookupBlockExtent(
     IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Start,
-    IN PULONG       Block,
+    IN PULONGLONG   Block,
     IN PULONG       Mapped
 );
 
