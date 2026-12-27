@@ -9,5 +9,7 @@ pr119   fix/data-loss-on-unplug             sys
 pr120   feature/repair-ext2-ext3-ext4       setup
 links   fix/symbolic-links                  sys
 links2  fix/hard-links                      sys
+copy    fix/copy-emoji-empty-dirs           sys
+freedirs fix/free-deleted-directories       sys
 ext2mgr feature/ext2mgr-disk-names          uses=pr114 mgr
 all     test/all-prs                        setup

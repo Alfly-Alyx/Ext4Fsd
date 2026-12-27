@@ -23,3 +23,6 @@ d all-links links all all
 d all-installer installer all volformat
 f all-installer installer all volformat
 f all-installer-foreign installer all foreign
+d all-copy copy all
+e copy-emoji-empty-dirs copy copy
+e free-deleted-directories copy freedirs
