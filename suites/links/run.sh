@@ -4,7 +4,7 @@ set -x; mkdir -p out; chmod a+rw /dev/kvm; ls -l /dev/kvm; df -h / /mnt /dev/shm
 export DEBIAN_FRONTEND=noninteractive; apt-get update >/dev/null; apt-get install -y qemu-system-x86 qemu-utils ntfs-3g attr socat imagemagick >/dev/null || exit 1
 W=/mnt/w; mkdir -p $W
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1; ls m m/Windows/Panther
 mkdir m/t; cp guest/* sys/* m/t/; [ $1 != original ] && touch m/t/fixed; [ $1 = all ] && touch m/t/all
 umount m; losetup -d $L; sync

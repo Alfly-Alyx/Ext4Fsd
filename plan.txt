@@ -21,13 +21,31 @@ c all-ext-card-replug ext2mgr all extcard
 d hard-links links links2 all
 d all-links links all all
 d all-installer installer all volformat
-f all-installer installer all volformat
-f all-installer-foreign installer all foreign
 d all-copy copy all
 e copy-emoji-empty-dirs copy copy
 e free-deleted-directories copy freedirs
 e all-upgrade installer all upgrade
 e drive-letters letters letters new
 d all-drive-letters letters all new
-g register-chkdsk repair chkreg
-g pr119-addition dataloss pr119b
+f all-installer installer all volformat
+f all-installer-foreign installer all foreign
+h control-master bluescreen master
+h pr114 bluescreen pr114
+h pr115 automount pr115
+h pr116 format pr116
+h ext2mgr ext2mgr ext2mgr new
+h drive-letters letters letters new
+h register-chkdsk repair chkreg
+h pr119-addition dataloss pr119b
+i internal-disks automount pr115b
+i internal-disks-restarts internal pr115b full
+i internal-disks-letter-loop-without-119 internal pr115b loop
+i all-internal-disks internal all full
+i all-letter-loop internal all loop
+j all-bluescreen bluescreen all
+j all-automount automount all
+j all-format format all
+j all-ext2mgr ext2mgr all new
+j all-ext-card-replug ext2mgr all extcard
+j all-drive-letters letters all new
+j all-installer installer all volformat

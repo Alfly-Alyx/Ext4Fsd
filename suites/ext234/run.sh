@@ -4,7 +4,7 @@ set -x; mkdir -p out; chmod a+rw /dev/kvm; ls -l /dev/kvm; df -h / /mnt /dev/shm
 export DEBIAN_FRONTEND=noninteractive; apt-get update >/dev/null; apt-get install -y qemu-system-x86 qemu-utils ntfs-3g libext2fs-dev gcc socat imagemagick >/dev/null || exit 1
 W=/mnt/w; mkdir -p $W
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1; ls m m/Windows/Panther
 gcc -w -O1 mkhigh.c -o mkhigh -lext2fs -lcom_err; bash -e mkbig.sh /dev/shm/E4BIG.raw | tail -1 || exit 1; mv bigdirs.txt guest/
 mkdir m/t; cp guest/* sys/* m/t/; [ $1 != original ] && touch m/t/fixed

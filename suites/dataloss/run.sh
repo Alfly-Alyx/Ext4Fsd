@@ -4,7 +4,7 @@ set -x; mkdir -p out; chmod a+rw /dev/kvm; export DEBIAN_FRONTEND=noninteractive
 apt-get update >/dev/null; apt-get install -y qemu-system-x86 qemu-utils ntfs-3g imagemagick ovmf >/dev/null || exit 1
 W=/mnt/w; mkdir -p $W
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* sys/Ext2Fsd.sys sys/test.cer m/t/
 umount m; losetup -d $L; sync

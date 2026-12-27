@@ -1,6 +1,6 @@
 . C:\t\note.ps1
 Note "started, test signing: $((bcdedit | Select-String testsigning) -replace '\s+', ' ')"
-Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 foreach ($k in Get-Disk | ? Number -ne 0) { if (!$k.IsOffline) { Set-Disk $k.Number -IsOffline $true }; Note "disk $($k.Number) $($k.SerialNumber.Trim()) $($k.Size)" }
 Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
 sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null

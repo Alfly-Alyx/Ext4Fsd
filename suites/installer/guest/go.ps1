@@ -1,6 +1,6 @@
 . C:\t\note.ps1
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
-. C:\t\driver.ps1; $sys = 'C:\Windows\System32'; Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+. C:\t\driver.ps1; $sys = 'C:\Windows\System32'; Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 function Key($k) { Note "KEY $k"; Start-Sleep 6 }; function Shot($n) { Note "SHOT $n"; Start-Sleep 6 }
 function Setup($f = 'Ext2Fsd-setup.exe') { $p = Start-Process C:\t\$f $(if ($foreign) { '/S /D=C:\Other folder\Ext2' } else { '/S' }) -PassThru; foreach ($i in 1..12) { if ($p.WaitForExit(25000)) { break }; if ($i -in 2, 5, 8) { Shot "setup$i" }; Key ret }; if (!$p.HasExited) { 'timeout' } else { $p.ExitCode } }
 function Chkr { ('Registry64', 'Registry32' | % { $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $_).OpenSubKey('Software\VolFormat\Checkers\ext2/ext3/ext4'); if ($k) { $k.GetValue('Library') } }) -join ' ' }
@@ -21,7 +21,7 @@ check 'chkdsk registration' (Chkr) "$env:windir\System32\uext4.dll $env:windir\S
 if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }
 if ($foreign) { check 'foreign uraw.dll kept' "$(Get-Content $sys\uraw.dll)" 'another program' }
 $dir = Split-Path (Get-ChildItem 'C:\Program Files*', 'C:\Other folder' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process; Note "installed in $dir"; if ($vol) { Set-Content "$dir\mine.txt" 'mine' }
-Start-Process "$dir\Uninstall.exe"; Start-Sleep 6; Shot question; Key ret; Start-Sleep 25; Key ret; Start-Sleep 20; Shot uninstalled; Key alt-l; Start-Sleep 20
+Start-Process "$dir\Uninstall.exe"; Start-Sleep 6; Shot question; Key ret; Start-Sleep 25; Key ret; Start-Sleep 20; Shot uninstalled; Key esc; Start-Sleep 10; Shot after; Start-Sleep 20
 check 'chkdsk registration removed' (Chkr) ''; check 'license of e2fsck removed' (Test-Path "$dir\Documents\e2fsck-licenses.txt") False; check 'uext4.dll removed' (Test-Path $sys\uext4.dll) False
 if ($vol) { check 'entries removed' (Reg) ''; check 'VolFormat kept' (Vf) True }
 if ($foreign) { check 'foreign uraw.dll kept after uninstall' "$(Get-Content $sys\uraw.dll)" 'another program' }

@@ -28,20 +28,20 @@ jobs:
       - shell: pwsh
         run: ./build.ps1
       - shell: bash
-        run: bash crypt.sh lock pkg 6
+        run: bash crypt.sh lock pkg 8
       - uses: actions/upload-artifact@v4
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: d }, { os: win11, part: d }, { os: win10, part: e }, { os: win11, part: e }, { os: win10fr, part: f }, { os: win11fr, part: f } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: h }, { os: win11, part: h }, { os: win10, part: i }, { os: win11, part: i }, { os: win10, part: j }, { os: win11, part: j }, { os: win10fr, part: f }, { os: win11fr, part: f } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key
       - uses: actions/upload-artifact@v4
         with: { name: "key-${{ matrix.os }}-${{ matrix.part }}", path: key.crt, retention-days: 1 }
       - run: |
-          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk >/dev/null
+          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk dosfstools >/dev/null
           sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/base.raw
       - run: bash crypt.sh unlock pkg
       - run: |

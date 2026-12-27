@@ -15,7 +15,7 @@ Add-Type -Name U -Namespace W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr h);
 [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] public static extern uint QueryDosDeviceA(string n, System.Text.StringBuilder b, uint l);
 '@
-Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers\Ext2Fsd.sys
 sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null
 $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'; New-Item "$k\Parameters", "$k\Volumes" -Force | Out-Null

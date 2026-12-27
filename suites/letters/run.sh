@@ -10,7 +10,7 @@ mkntfs -q -F -Q -s 512 -p 2048 -H 255 -S 63 -L NTVOL $W/nt.img >/dev/null; ntfsc
 mkfs.vfat -h 2048 -n FATVOL $W/fat.img >/dev/null; mcopy -i $W/fat.img src/HELLO.TXT ::; disk fat
 mke2fs -q -F -t ext4 -O ^metadata_csum_seed,^orphan_file -L EXTVOL -d src $W/ext.img; disk ext
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* pkg/* m/t/; echo $1 > m/t/version.txt
 umount m; losetup -d $L; sync

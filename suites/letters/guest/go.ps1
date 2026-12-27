@@ -37,7 +37,7 @@ function Dev($l) { $b = [Text.StringBuilder]::new(500); if ([U]::QueryDosDeviceA
 function Letters { (65..90 | % { $d = Dev ([char]$_); if ($d) { "$([char]$_)=$d" } }) -join ' ' }
 function ReadHello($l) { try { [IO.File]::ReadAllText("${l}:\HELLO.TXT").Trim() } catch { 'unreadable' } }
 $v = (Get-Content C:\t\version.txt).Trim(); Note "=== $v"
-Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers\Ext2Fsd.sys
 sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null
 $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'; New-Item "$k\Parameters", "$k\Volumes" -Force | Out-Null

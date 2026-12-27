@@ -2,7 +2,7 @@ param([int]$AutoMount)
 $ErrorActionPreference='Stop'
 $fail=0
 function Check($name,$ok){ if($ok){"PASS $name"}else{"FAIL $name";$script:fail++} }
-Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null; Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
+Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
 sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys
 $k='HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'
 New-Item "$k\Parameters","$k\Volumes" -Force | Out-Null

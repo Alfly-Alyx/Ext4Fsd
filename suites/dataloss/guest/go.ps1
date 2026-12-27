@@ -1,5 +1,5 @@
 if (!(Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd)) {
-  Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
+  Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
   Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
   sc.exe create Ext2Fsd type= filesys start= demand binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null
   $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'; New-Item "$k\Parameters", "$k\Volumes" -Force | Out-Null

@@ -2,6 +2,7 @@
 master  master  setup
 pr114   fix/mount-failure-pinned-buffers    sys
 pr115   feature/automount-service           uses=pr114 srv
+pr115b  feature/automount-internal-disks    sys srv
 pr116   feature/format-ext2-ext3-ext4       sys uext
 pr117   feature/install-volformat           setup
 pr118   fix/ext2-ext3-ext4-support          sys

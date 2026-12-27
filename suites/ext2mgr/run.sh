@@ -9,7 +9,7 @@ disk() { truncate -s 64M $W/$1.raw; echo "2048,122880,$2" | sfdisk -q $W/$1.raw;
 fs sata EXTSATA; disk sata 83; fs nvme EXTNVME; disk nvme 83; fs ext EXTCARD; disk ext 83
 truncate -s 60M $W/fat.img; mkfs.vfat -n FATCARD $W/fat.img >/dev/null; mcopy -i $W/fat.img src/HELLO.TXT ::; disk fat c
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* pkg/* m/t/; echo $1 > m/t/version.txt
 umount m; losetup -d $L; sync
