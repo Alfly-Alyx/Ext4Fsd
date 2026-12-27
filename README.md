@@ -79,6 +79,10 @@ Changes to the source code in git after latest release
       the Windows Explorer. If the superblock is damaged, all of these
       refuse the volume, use "e2fsck X:" then.
 
+    - An installation program that contains e2fsck.exe must be offered
+      together with the source code of e2fsck.exe. Ext2Fsck/source.sh
+      makes the archive with it.
+
 
 About
 -----
