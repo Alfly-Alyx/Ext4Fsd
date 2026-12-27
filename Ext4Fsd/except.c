@@ -154,6 +154,8 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                          ((Status == STATUS_VERIFY_REQUIRED) &&
                           (KeGetCurrentIrql() >= APC_LEVEL)))) {
 
+                    /* otherwise the request would never be completed */
+                    IrpContext->ExceptionInProgress = FALSE;
                     Status = Ext2QueueRequest(IrpContext);
                 }
             }
