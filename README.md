@@ -1,176 +1,143 @@
+# extfs-windows
 
-Latest release
---------------
+**[English](#english)** | **[Français](#français)**
 
-    Signed driver for Windows 10 and Windows 11:
-    https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe
+## English
 
-    Updated Ext2Mgr https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Mgr.exe
-    that gives more detailed information on the type of filesystems on
-    the disk. If an on disk filesystem contains new ext4 features that
-    is not supported by the Windows driver it will show a '+' sign after
-    the filesystem name, e.g "EXT4+". You can run this application
-    together with an already installed driver.
+extfs-windows is a file system driver that lets Windows read and write ext2, ext3 and ext4 disks, the usual formats of Linux.
 
+It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Branten, which continues the Ext2Fsd project by Matt Wu. The fixes made here are proposed to the original project as pull requests.
 
-Changes to the source code in git after latest release
-------------------------------------------------------
+### Current state
 
-    Most users can continue to use the latest release, it contains
-    an install program and a signed driver. Below is a list of
-    what has been implemented in the source code in git since then.
-    If you need any of these features you can compile the driver
-    or application yourself.
+> **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is still identical to the one of the original project.
 
-    Driver:
+- The tests so far were mostly done in virtual machines with Windows Server 2022. Tests on Windows 10 and 11 are in progress.
+- Nothing has been tested on physical disks, on 32-bit Windows or on ARM64.
+- Keep a backup of your data before you try a driver built from this repository.
 
-    - Corrected an error that made the debug version of the driver
-      crash. A number of calls to Ext2FreePool where misstakenly
-      replaced with direct calls to ExFreePool. This error can
-      not happen in the release version of the driver.
+### Download
 
-    - The existing time fields in the superblock and the inodes
-      is using 32-bit values for time in seconds since 1970. They
-      will overflow in 2038. The ext4 filesystem has therefore
-      been extended with new time fields. In the superblock they
-      have names ending in "_hi" containing the high 8-bit of the
-      the seconds while the existing time fields contain the lower
-      32-bit. In the inodes the new fileds has names ending in
-      "_extra". They contain both the high 2-bit of the seconds,
-      that is bit 33 and 34 and also the nano seconds encoded as
-      (nsec << 2 | epoch) The existing fields contain the low 32-bit
-      of the seconds.
+The last signed driver is version 0.71, published by Bo Branten for Windows 10 and 11: [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **It does not contain the changes listed below.**
 
-    - The call "query volume information" will read the fields
-      s_mkfs_time and s_mkfs_time_hi from the superblock.
+Other files of version 0.71: [signed files for manual installation, including ARM and ARM64](https://www.accum.se/~bosse/ext2fsd/0.71/signed/), and an [unsigned version for Windows XP, Vista, 7 and 8](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe).
 
-    - The fields s_mtime and s_mtime_hi in the superblock will be
-      updated with the current time at mount time.
+### What this fork changes
 
-    - The fields s_wtime and s_wtime_hi in the superblock will be
-      updated with the current time at shutdown.
+State on 27 December 2026. "Proposed" means that a pull request is open in the original project and not merged.
 
-    Application:
+| Change | State |
+|---|---|
+| Blue screen `CACHE_MANAGER` (0x34) when mounting a damaged volume | Proposed: [#114](https://github.com/bobranten/Ext4Fsd/pull/114) |
+| Drive letters assigned automatically, as for NTFS disks | Proposed: [#115](https://github.com/bobranten/Ext4Fsd/pull/115) |
+| Formatting in ext2, ext3 and ext4 with `format X: /fs:ext4 /q` | Proposed: [#116](https://github.com/bobranten/Ext4Fsd/pull/116) |
+| Formatting window, with [VolFormat](https://github.com/Alfly-Alyx/VolFormat) | Proposed: [#117](https://github.com/bobranten/Ext4Fsd/pull/117) |
+| Fixes for ext2, ext3 and ext4: indexed directories, letter case, sparse files, very large files and volumes | Proposed: [#118](https://github.com/bobranten/Ext4Fsd/pull/118) |
+| Less data loss when a disk is unplugged without being ejected | Proposed: [#119](https://github.com/bobranten/Ext4Fsd/pull/119) |
+| Check and repair with `chkdsk` and e2fsck | Proposed: [#120](https://github.com/bobranten/Ext4Fsd/pull/120) |
+| Symbolic links | In a branch: [fix/symbolic-links](../../tree/fix/symbolic-links) |
+| Junctions and hard links | In a branch: [fix/hard-links](../../tree/fix/hard-links) |
+| Copying to NTFS, emojis in names, empty directories | In a branch: [fix/copy-emoji-empty-dirs](../../tree/fix/copy-emoji-empty-dirs) |
+| Ext2Mgr: letter of the DVD drive, names of the disks | In a branch: [feature/ext2mgr-disk-names](../../tree/feature/ext2mgr-disk-names) |
+| Other blue screens (0x22 and memory corruption) | In a branch: [fix/bluescreens-97-107](../../tree/fix/bluescreens-97-107) |
+| Journaling of the metadata on ext3 and ext4 | Being tested: [feature/journaling](../../tree/feature/journaling) |
+| TRIM for SSDs | In a branch: [feature/trim](../../tree/feature/trim) |
+| Defragmentation and automatic optimization | Being tested: [feature/defrag](../../tree/feature/defrag) |
 
-    - If an on disk filesystem contains new ext4 features that is
-      not supported by the Windows driver a '+' sign will be shown
-      after the filesystem name, e.g "EXT4+".
+### Supported ext4 features
 
-    - More filesystems are recognized. The main window with
-      a list of disks and partitions will now tell the type of
-      filesystem for BTRFS, XFS, BSD, LVM and RAID (MD) in
-      adidition to EXT
+This list describes the code of the `master` branch.
 
-    - The used size of swap partitions is listed as zero.
+- **Read and write:** `extent`, `64bit`, `metadata_csum`, `metadata_csum_seed`, `dir_index`, `filetype`, `large_file`, `huge_file`, `sparse_super`, `uninit_bg`, `flex_bg`, `meta_bg`, `dir_nlink`, `extra_isize`, `casefold`, inodes larger than 128 bytes, symbolic and hard links. Some of these have known bugs, see the table above.
+- **Journal:** an internal journal is replayed when the volume is mounted. The driver does not write to it.
+- **Mounted read-only:** `bigalloc`, `quota`, `project`, `verity`, `orphan_present`.
+- **Not mounted:** `ea_inode`, `mmp`, `inline_data`, `encrypt`, `large_dir`.
 
-    - The donate dialog box is disabled because the information in
-      it is outdated.
+### Building
 
+The solution `Ext4Fsd.sln` opens in Visual Studio 2022 and needs the Windows Driver Kit (WDK). It contains the driver (`Ext4Fsd`), the manager (`Ext2Mgr`) and the service (`Ext2Srv`).
 
-About
------
+A driver that you build yourself is not signed by Microsoft. 64-bit Windows only loads it in test signing mode, which is best kept to a virtual machine.
 
-    This is a branch of the Ext2Fsd project by Matt Wu where I try to
-    implement support for metadata checksums and jbd2. I have also
-    updated the project so it can be compiled with Visual Studio 2019
-    and Visual Studio 2022.
-    The current status of the development is that all metadata checksums
-    is implemented and jbd2 is ported to support 64-bit blocknumbers.
-    The driver is now ready to be tested!
-    This work is dedicated to my mother Berit Ingegerd Branten.
-    Bo Branten <bosse@accum.se>
+### Authors and license
 
+- **Matt Wu:** author of [Ext2Fsd](http://www.ext2fsd.com), [GitHub](https://github.com/matt-wu)
+- **KaHo Ng:** previous developer, [GitHub](https://github.com/ngkaho1234)
+- **Bo Branten:** author of Ext4Fsd, metadata checksums and 64-bit jbd2, [GitHub](https://github.com/bobranten). Bo dedicated this work to their mother, Berit Ingegerd Branten.
+- **Olof Lagerkvist:** important help to Ext4Fsd, [GitHub](https://github.com/LTRData)
+- **Alyx:** this fork, [GitHub](https://github.com/Alfly-Alyx)
 
-Test
-----
+Some branches also contain commits from pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) and [#110](https://github.com/bobranten/Ext4Fsd/pull/110) of the original project, with their authors kept.
 
-    To test this driver run the installation programs:
-    Signed driver for Windows 10 and Windows 11:
-    https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe
-    Signed driver files for manual install: (even ARM/ARM64)
-    https://www.accum.se/~bosse/ext2fsd/0.71/signed/
-    Unsigned driver for Windows XP, Windows Vista, Windows 7 and Windows 8:
-    https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe
+This is free software under the [GNU General Public License, version 2](Ext4Fsd/COPYRIGHT.TXT).
 
-    If you compile the driver yourself you only need to run the installation
-    program once, then you can copy your driver file over the old in
-    \windows\system32\drivers.
-    Now you can read and write ext4 filesystems using the new features
-    metadata checksums and 64-bit blocknumbers from Windows.
+---
 
+## Français
 
-Introduction
-------------
+extfs-windows est un pilote de systèmes de fichiers qui permet à Windows de lire et d'écrire sur des disques ext2, ext3 et ext4, les formats habituels de Linux.
 
-    Ext4Fsd is an ext2/3/4 file system driver for Windows (XP/Vista/7/8/10/11).
-    It's a free and open-source software, everyone can modify or distribute
-    under GNU GPLv2.
+C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Branten, qui prolonge le projet Ext2Fsd de Matt Wu. Les correctifs faits ici sont proposés au projet d'origine sous forme de pull requests.
 
+### État actuel
 
-Active Developers
------------------
+> **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` est encore identique à celle du projet d'origine.
 
-    Bo Branten : http://github.com/bobranten
-                 http://www.accum.se/~bosse
+- Les essais ont surtout été faits dans des machines virtuelles sous Windows Server 2022. Ceux sous Windows 10 et 11 sont en cours.
+- Rien n'a été essayé sur des disques physiques, sous Windows 32 bits ni sur ARM64.
+- Gardez une sauvegarde de vos données avant d'essayer un pilote compilé depuis ce dépôt.
 
-    Thanks to Olof Lagerkvist https://github.com/LTRData
-    for important help to this project!
+### Téléchargement
 
+Le dernier pilote signé est la version 0.71, publiée par Bo Branten pour Windows 10 et 11 : [Ext2Fsd-0.71-setup.exe](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup.exe). **Il ne contient pas les changements présentés plus bas.**
 
-Previous Developers
--------------------
+Autres fichiers de la version 0.71 : [fichiers signés pour une installation manuelle, ARM et ARM64 compris](https://www.accum.se/~bosse/ext2fsd/0.71/signed/), et une [version non signée pour Windows XP, Vista, 7 et 8](https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe).
 
-    Matt Wu : http://github.com/matt-wu
-              http://blog.dynox.cn
+### Ce que ce fork change
 
-    KaHo Ng : http://github.com/ngkaho1234
+État au 27 décembre 2026. « Proposé » signifie qu'une pull request est ouverte dans le projet d'origine, sans être fusionnée.
 
+| Changement | État |
+|---|---|
+| Écran bleu `CACHE_MANAGER` (0x34) au montage d'un volume endommagé | Proposé : [#114](https://github.com/bobranten/Ext4Fsd/pull/114) |
+| Lettres de lecteur attribuées automatiquement, comme pour les disques NTFS | Proposé : [#115](https://github.com/bobranten/Ext4Fsd/pull/115) |
+| Formatage en ext2, ext3 et ext4 avec `format X: /fs:ext4 /q` | Proposé : [#116](https://github.com/bobranten/Ext4Fsd/pull/116) |
+| Fenêtre de formatage, avec [VolFormat](https://github.com/Alfly-Alyx/VolFormat) | Proposé : [#117](https://github.com/bobranten/Ext4Fsd/pull/117) |
+| Correctifs pour ext2, ext3 et ext4 : dossiers indexés, casse des noms, fichiers à trous, très gros fichiers et volumes | Proposé : [#118](https://github.com/bobranten/Ext4Fsd/pull/118) |
+| Moins de pertes de données quand un disque est débranché sans être éjecté | Proposé : [#119](https://github.com/bobranten/Ext4Fsd/pull/119) |
+| Vérification et réparation avec `chkdsk` et e2fsck | Proposé : [#120](https://github.com/bobranten/Ext4Fsd/pull/120) |
+| Liens symboliques | Dans une branche : [fix/symbolic-links](../../tree/fix/symbolic-links) |
+| Jonctions et liens physiques | Dans une branche : [fix/hard-links](../../tree/fix/hard-links) |
+| Copie vers NTFS, emojis dans les noms, dossiers vides | Dans une branche : [fix/copy-emoji-empty-dirs](../../tree/fix/copy-emoji-empty-dirs) |
+| Ext2Mgr : lettre du lecteur DVD, noms des disques | Dans une branche : [feature/ext2mgr-disk-names](../../tree/feature/ext2mgr-disk-names) |
+| Autres écrans bleus (0x22 et corruption de mémoire) | Dans une branche : [fix/bluescreens-97-107](../../tree/fix/bluescreens-97-107) |
+| Journalisation des métadonnées en ext3 et ext4 | En cours d'essai : [feature/journaling](../../tree/feature/journaling) |
+| TRIM pour les SSD | Dans une branche : [feature/trim](../../tree/feature/trim) |
+| Défragmentation et optimisation automatique | En cours d'essai : [feature/defrag](../../tree/feature/defrag) |
 
-Old Development Website
------------------------
+### Fonctions ext4 prises en charge
 
-    Matt Wu <mattwu@163.com>
-    http://www.ext2fsd.com
+Cette liste décrit le code de la branche `master`.
 
+- **Lecture et écriture :** `extent`, `64bit`, `metadata_csum`, `metadata_csum_seed`, `dir_index`, `filetype`, `large_file`, `huge_file`, `sparse_super`, `uninit_bg`, `flex_bg`, `meta_bg`, `dir_nlink`, `extra_isize`, `casefold`, inodes de plus de 128 octets, liens symboliques et physiques. Certaines ont des bugs connus, voir le tableau ci-dessus.
+- **Journal :** un journal interne est rejoué au montage du volume. Le pilote n'y écrit pas.
+- **Monté en lecture seule :** `bigalloc`, `quota`, `project`, `verity`, `orphan_present`.
+- **Non monté :** `ea_inode`, `mmp`, `inline_data`, `encrypt`, `large_dir`.
 
-Supported Features by Ext4Fsd
------------------------------
+### Compilation
 
-    1, flexible inode size: > 128 bytes, up to block size
-    2, dir_index:    htree directory index
-    3, filetype:     extra file mode in dentry
-    4, large_file:   > 4G files supported
-    5, sparse_super: super block backup in group descriptor
-    6, uninit_bg:    fast fsck and group checksum
-    7, extent:       full support with extending and shrinking.
-    8, journal:      only support replay for internal journal
-    9, flex_bg:      first flexible metadata group
-    10, symlink and hardlink
-    11, mount-as-user: specifed uid/gid by user
+La solution `Ext4Fsd.sln` s'ouvre dans Visual Studio 2022 et demande le Windows Driver Kit (WDK). Elle contient le pilote (`Ext4Fsd`), le gestionnaire (`Ext2Mgr`) et le service (`Ext2Srv`).
 
+Un pilote que vous compilez vous-même n'est pas signé par Microsoft. Windows 64 bits ne le charge qu'en mode de signature de test, à réserver de préférence à une machine virtuelle.
 
-Read-only Ext4 Features
------------------------
+### Auteurs et licence
 
-    If any of the ext4 features below is present on a filesystem
-    the Windows driver will automatically mount the fs read-only:
+- **Matt Wu :** auteur d'[Ext2Fsd](http://www.ext2fsd.com), [GitHub](https://github.com/matt-wu)
+- **KaHo Ng :** développement précédent, [GitHub](https://github.com/ngkaho1234)
+- **Bo Branten :** auteur d'Ext4Fsd, sommes de contrôle des métadonnées et jbd2 en 64 bits, [GitHub](https://github.com/bobranten). Bo a dédié ce travail à sa mère, Berit Ingegerd Branten.
+- **Olof Lagerkvist :** aide importante à Ext4Fsd, [GitHub](https://github.com/LTRData)
+- **Alyx :** ce fork, [GitHub](https://github.com/Alfly-Alyx)
 
-    1, EXT4_FEATURE_RO_COMPAT_BIGALLOC
-    2, EXT4_FEATURE_RO_COMPAT_QUOTA
-    3, EXT4_FEATURE_RO_COMPAT_PROJECT
-    4, EXT4_FEATURE_RO_COMPAT_VERITY
-    5, EXT4_FEATURE_RO_COMPAT_ORPHAN_PRESENT
+Certaines branches contiennent aussi des commits des pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) et [#110](https://github.com/bobranten/Ext4Fsd/pull/110) du projet d'origine, dont les auteurs sont conservés.
 
-
-Unsupported Ext4 Features
----------------------------
-
-    If any of the ext4 features below is present on a filesystem
-    the Windows driver can not mount the fs at all:
-
-    1, EXT4_FEATURE_INCOMPAT_EA_INODE (extended attributes)
-    2, EXT4_FEATURE_INCOMPAT_MMP (multiple mount protection)
-    3, EXT4_FEATURE_INCOMPAT_INLINE_DATA (storing small files in inode)
-    4, EXT4_FEATURE_INCOMPAT_ENCRYPT
-    5, EXT4_FEATURE_INCOMPAT_CASEFOLD (case insensitive file names (claimed to be used by SteamOS as default))
-    6, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)
+C'est un logiciel libre sous [licence publique générale GNU, version 2](Ext4Fsd/COPYRIGHT.TXT).
