@@ -1241,7 +1241,8 @@ Ext2ReadSync(
     IN PEXT2_VCB        Vcb,
     IN ULONGLONG        Offset,
     IN ULONG            Length,
-    OUT PVOID           Buffer );
+    OUT PVOID           Buffer,
+    IN BOOLEAN          bVerify );
 
 NTSTATUS
 Ext2ReadDisk(
@@ -2447,6 +2448,12 @@ Ext2GetRetrievalPointerBase(IN PEXT2_IRP_CONTEXT IrpContext);
 
 NTSTATUS
 Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext);
+
+NTSTATUS
+Ext2CheckMedia (
+    IN PDEVICE_OBJECT   TargetDevice,
+    OUT PULONG          ChangeCount
+);
 
 BOOLEAN
 Ext2IsMediaWriteProtected (

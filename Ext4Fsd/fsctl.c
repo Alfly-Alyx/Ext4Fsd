@@ -29,6 +29,7 @@ extern PEXT2_GLOBAL Ext2Global;
 #pragma alloc_text(PAGE, Ext2QueryRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2GetRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2UserFsRequest)
+#pragma alloc_text(PAGE, Ext2CheckMedia)
 #pragma alloc_text(PAGE, Ext2IsMediaWriteProtected)
 #pragma alloc_text(PAGE, Ext2MountVolume)
 #pragma alloc_text(PAGE, Ext2PurgeVolume)
@@ -2173,6 +2174,69 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
     return Status;
 }
 
+/* Check if there is a media in the device, and get the number of media changes.
+   This works while the volume is being verified or mounted. */
+NTSTATUS
+Ext2CheckMedia (
+    IN PDEVICE_OBJECT   TargetDevice,
+    OUT PULONG          ChangeCount
+)
+{
+    PIRP            Irp;
+    KEVENT          Event;
+    NTSTATUS        Status = STATUS_UNSUCCESSFUL;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER   Timeout;
+    int             i;
+
+    *ChangeCount = 0;
+
+    /* the first request after a change can fail only to report it */
+    for (i = 0; i < 3; i++) {
+
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+
+        Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_CHECK_VERIFY,
+                                             TargetDevice,
+                                             NULL,
+                                             0,
+                                             ChangeCount,
+                                             sizeof(ULONG),
+                                             FALSE,
+                                             &Event,
+                                             &IoStatus );
+
+        if (Irp == NULL) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
+
+        Status = IoCallDriver(TargetDevice, Irp);
+
+        if (Status == STATUS_PENDING) {
+
+            Timeout.QuadPart = (LONGLONG)-30 * 10 * 1000 * 1000; /* 30 seconds */
+            Status = KeWaitForSingleObject( &Event, Executive, KernelMode,
+                                            FALSE, &Timeout );
+
+            if (Status == STATUS_TIMEOUT) {
+                IoCancelIrp(Irp);
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                Status = STATUS_IO_TIMEOUT;
+            } else {
+                Status = IoStatus.Status;
+            }
+        }
+
+        if (Status != STATUS_VERIFY_REQUIRED) {
+            break;
+        }
+    }
+
+    return Status;
+}
+
 BOOLEAN
 Ext2IsMediaWriteProtected (
     IN PEXT2_IRP_CONTEXT   IrpContext,
@@ -2262,7 +2326,7 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_VCB                   Vcb = NULL, OldVcb = NULL;
     PVPB                        OldVpb = NULL, Vpb = NULL;
     PEXT2_SUPER_BLOCK           Ext2Sb = NULL;
-    ULONG                       dwBytes;
+    ULONG                       dwBytes, ChangeCount;
     DISK_GEOMETRY               DiskGeometry;
     LARGE_INTEGER               SysTime, LinuxTime;
 
@@ -2306,6 +2370,15 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         IoStackLocation = IoGetCurrentIrpStackLocation(Irp);
         TargetDeviceObject =
             IoStackLocation->Parameters.MountVolume.DeviceObject;
+
+        /* The media could have been changed. There is nothing to verify on the
+           volume we are going to mount, but reading it would fail. */
+        Status = Ext2CheckMedia(TargetDeviceObject, &ChangeCount);
+        if (Status == STATUS_NO_MEDIA_IN_DEVICE) {
+            __leave;
+        }
+        ClearFlag(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice->Flags,
+                  DO_VERIFY_VOLUME);
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -2595,9 +2668,8 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
     BOOLEAN                 VcbResourceAcquired = FALSE;
-    PIRP                    Irp;
     ULONG                   ChangeCount = 0;
-    ULONG                   dwBytes;
+    PDEVICE_OBJECT          RealDevice;
 
     __try {
 
@@ -2624,7 +2696,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 &Vcb->MainResource,
                 TRUE );
 
-        if (!FlagOn(Vcb->TargetDeviceObject->Flags, DO_VERIFY_VOLUME)) {
+        /* the flag is set on the real device, there can be filters above it */
+        RealDevice = Vcb->Vpb->RealDevice;
+
+        if (!FlagOn(RealDevice->Flags, DO_VERIFY_VOLUME)) {
             Status = STATUS_SUCCESS;
             __leave;
         }
@@ -2634,36 +2709,21 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        dwBytes = sizeof(ULONG);
-        Status = Ext2DiskIoControl(
-                     Vcb->TargetDeviceObject,
-                     IOCTL_DISK_CHECK_VERIFY,
-                     NULL,
-                     0,
-                     &ChangeCount,
-                     &dwBytes );
+        Status = Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount);
 
-        if (!NT_SUCCESS(Status)) {
-            Status = STATUS_WRONG_VOLUME;
-            __leave;
-        } else {
-            Vcb->ChangeCount = ChangeCount;
+        if (NT_SUCCESS(Status)) {
+            Status = Ext2LoadSuper(Vcb, TRUE, &ext2_sb);
         }
 
-        Irp = IrpContext->Irp;
-
-        Status = Ext2LoadSuper(Vcb, TRUE, &ext2_sb);
-
-        if (!NT_SUCCESS(Status)) {
-            __leave;
-        }
-
-        ASSERT(NULL != ext2_sb);
-        if ((ext2_sb->s_magic == EXT2_SUPER_MAGIC) &&
+        /* If the media was taken out, it could have been changed elsewhere
+           before it came back. The cached metadata must not be used or written
+           then, so it's mounted again like another volume. */
+        if (NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
+                (ext2_sb->s_magic == EXT2_SUPER_MAGIC) &&
                 (memcmp(ext2_sb->s_uuid, SUPER_BLOCK->s_uuid, 16) == 0) &&
                 (memcmp(ext2_sb->s_volume_name, SUPER_BLOCK->s_volume_name, 16) ==0)) {
 
-            ClearFlag(Vcb->TargetDeviceObject->Flags, DO_VERIFY_VOLUME);
+            ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
 
             if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject)) {
                 SetLongFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
@@ -2676,10 +2736,21 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             Status = STATUS_WRONG_VOLUME;
+
+            /* files still opened must not be written to the new media */
+            SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
             Ext2PurgeVolume(Vcb, FALSE);
 
+            /* the device gets a new vpb, keep the old one until the Vcb is
+               destroyed */
+            if (!IsFlagOn(Vcb->Flags, VCB_NEW_VPB)) {
+                Ext2SetVpbFlag(Vcb->Vpb, VPB_PERSISTENT);
+                Vcb->Vpb2 = Vcb->Vpb;
+                SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
+            }
+
             SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
-            ClearFlag(Vcb->TargetDeviceObject->Flags, DO_VERIFY_VOLUME);
+            ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
 
             DEBUG(DL_INF, ( "Ext2VerifyVolume: Volume verify failed.\n"));
         }
@@ -2850,9 +2921,12 @@ Ext2CheckDismount (
                 SetFlag(Vpb->Flags, VPB_PERSISTENT );
             }
 
-            Ext2RemoveVcb(Vcb);
             SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
         }
+
+        /* Ext2VerifyVolume sets VCB_DISMOUNT_PENDING, but leaves the Vcb in
+           the list: it must be removed before it's freed below */
+        Ext2RemoveVcb(Vcb);
 
         if (Vpb->ReferenceCount) {
             bTearDown = TRUE;
