@@ -14,4 +14,4 @@ vm() { local min=$1; shift; local D= i=0 Q n=0 l t NIC=none
       case "$l" in *" SHOT "*) img ${l##* SHOT };; *" KEY "*) mon "sendkey ${l##* KEY }";; esac; done
     grep -q ' FIN' out/serial.log 2>/dev/null && break; done
   sleep 3; grep -q ' FIN' out/serial.log 2>/dev/null; local r=$?; [ $r = 0 ] || { echo "NOT FINISHED"; img notfinished; }
-  mon quit; sleep 3; kill -9 $Q 2>/dev/null; wait $Q 2>/dev/null; rm -f $W/win.raw; return $r; }
+  mon quit; sleep 3; kill -9 $Q 2>/dev/null; wait $Q 2>/dev/null; [ $r = 0 ] && rm -f $W/win.raw; return $r; }

@@ -12,7 +12,7 @@ foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' }) {
   git worktree add -q --detach "w\$n" "origin/$ref"; if ($LASTEXITCODE) { throw $ref }
   Push-Location "w\$n"; "=== $n : $ref $(git log -1 --format='%h %s')"; git log -1 --format="$ref %h" > "$out\commit.txt"
   if ('sys' -in $what -or 'setup' -in $what) { Build Ext4Fsd\Ext4Fsd x64
-    $s = (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1).FullName; Copy-Item $s $out
+    $s = (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1).FullName; Copy-Item $s $out; Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | select -First 1 | Copy-Item -Destination $out
     $null = Set-AuthenticodeSignature "$out\Ext2Fsd.sys" -Certificate $c -HashAlgorithm SHA256; if (!(Get-AuthenticodeSignature "$out\Ext2Fsd.sys").SignerCertificate) { throw 'signature' } }
   if ('srv' -in $what) { Build Ext2Srv\Ext2Srv x64; Copy-Item (Get-ChildItem Ext2Srv -Recurse -Filter Ext2Srv.exe | select -First 1).FullName $out }
   if ('uext' -in $what) { Build Ext2Fmt\uext x64; Copy-Item (Get-ChildItem Ext2Fmt -Recurse -Filter uext.dll | select -First 1).FullName $out }
