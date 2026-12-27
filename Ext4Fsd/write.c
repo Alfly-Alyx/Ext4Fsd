@@ -1383,8 +1383,12 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
+            /* with a journal, the cache of a locked volume can still be
+               flushed, since that doesn't write to the disk */
             if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
-                Vcb->LockFile != FileObject ) {
+                Vcb->LockFile != FileObject &&
+                !(IsVcbJournaling(Vcb) && FileObject == Vcb->Volume &&
+                  IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO))) {
                 Status = STATUS_ACCESS_DENIED;
                 __leave;
             }
