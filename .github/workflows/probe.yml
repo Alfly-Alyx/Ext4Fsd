@@ -1,0 +1,20 @@
+name: chkdsk probe
+on: { push: { branches: [ 'ci/common-chkdsk' ] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cl /nologo /MT /W3 /D_CRT_SECURE_NO_WARNINGS /LD probe.c /link /DEF:probe.def /OUT:probe.dll || exit /b 1
+          cl /nologo /MT /W3 /D_CRT_SECURE_NO_WARNINGS /LD uext\uext.c uext\volume.c uext\mkext.c /link /DEF:uext\uext.def /OUT:uext.dll ntdll.lib advapi32.lib || exit /b 1
+      - name: probe
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem disks\*.xz) { 7z x $f.FullName -odisks -y | Out-Null }
+          ./probe.ps1
