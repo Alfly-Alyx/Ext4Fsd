@@ -6,7 +6,7 @@ W=/mnt/w; mkdir -p $W
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
 L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1; ls m m/Windows/Panther
-mkdir m/t; cp guest/* sys/* m/t/; [ $1 != original ] && touch m/t/fixed
+mkdir m/t; cp guest/* sys/* m/t/; [ $1 != original ] && touch m/t/fixed; [ $1 = all ] && touch m/t/all
 umount m; losetup -d $L; sync
 bash -e mktree.sh $W/LNK4.raw LNK4 -O ^metadata_csum_seed,^orphan_file || exit 1; bash -e mktree.sh $W/LNK3.raw LNK3 -O ^metadata_csum_seed,^orphan_file,^extents,^64bit,^metadata_csum,^flex_bg,^huge_file,^dir_nlink,^extra_isize -I 128 || exit 1
 D=; i=0; for s in LNK4 LNK3; do f=$W/$s.raw; D="$D -drive if=none,id=d$i,format=raw,file=$f,cache=writeback -device ide-hd,bus=ahci.$i,drive=d$i,serial=$s"; i=$((i+1)); done

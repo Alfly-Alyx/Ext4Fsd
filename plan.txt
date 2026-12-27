@@ -15,6 +15,11 @@ c all-format format all
 c all-ext234 ext234 all
 c all-dataloss dataloss all
 c all-repair repair all
-c all-links links all
+c all-links links all all
 c all-ext2mgr ext2mgr all new
 c all-ext-card-replug ext2mgr all extcard
+d hard-links links links2 all
+d all-links links all all
+d all-installer installer all volformat
+f all-installer installer all volformat
+f all-installer-foreign installer all foreign

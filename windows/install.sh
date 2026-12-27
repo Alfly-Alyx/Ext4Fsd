@@ -5,9 +5,13 @@ set -u; OS=$1; RAW=$2; H=$(cd "$(dirname "$0")" && pwd); D=$(mktemp -d /mnt/inst
 case $OS in
   win10) U='https://go.microsoft.com/fwlink/p/?LinkID=2208844&clcid=0x409&culture=en-us&country=us';;
   win11) U='https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us';;
+  # Windows in French, to test the language of the installer
+  win10fr) U='https://go.microsoft.com/fwlink/p/?LinkID=2208844&clcid=0x40c&culture=fr-fr&country=fr';;
+  win11fr) U='https://go.microsoft.com/fwlink/?LinkId=2382602&clcid=0x409&culture=en-us&country=us';;
   *) echo "unknown system $OS"; exit 2;; esac
-curl -sL --retry 3 -w '%{url_effective} %{time_total} s\n' -o $D/w.iso "$U"; ls -l $D/w.iso; file $D/w.iso | grep -q 'ISO 9660\|UDF' || exit 1
-genisoimage -quiet -J -r -o $D/cd.iso $H/cd; truncate -s 40G $RAW
+N=$(curl -sL --retry 3 -w '%{url_effective} %{time_total} s' -o $D/w.iso "$U"); echo "$N"; case $OS in *fr) [[ $N == *fr-fr* ]] || { echo 'this is not the French version'; exit 1; };; esac; ls -l $D/w.iso; file $D/w.iso | grep -q 'ISO 9660\|UDF' || exit 1
+cp -r $H/cd $D/cd; case $OS in *fr) sed -i 's/en-US/fr-FR/g; s/Administrators/Administrateurs/g; s/\bAdministrator\b/Administrateur/g' $D/cd/autounattend.xml $D/cd/t/base.ps1;; esac
+genisoimage -quiet -J -r -o $D/cd.iso $D/cd; truncate -s 40G $RAW
 qemu-system-x86_64 -enable-kvm -machine pc -cpu host -smp 4 -m 8G -drive if=ide,index=0,format=raw,file=$RAW,cache=unsafe,discard=unmap \
   -drive if=ide,index=2,media=cdrom,file=$D/w.iso -drive if=ide,index=3,media=cdrom,file=$D/cd.iso -boot order=cd \
   -nic none -vga std -display none -serial file:$D/serial -monitor unix:$D/mon,server,nowait -rtc base=localtime &

@@ -18,7 +18,6 @@ Same 'dir' { param($r) (((cmd /c "dir /a $r\tree") -match 'SYMLINK|JUNCTION' -no
 Same 'Explorer copy' { param($r) robocopy "$r\tree" "$r\live" /E /SL /R:0 | Out-Null; cmd /c "del $r\live\dead & rd $r\live\ddead & del $r\live\ddead" 2>&1 | Out-Null; "$([S]::Op(2, "$r\live", "$r\shcopy")) $(Tree "$r\shcopy")" }
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DX { [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateDirectoryExW(string t, string n, IntPtr s); public static string Go(string t, string n) { return CreateDirectoryExW(t, n, IntPtr.Zero) ? "ok" : "error " + Marshal.GetLastWin32Error(); } }'
 Same 'CreateDirectoryEx' { param($r) mkdir $r\dx | Out-Null; "$([DX]::Go("$r\tree\dl", "$r\dx\dl")) $([V]::Tag("$r\dx\dl")) $([V]::Read("$r\dx\dl"))" }
-foreach ($r in 'C:\cmp', 'X:\cmp') { Note "robocopy $r : $((robocopy "$r\tree" "$r\rlog" /E /SL /R:0 /NP /V /NJS /NJH) -join ' | ')"; Copy-Item C:\Windows\System32\Robocopy.exe C:\t\cmd.exe -Force; C:\t\cmd.exe "$r\tree" "$r\rlog2" /E /SL /R:0 | Out-Null; Note "robocopy named cmd.exe $r : $(Tree "$r\rlog2")" }
 Same 'robocopy /E' { param($r) robocopy "$r\tree\in" "$r\rc" /E /NJH /NJS /NP /R:0 | Out-Null; Tree "$r\rc" }
 Same 'robocopy /E /SL' { param($r) robocopy "$r\tree" "$r\rcsl" /E /SL /R:0 | Out-Null; Tree "$r\rcsl" }
 Same 'xcopy /b' { param($r) cmd /c "xcopy /e /i /b /q /y $r\tree $r\xc" 2>&1 | Out-Null; Tree "$r\xc" }
@@ -54,7 +53,7 @@ cmd /c 'rd /s /q C:\jx & rd C:\dx & del C:\fx'; Ck 'NTFS links deleted, ext targ
 $w = New-Object -ComObject WScript.Shell; $sh = New-Object -ComObject Shell.Application
 function Lnk($f, $t) { $s = $w.CreateShortcut($f); $s.TargetPath = $t; $s.Save() }
 function Res($f) { $l = $sh.NameSpace((Split-Path $f)).ParseName((Split-Path $f -Leaf)).GetLink; $l.Resolve(1) | Out-Null; $l.Path }
-foreach ($r in 'C:\cmp', 'X:\cmp') { mkdir $r\sc\other | Out-Null; foreach ($k in 't', 'ren', 'mov') { [IO.File]::WriteAllText("$r\sc\$k.txt", $k); Lnk "$r\sc\$k.lnk" "$r\sc\$k.txt" } ; Lnk "$r\sc\dir.lnk" "$r\real"; Lnk "$r\sc\link.lnk" "$r\tree\fl" }
+foreach ($r in 'C:\cmp', 'X:\cmp') { mkdir $r\sc\other | Out-Null; foreach ($k in 't', 'ren', 'mov') { [IO.File]::WriteAllText("$r\sc\$k.txt", $k); Start-Sleep 2; Lnk "$r\sc\$k.lnk" "$r\sc\$k.txt" } ; Lnk "$r\sc\dir.lnk" "$r\real"; Lnk "$r\sc\link.lnk" "$r\tree\fl" }
 Lnk X:\cmp\sc\toC.lnk C:\cmp\sc\t.txt; Lnk C:\cmp\sc\toX.lnk X:\cmp\sc\t.txt
 Ck 'shortcut ext to NTFS' { Res X:\cmp\sc\toC.lnk } C:\cmp\sc\t.txt; Ck 'shortcut NTFS to ext' { Res C:\cmp\sc\toX.lnk } X:\cmp\sc\t.txt
 Same 'shortcut' { param($r) (Res "$r\sc\t.lnk").Substring(2) }; Same 'shortcut to a directory' { param($r) (Res "$r\sc\dir.lnk").Substring(2) }; Same 'shortcut to a link' { param($r) (Res "$r\sc\link.lnk").Substring(2) }

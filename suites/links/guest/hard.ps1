@@ -12,24 +12,24 @@ public static class H { [StructLayout(LayoutKind.Sequential, Pack=4)] struct I {
  public static FileStream Op(string f, bool w) { return new FileStream(f, FileMode.Open, w ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); } }
 '@
 function Sum($f) { $s = [H]::Op($f, $false); $m = [Security.Cryptography.MD5]::Create(); $x = [BitConverter]::ToString($m.ComputeHash($s)); $s.Close(); "$x $((New-Object IO.FileInfo $f).Length)" }
-function Ls($d) { (Get-ChildItem $d -File | sort { $_.Name } | % { "$($_.Name)=$($_.Length)" }) -join ' ' }
+function Lst($d) { (Get-ChildItem $d -File | sort { $_.Name } | % { "$($_.Name)=$($_.Length)" }) -join ' ' }
 foreach ($r in 'C:\hl', 'X:\hl') { if (Test-Path $r) { cmd /c "rd /s /q $r" }; mkdir $r\sub | Out-Null; [IO.File]::WriteAllText("$r\a.txt", 'one') }
 function HSame($name, [scriptblock]$do) { $v = foreach ($r in 'C:\hl', 'X:\hl') { try { & $do $r | select -Last 1 } catch { "exception $($_.Exception.GetBaseException().Message)" -replace '[CX]:', '' } }
   if ("$($v[0])" -eq "$($v[1])") { Note "PASS hard links: $name : $($v[1])" } else { Note "FAIL hard links: $name : '$($v[1])' instead of '$($v[0])'" } }
-HSame 'mklink /h' { param($r) cmd /c "mklink /h $r\b.txt $r\a.txt & mklink /h $r\sub\c.txt $r\a.txt" 2>&1 | Out-Null; $o = "$(Ls $r) $(Ls $r\sub)"; [H]::Ln("$r\b.txt", "$r\a.txt") | Out-Null; [H]::Ln("$r\sub\c.txt", "$r\a.txt") | Out-Null; $o }
-HSame 'CreateHardLink' { param($r) "$(Ls $r) $(Ls $r\sub)" }
+HSame 'mklink /h' { param($r) cmd /c "mklink /h $r\b.txt $r\a.txt & mklink /h $r\sub\c.txt $r\a.txt" 2>&1 | Out-Null; $o = "$(Lst $r) $(Lst $r\sub)"; [H]::Ln("$r\b.txt", "$r\a.txt") | Out-Null; [H]::Ln("$r\sub\c.txt", "$r\a.txt") | Out-Null; $o }
+HSame 'CreateHardLink' { param($r) "$(Lst $r) $(Lst $r\sub)" }
 HSame 'count' { param($r) "$([H]::N("$r\a.txt")) $([H]::N("$r\b.txt")) $([H]::N("$r\sub\c.txt"))" }
 HSame 'same file id' { param($r) "$([H]::Id("$r\a.txt") -eq [H]::Id("$r\b.txt")) $([H]::Id("$r\a.txt") -eq [H]::Id("$r\sub\c.txt"))" }
-HSame 'short append by b' { param($r) [IO.File]::AppendAllText("$r\b.txt", ' two'); "$(Txt "$r\a.txt") $(Txt "$r\sub\c.txt") $(Ls $r)" }
-HSame 'long append by c' { param($r) $b = New-Object byte[] 3000000; (New-Object Random 5).NextBytes($b); $s = [H]::Op("$r\sub\c.txt", $true); $s.Seek(0, 'End') | Out-Null; $s.Write($b, 0, $b.Length); $s.Close(); "$(Sum "$r\a.txt") $(Sum "$r\b.txt") $(Ls $r)" }
+HSame 'short append by b' { param($r) [IO.File]::AppendAllText("$r\b.txt", ' two'); "$(Txt "$r\a.txt") $(Txt "$r\sub\c.txt") $(Lst $r)" }
+HSame 'long append by c' { param($r) $b = New-Object byte[] 3000000; (New-Object Random 5).NextBytes($b); $s = [H]::Op("$r\sub\c.txt", $true); $s.Seek(0, 'End') | Out-Null; $s.Write($b, 0, $b.Length); $s.Close(); "$(Sum "$r\a.txt") $(Sum "$r\b.txt") $(Lst $r)" }
 HSame 'two handles' { param($r) $x = [H]::Op("$r\a.txt", $true); $y = [H]::Op("$r\b.txt", $true); $x.Write([Text.Encoding]::ASCII.GetBytes('ONE'), 0, 3); $x.Flush(); $b = New-Object byte[] 3; $y.Read($b, 0, 3) | Out-Null; $y.SetLength(100000); $l = $x.Length; $x.Close(); $y.Close(); "$([Text.Encoding]::ASCII.GetString($b)) $l $(Sum "$r\sub\c.txt")" }
 HSame 'attributes shared' { param($r) [IO.File]::SetLastWriteTimeUtc("$r\a.txt", '2020-01-02'); "$([IO.File]::GetLastWriteTimeUtc("$r\b.txt").Year) $((Get-ChildItem $r\sub\c.txt).LastWriteTimeUtc.Year)" }
-HSame 'rename a name' { param($r) "$([H]::Mv("$r\b.txt", "$r\sub\b2.txt")) $([H]::N("$r\a.txt")) $(Ls $r) $(Ls $r\sub) $(Sum "$r\sub\b2.txt")" }
-HSame 'delete the first name' { param($r) cmd /c "del $r\a.txt"; "$(Test-Path $r\a.txt) $([H]::N("$r\sub\c.txt")) $(Ls $r\sub) $(Sum "$r\sub\b2.txt")" }
+HSame 'rename a name' { param($r) "$([H]::Mv("$r\b.txt", "$r\sub\b2.txt")) $([H]::N("$r\a.txt")) $(Lst $r) $(Lst $r\sub) $(Sum "$r\sub\b2.txt")" }
+HSame 'delete the first name' { param($r) cmd /c "del $r\a.txt"; "$(Test-Path $r\a.txt) $([H]::N("$r\sub\c.txt")) $(Lst $r\sub) $(Sum "$r\sub\b2.txt")" }
 HSame 'write after it' { param($r) [IO.File]::AppendAllText("$r\sub\b2.txt", 'end'); "$(Sum "$r\sub\c.txt") $(Sum "$r\sub\b2.txt")" }
 HSame 'delete a name, other one open' { param($r) $s = [H]::Op("$r\sub\c.txt", $true); cmd /c "del $r\sub\b2.txt"; $s.SetLength(5); $s.Close(); "$(Test-Path $r\sub\b2.txt) $([H]::N("$r\sub\c.txt")) $(Txt "$r\sub\c.txt")" }
 HSame 'replace a name' { param($r) [H]::Ln("$r\d.txt", "$r\sub\c.txt"); [IO.File]::WriteAllText("$r\new.txt", 'new'); [H]::Mv("$r\new.txt", "$r\sub\c.txt"); "$(Txt "$r\sub\c.txt") $(Txt "$r\d.txt") $([H]::N("$r\d.txt")) $([H]::N("$r\sub\c.txt"))" }
-HSame 'rename over another name' { param($r) [H]::Ln("$r\e.txt", "$r\d.txt"); [H]::Mv("$r\e.txt", "$r\d.txt"); [H]::Ln("$r\f.txt", "$r\d.txt"); [H]::Mv("$r\d.txt", "$r\f.txt"); "$(Ls $r) $([H]::N("$r\f.txt")) $(Txt "$r\f.txt")" }
+HSame 'rename over another name' { param($r) [H]::Ln("$r\e.txt", "$r\d.txt"); [H]::Mv("$r\e.txt", "$r\d.txt"); [H]::Ln("$r\f.txt", "$r\d.txt"); [H]::Mv("$r\d.txt", "$r\f.txt"); "$(Lst $r) $([H]::N("$r\f.txt")) $(Txt "$r\f.txt")" }
 HSame 'refused on a directory' { param($r) [H]::Ln("$r\subl", "$r\sub") }
 HSame 'refused on an existing name' { param($r) [H]::Ln("$r\f.txt", "$r\sub\c.txt") }
 HSame 'refused between volumes' { param($r) [H]::Ln("$r\w.ini", $(if ($r[0] -eq 'C') { 'X:\TestFile' } else { 'C:\Windows\win.ini' })) }
