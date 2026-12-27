@@ -1805,9 +1805,8 @@ Ext2CleanupAllMcbs(PEXT2_VCB Vcb)
         while (Mcb = Ext2FirstUnusedMcb(Vcb, TRUE, Vcb->NumOfMcb)) {
             while (Mcb) {
                 PEXT2_MCB Next = Mcb->Next;
-                if (IsMcbSymLink(Mcb)) {
-                    Mcb->Target = NULL;
-                }
+                /* it also releases the target of a symlink, which is
+                   collected by the next pass then */
                 Ext2FreeMcb(Vcb, Mcb);
                 Mcb = Next;
             }
