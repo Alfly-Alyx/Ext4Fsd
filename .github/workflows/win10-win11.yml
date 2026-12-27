@@ -1,5 +1,5 @@
-name: windows 10 and 11
-on: { push: { branches: [ 'ci/win10-win11' ] } }
+name: damaged volumes
+on: { push: { branches: [ 'ci/damaged-test' ] } }
 # The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
 # the public part, the build job encrypts its files for these keys, and the last job deletes them.
 permissions: { contents: read, actions: read }
@@ -33,8 +33,8 @@ jobs:
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: v }, { os: win10, part: w }, { os: win10, part: x } ] } }
+    timeout-minutes: 150
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win10, part: b }, { os: win11, part: b } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key

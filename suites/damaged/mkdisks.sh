@@ -1,0 +1,18 @@
+# mkdisks.sh DIR : disks with one partition, some of them copied while Linux was using them
+set -e; D=$1; mkdir -p $D s; cd s; mkdir -p src m; for i in $(seq 40); do head -c $((i*900)) /dev/urandom > src/f$i; done
+fs() { n=$1; t=$2; shift 2; truncate -s 60M $n.img; mke2fs -q -F -t $t -L $n -d src "$@" $n.img; }
+X="-O ^metadata_csum_seed,^orphan_file"
+live() { mount -o loop $1.img m; cp -r src m/new; echo "bonjour ext" > m/hello.txt; sync; mkdir m/d2; echo x > m/d2/x; sync; [ -z "${2:-}" ] || { L=$(basename $(findmnt -no SOURCE m)); echo 1 > /sys/fs/ext4/$L/trigger_fs_error || true; sync; }; cp $1.img $1.live; umount m; mv $1.live $1.img; }
+for n in CLEAN4 SBSUM GD JNL SET4 GUIOK; do fs $n ext4 $X; done; fs CLEAN2 ext2; fs CLEAN3 ext3
+for n in LIVE4 LIVEERR GUILIVE; do fs $n ext4 $X; done; fs LIVE3 ext3; fs LIVE2 ext2; fs LIVENOJ ext4 -O ^has_journal,^metadata_csum_seed,^orphan_file; fs GUIBAD ext4 $X; fs GUI2 ext2; cp GUIBAD.img GUIPROP.img
+for n in LIVE4 GUILIVE LIVE3 LIVE2 GUI2 LIVENOJ; do live $n; done; live LIVEERR err; 
+fs ERR ext4 $X; debugfs -w -R 'ssv state 3' ERR.img 2>/dev/null
+for n in GUIBAD GUIPROP; do debugfs -w -R 'ssv state 3' $n.img 2>/dev/null; debugfs -w -R 'sif /f7 links_count 9' $n.img 2>/dev/null; done
+printf '\x01\x02\x03\x04' | dd of=SBSUM.img bs=1 seek=$((1024+1020)) conv=notrunc status=none
+B=$(dumpe2fs GD.img 2>/dev/null | sed -n 's/.*Group descriptors at \([0-9]*\).*/\1/p' | head -1); S=$(dumpe2fs -h GD.img 2>/dev/null | sed -n 's/^Block size: *//p'); echo "GD: block $B of $S"; tr '\0' '\377' </dev/zero | dd of=GD.img bs=$S seek=$B count=1 conv=notrunc status=none
+debugfs -w -R 'feature needs_recovery' JNL.img 2>/dev/null; B=$(debugfs -R 'bmap <8> 0' JNL.img 2>/dev/null); S=$(dumpe2fs -h JNL.img 2>/dev/null | sed -n 's/^Block size: *//p'); dd if=/dev/zero of=JNL.img bs=$S seek=$B count=1 conv=notrunc status=none
+for n in FATOK FATBAD; do truncate -s 60M $n.img; mkfs.vfat -F 32 -s 1 -n $n $n.img >/dev/null; done
+# FAT32: bit 27 of the second entry is clear when the volume was not dismounted, byte 65 of the boot sector is used by Windows and Linux too
+r=$(od -An -tu2 -j14 -N2 FATBAD.img | tr -d ' '); f=$(od -An -tu4 -j36 -N4 FATBAD.img | tr -d ' '); for k in 0 1; do printf '\x07' | dd of=FATBAD.img bs=1 seek=$(((r+k*f)*512+7)) conv=notrunc status=none; done; printf '\x01' | dd of=FATBAD.img bs=1 seek=65 conv=notrunc status=none
+for n in *.img; do n=${n%.img}; truncate -s 62M $D/$n.raw; echo '2048,122880,7' | sfdisk -q $D/$n.raw; dd if=$n.img of=$D/$n.raw bs=1M seek=1 conv=notrunc status=none
+  case $n in FAT*) ;; *) echo "$n: $(dumpe2fs -h $n.img 2>/dev/null | grep '^Filesystem state\|^FS Error count' | tr -s ' ' | paste -sd' ') $(dumpe2fs -h $n.img 2>/dev/null | grep -o needs_recovery || true)";; esac; done
