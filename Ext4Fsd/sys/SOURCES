@@ -53,6 +53,7 @@ SOURCES=    ..\Ext4Fsd.rc   \
             ..\debug.c      \
             ..\create.c     \
             ..\fsctl.c      \
+            ..\move.c       \
             ..\pnp.c        \
             ..\rbtree.c     \
             ..\write.c      \

@@ -1271,6 +1271,202 @@ errorout:
     return Status;
 }
 
+/* Load the block bitmap of a group, and give the number of blocks it has. The
+   caller must hold Vcb->MetaBlock exclusive, and release gb and bh. */
+static NTSTATUS
+Ext2LoadBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PEXT2_GROUP_DESC   *gd,
+    OUT struct buffer_head **gb,
+    OUT struct buffer_head **bh,
+    OUT PULONG              Length
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+
+    *gb = *bh = NULL;
+
+    *gd = ext4_get_group_desc(sb, Group, gb);
+    if (!*gd) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    *Length = BLOCKS_PER_GROUP;
+    if (Group == Vcb->sbi.s_groups_count - 1) {
+        *Length = (ULONG)(TOTAL_BLOCKS - EXT2_FIRST_DATA_BLOCK -
+                          (ULONGLONG)Group * BLOCKS_PER_GROUP);
+    }
+
+    /* there is no bitmap on the disk yet */
+    if ((*gd)->bg_flags & cpu_to_le16(EXT4_BG_BLOCK_UNINIT)) {
+        return STATUS_SUCCESS;
+    }
+
+    *bh = sb_bread(sb, ext4_block_bitmap(sb, *gd));
+    return *bh ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* Copy the block bitmap of a group to Buffer, that must be as large as a block.
+   The blocks that can't be allocated before the next commit are set too. */
+NTSTATUS
+Ext2QueryBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PULONG              Buffer,
+    OUT PULONG              Length
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+    PEXT2_GROUP_DESC        gd;
+    struct buffer_head     *gb = NULL;
+    struct buffer_head     *bh = NULL;
+    struct buffer_head      Copy = {0};
+    RTL_BITMAP              Bitmap;
+    NTSTATUS                Status;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, Length);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
+    if (bh) {
+        RtlCopyMemory(Buffer, bh->b_data, BLOCK_SIZE);
+    } else if (ext4_group_desc_csum_verify(sb, Group, gd)) {
+        /* only the copy is initialized, nothing is written */
+        Copy.b_data = (PVOID)Buffer;
+        Copy.b_size = BLOCK_SIZE;
+        ext4_init_block_bitmap(sb, &Copy, Group, gd);
+    } else {
+        RtlFillMemory(Buffer, BLOCK_SIZE, 0xFF);
+    }
+
+    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+        RtlInitializeBitMap(&Bitmap, Buffer, *Length);
+        Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
+                                  EXT2_FIRST_DATA_BLOCK, &Bitmap);
+    }
+
+errorout:
+
+    if (bh)
+        fini_bh(&bh);
+    if (gb)
+        fini_bh(&gb);
+
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    return Status;
+}
+
+/* Allocate exactly these blocks, that must be in the same group. Fails with
+   STATUS_ALREADY_COMMITTED if some of them are not free. */
+NTSTATUS
+Ext2ReserveBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Block,
+    IN ULONG                Number
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+    PEXT2_GROUP_DESC        gd;
+    struct buffer_head     *gb = NULL;
+    struct buffer_head     *bh = NULL;
+    RTL_BITMAP              Bitmap, Search;
+    PULONG                  Buffer = NULL;
+    ULONG                   Group, Index, Length;
+    NTSTATUS                Status;
+
+    Group = (Block - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP;
+    Index = (Block - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, &Length);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
+    if (Index + Number > Length) {
+        Status = STATUS_INVALID_PARAMETER;
+        goto errorout;
+    }
+
+    if (!bh) {
+        if (!ext4_group_desc_csum_verify(sb, Group, gd)) {
+            Status = STATUS_DISK_CORRUPT_ERROR;
+            goto errorout;
+        }
+        bh = sb_getblk_zero(sb, ext4_block_bitmap(sb, gd));
+        if (!bh) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto errorout;
+        }
+        ext4_init_block_bitmap(sb, bh, Group, gd);
+        set_buffer_uptodate(bh);
+        gd->bg_flags &= cpu_to_le16(~EXT4_BG_BLOCK_UNINIT);
+        ext4_block_bitmap_csum_set(sb, Group, gd, bh);
+        Ext2SaveGroup(IrpContext, Vcb, Group);
+    }
+
+    RtlInitializeBitMap(&Bitmap, (PULONG)bh->b_data, Length);
+
+    /* the metadata on the disk still refers to the blocks that were freed since
+       the last commit, see Ext2NewBlock */
+    Search = Bitmap;
+    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+        Buffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE, EXT2_DATA_MAGIC);
+        if (!Buffer) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto errorout;
+        }
+        RtlCopyMemory(Buffer, bh->b_data, BLOCK_SIZE);
+        RtlInitializeBitMap(&Search, Buffer, Length);
+        Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
+                                  EXT2_FIRST_DATA_BLOCK, &Search);
+    }
+
+    if (!RtlAreBitsClear(&Search, Index, Number)) {
+        Status = STATUS_ALREADY_COMMITTED;
+        goto errorout;
+    }
+
+    RtlSetBits(&Bitmap, Index, Number);
+    mark_buffer_dirty(bh);
+
+    ext4_free_blks_set(sb, gd, RtlNumberOfClearBits(&Bitmap));
+    ext4_block_bitmap_csum_set(sb, Group, gd, bh);
+    Ext2SaveGroup(IrpContext, Vcb, Group);
+    Ext2UpdateVcbStat(IrpContext, Vcb);
+
+    /* same as in Ext2NewBlock */
+    if (!Ext2RemoveBlockExtent(Vcb, NULL, Block, Number)) {
+        DbgBreak();
+        Ext2RemoveBlockExtent(Vcb, NULL, Block, Number);
+    }
+
+    /* without a journal, freed blocks can be reused before being trimmed */
+    if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+        Ext2TrimForget(Vcb, Block, Number);
+    }
+
+errorout:
+
+    if (Buffer)
+        Ext2FreePool(Buffer, EXT2_DATA_MAGIC);
+    if (bh)
+        fini_bh(&bh);
+    if (gb)
+        fini_bh(&gb);
+
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    return Status;
+}
+
 NTSTATUS
 Ext2FreeBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
