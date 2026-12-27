@@ -137,11 +137,34 @@ Function RegisterChkdsk
                 "$WINDIR\System32\uext4.dll"
 FunctionEnd
 
+; deletes the key $0 if it has no values and no subkeys. "DeleteRegKey /ifempty"
+; only looks at the subkeys.
+Function un.DeleteEmptyKey
+    EnumRegKey $1 HKLM $0 0
+    StrCmp $1 "" 0 done
+    ClearErrors
+    EnumRegValue $1 HKLM $0 0
+    IfErrors 0 done
+    DeleteRegKey HKLM $0
+    done:
+    ClearErrors
+FunctionEnd
+
 Function un.RegisterChkdsk
-    DeleteRegKey HKLM "${CHECKERS}\ext2/ext3/ext4"
-    ; other programs can have their own keys there.
-    DeleteRegKey /ifempty HKLM "${CHECKERS}"
-    DeleteRegKey /ifempty HKLM "Software\VolFormat"
+    DeleteRegValue HKLM "${CHECKERS}\ext2/ext3/ext4" "Library"
+    ; a program that optimizes the volumes can be registered in the same key, it
+    ; needs the signatures too.
+    ReadRegStr $1 HKLM "${CHECKERS}\ext2/ext3/ext4" "OptimizeProgram"
+    StrCmp $1 "" 0 +2
+    DeleteRegValue HKLM "${CHECKERS}\ext2/ext3/ext4" "Signatures"
+
+    ; other programs can have their own keys and values there.
+    StrCpy $0 "${CHECKERS}\ext2/ext3/ext4"
+    Call un.DeleteEmptyKey
+    StrCpy $0 "${CHECKERS}"
+    Call un.DeleteEmptyKey
+    StrCpy $0 "Software\VolFormat"
+    Call un.DeleteEmptyKey
 FunctionEnd
 
 Function .onInit
