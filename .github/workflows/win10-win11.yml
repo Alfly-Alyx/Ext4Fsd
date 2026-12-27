@@ -1,0 +1,14 @@
+name: windows 10 and 11
+on: { push: { branches: [ 'ci/win10-win11' ] } }
+permissions: { contents: read }
+concurrency: { group: win10-win11, cancel-in-progress: true }
+jobs:
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { os: [ win10, win11 ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage >/dev/null
+          sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/win.raw

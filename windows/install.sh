@@ -1,0 +1,19 @@
+#!/bin/bash
+# windows/install.sh win10|win11|server OUT.raw : ready to use Windows disk (evaluation version), test signing on.
+# Next: windows/inject.sh OUT.raw FILES... puts the suite in C:\t; its first.ps1 runs at the next start.
+set -u; OS=$1; RAW=$2; H=$(cd "$(dirname "$0")" && pwd); D=$(mktemp -d /mnt/inst.XXXX); mkdir -p out
+case $OS in
+  win10) U='https://go.microsoft.com/fwlink/p/?LinkID=2208844&clcid=0x409&culture=en-us&country=us';;
+  win11) U='https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us';;
+  *) echo "unknown system $OS"; exit 2;; esac
+curl -sL --retry 3 -w '%{url_effective} %{time_total} s\n' -o $D/w.iso "$U"; ls -l $D/w.iso; file $D/w.iso | grep -q 'ISO 9660\|UDF' || exit 1
+genisoimage -quiet -J -r -o $D/cd.iso $H/cd; truncate -s 40G $RAW
+qemu-system-x86_64 -enable-kvm -machine pc -cpu host -smp 4 -m 8G -drive if=ide,index=0,format=raw,file=$RAW,cache=unsafe,discard=unmap \
+  -drive if=ide,index=2,media=cdrom,file=$D/w.iso -drive if=ide,index=3,media=cdrom,file=$D/cd.iso -boot order=cd \
+  -nic none -vga std -display none -serial file:$D/serial -monitor unix:$D/mon,server,nowait -rtc base=localtime &
+Q=$!; mon() { echo "$1" | socat - unix-connect:$D/mon >/dev/null 2>&1; }
+img() { mon "screendump $D/s.ppm"; sleep 1; convert $D/s.ppm -resize 640x -colorspace Gray -quality 30 $D/s.jpg && echo "IMG $OS-$1 $(base64 -w0 $D/s.jpg)"; }
+for t in $(seq 1 270); do sleep 10; kill -0 $Q 2>/dev/null || break
+  case $t in 6|18|36|60|90|120|150|180|210|240|270) img $((t*10))s;; esac; done
+if kill -0 $Q 2>/dev/null; then echo 'the installation is not finished'; img end; kill -9 $Q; fi
+echo "installation of $OS: $((t*10)) s"; tr -d '\r' < $D/serial; du -h $RAW; grep -q 'BASE READY' $D/serial; R=$?; rm -rf $D; exit $R
