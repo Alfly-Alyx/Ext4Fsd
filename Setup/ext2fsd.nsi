@@ -284,14 +284,7 @@ Function un.onInit
         Abort
     continue:
 
-    IfFileExists $WINDIR\SysWOW64\*.* 0 else
-        ; 64-bit
-        StrCpy $INSTDIR "$PROGRAMFILES64\${PROJECTNAME}"
-        Goto endif
-    else:
-        ; 32-bit
-        StrCpy $INSTDIR "$PROGRAMFILES\${PROJECTNAME}"
-    endif:
+    ; $INSTDIR is the directory of the uninstaller, also if the user chose another one.
 FunctionEnd
 
 Section "Uninstall"
@@ -305,8 +298,8 @@ ExecWait '"$INSTDIR\Ext2Srv.exe" /removeservice'
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ; 64-bit
     ExecWait '"$WINDIR\sysnative\rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
-    Delete $INSTDIR\${VCDLL_X64A}.dll"
-    Delete $INSTDIR\${VCDLL_X64B}.dll"
+    Delete "$INSTDIR\${VCDLL_X64A}.dll"
+    Delete "$INSTDIR\${VCDLL_X64B}.dll"
     StrCpy $0 "$WINDIR\sysnative"
     Call un.IsUrawOurs
     StrCmp $1 1 0 +2
@@ -319,7 +312,7 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
 else:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
-    Delete $INSTDIR\${VCDLL_X86}.dll"
+    Delete "$INSTDIR\${VCDLL_X86}.dll"
     StrCpy $0 "$SYSDIR"
     Call un.IsUrawOurs
     StrCmp $1 1 0 +2
@@ -337,21 +330,22 @@ RMDir "$SMPROGRAMS\${PROJECTNAME}\Documents"
 RMDir "$SMPROGRAMS\${PROJECTNAME}"
 
 ; delete the installed files.
-Delete $INSTDIR\Documents\COPYRIGHT.txt"
-Delete $INSTDIR\Documents\FAQ.txt"
-Delete $INSTDIR\Documents\notes.txt"
-Delete $INSTDIR\Documents\readme.txt"
+Delete "$INSTDIR\Documents\COPYRIGHT.txt"
+Delete "$INSTDIR\Documents\FAQ.txt"
+Delete "$INSTDIR\Documents\notes.txt"
+Delete "$INSTDIR\Documents\readme.txt"
 
-Delete $INSTDIR\${DRIVERNAME}.inf
+Delete "$INSTDIR\${DRIVERNAME}.inf"
 ;Delete $INSTDIR\${DRIVERNAME}.pdb
-Delete $INSTDIR\${DRIVERNAME}.sys
-Delete $INSTDIR\${MFCDLL}.dll"
-Delete $INSTDIR\Ext2Mgr.exe"
-Delete $INSTDIR\Ext2Srv.exe"
-Delete $INSTDIR\Uninstall.exe
+Delete "$INSTDIR\${DRIVERNAME}.sys"
+Delete "$INSTDIR\${MFCDLL}.dll"
+Delete "$INSTDIR\Ext2Mgr.exe"
+Delete "$INSTDIR\Ext2Srv.exe"
+Delete "$INSTDIR\Uninstall.exe"
 
-RMDir $INSTDIR\Documents
-RMDir $INSTDIR
+; the directories are kept if they contain anything else.
+RMDir "$INSTDIR\Documents"
+RMDir "$INSTDIR"
 
 ; delete the entry in the right-click menu.
 DeleteRegKey HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check"
