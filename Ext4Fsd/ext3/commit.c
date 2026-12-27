@@ -1114,7 +1114,7 @@ Ext2JournalBegin(
         return;
     }
 
-    if (Journal->State != EXT2_JOURNAL_ABORTED &&
+    if (IsVcbJournaling(Vcb) && Journal->State != EXT2_JOURNAL_ABORTED &&
         Ext2JournalIsFull(Vcb, Length >> BLOCK_BITS)) {
         Ext2JournalSync(Vcb, FALSE);
     }
@@ -1160,7 +1160,7 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext)
     Vcb = (PEXT2_VCB)IrpContext->DeviceObject->DeviceExtension;
     if (Vcb == NULL || Vcb->Identifier.Type != EXT2VCB ||
         Vcb->Identifier.Size != sizeof(EXT2_VCB) ||
-        !IsVcbInited(Vcb) || !IsVcbJournaling(Vcb)) {
+        !IsVcbInited(Vcb) || !IsVcbUsingJournalLock(Vcb)) {
         return NULL;
     }
 
@@ -1397,6 +1397,14 @@ Ext2JournalHideFreed(
                        (ULONG)min(Length, End - Vbn));
         }
     }
+}
+
+/* Is all the metadata on the disk, without considering the cache of the disk ?
+   Journal.Lock must be held exclusive. */
+BOOLEAN
+Ext2IsMetadataWritten(IN PEXT2_VCB Vcb)
+{
+    return (Ext2JournalCountBlocks(Vcb) == 0);
 }
 
 /* Write what Ext2FlushVcb had to skip, when nothing is journaled yet. Used by

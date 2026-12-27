@@ -201,3 +201,47 @@ Ext2TrimFreed(IN PEXT2_VCB Vcb)
 
     Ext2FreePool(Request, EXT2_TRIM_MAGIC);
 }
+
+/* Blocks are being allocated again, on a volume without a journal.
+   Vcb->MetaBlock must be held exclusive. */
+VOID
+Ext2TrimForget(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Block,
+    IN ULONG        Number
+)
+{
+    __try {
+        FsRtlRemoveLargeMcbEntry(&Vcb->Journal.Freed,
+                                 (LONGLONG)Block + 1, Number);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        /* not enough memory to split a run: forget all of them, since these
+           blocks must not be trimmed */
+        Ext2ClearAllExtents(&Vcb->Journal.Freed);
+    }
+}
+
+/* Same as what a commit does with the freed blocks, for the volumes without a
+   journal. The metadata was just written, with Journal.Lock and
+   Vcb->MainResource held exclusive. */
+VOID
+Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb)
+{
+    ASSERT(!IsVcbJournaling(Vcb));
+
+    /* some blocks were in use and could not be written, try again later */
+    if (!Ext2IsMetadataWritten(Vcb)) {
+        return;
+    }
+
+    if (!NT_SUCCESS(Ext2FlushDisk(Vcb))) {
+        return;
+    }
+
+    Ext2TrimFreed(Vcb);
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    Ext2ClearAllExtents(&Vcb->Journal.Freed);
+    Vcb->Journal.FreedBlocks = 0;
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+}

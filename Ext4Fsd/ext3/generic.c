@@ -1137,7 +1137,7 @@ Again:
         /* until the next commit, the metadata on the disk still refers to the
            blocks that were freed, so they can't be reused */
         SearchBitmap = BlockBitmap;
-        if (Vcb->Journal.FreedBlocks) {
+        if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
             if (!SearchBuffer) {
                 SearchBuffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE,
                                                 EXT2_DATA_MAGIC);
@@ -1243,6 +1243,11 @@ NextGroup:
         } else {
             DbgBreak();
             Ext2RemoveBlockExtent(Vcb, NULL, *Block, *Number);
+        }
+
+        /* without a journal, freed blocks can be reused before being trimmed */
+        if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+            Ext2TrimForget(Vcb, *Block, *Number);
         }
 
         DEBUG(DL_INF, ("Ext2NewBlock:  Block %xh - %x allocated.\n",
@@ -1401,7 +1406,7 @@ Again:
             DbgBreak();
             Ext2RemoveBlockExtent(Vcb, NULL, Block, Count);
         }
-        if (IsVcbJournaling(Vcb)) {
+        if (IsVcbUsingJournalLock(Vcb)) {
             Ext2JournalAddFreed(Vcb, Block, Count);
         }
 

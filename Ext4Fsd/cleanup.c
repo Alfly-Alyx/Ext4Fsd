@@ -101,7 +101,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
         ASSERT((Fcb->Identifier.Type == EXT2FCB) &&
                (Fcb->Identifier.Size == sizeof(EXT2_FCB)));
 
-        if (IsVcbJournaling(Vcb)) {
+        if (IsVcbUsingJournalLock(Vcb)) {
             Ext2JournalBegin(Vcb, 0, !IrpContext->IsTopLevel);
             JournalAcquired = TRUE;
         }
@@ -402,6 +402,9 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             if (JournalAcquired) {
                 Ext2JournalEnd(Vcb);
                 JournalAcquired = FALSE;
+            }
+
+            if (IsVcbJournaling(Vcb)) {
                 FlushStatus = Ext2JournalSync(Vcb, FALSE);
             } else {
                 ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);

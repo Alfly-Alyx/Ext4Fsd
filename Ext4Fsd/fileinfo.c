@@ -623,7 +623,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
         /* The oplock was checked before, since that waits for other threads.
            The memory manager can set the size with Fcb locks held. */
         if (FileInformationClass != FilePositionInformation &&
-            IsVcbJournaling(Vcb)) {
+            IsVcbUsingJournalLock(Vcb)) {
             LONGLONG NewSize = 0;
             if (FileInformationClass == FileEndOfFileInformation ||
                 FileInformationClass == FileAllocationInformation) {
