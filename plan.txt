@@ -84,3 +84,7 @@ q master-128-byte-inodes-3 crashes master inode
 q fixed-128-byte-inodes-3 crashes inode128 inode
 q control-request-without-file crashes master nofo
 q request-without-file crashes blue nofo
+r all-drive-letters letters all new
+r all-drive-letters-again letters all new
+r all-internal-disks internal all full
+r all-ext2mgr ext2mgr all new

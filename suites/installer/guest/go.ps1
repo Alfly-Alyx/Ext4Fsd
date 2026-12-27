@@ -18,7 +18,7 @@ if (Test-Path C:\t\upgrade.txt) { check 'old version: exit code' (Setup 'old-set
 check 'exit code' (Setup) 0; Note "programs: $(Apps)"; check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; check 'driver' (Get-Service Ext2Fsd).Status Running; if (!$foreign) { check 'license of e2fsck' (Test-Path 'C:\Program Files\Ext2Fsd\Documents\e2fsck-licenses.txt') True }; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
 $menu = (Get-ItemProperty HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check -EA 0).'(default)'; $name = (Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Ext2Fsd -EA 0).DisplayName
 Note "language $((Get-UICulture).Name), right-click entry '$menu', program name '$name', start menu: $((Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ext2Fsd" -Recurse -EA 0 | % BaseName) -join ', ')"
-check 'chkdsk registration' (Chkr) "$env:windir\System32\uext4.dll $env:windir\System32\uext4.dll"
+check 'chkdsk registration' (Chkr) $(if (Test-Path "$env:windir\SysWOW64\uext4.dll") { "$env:windir\System32\uext4.dll $env:windir\System32\uext4.dll" } else { "$env:windir\System32\uext4.dll" })  # the 64-bit installer only writes the 64-bit view
 if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }
 if ($foreign) { check 'foreign uraw.dll kept' "$(Get-Content $sys\uraw.dll)" 'another program' }
 $dir = Split-Path (Get-ChildItem 'C:\Program Files*', 'C:\Other folder' -Recurse -Filter Ext2Mgr.exe -EA 0 | select -First 1).FullName; Get-Process Ext2Mgr -EA 0 | Stop-Process; Note "installed in $dir"
