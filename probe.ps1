@@ -2,7 +2,7 @@
 # Only for a disposable machine: administrator rights, writes to System32.
 $sys = "$env:windir\System32"; $d = "$pwd\disks"
 function dp { $args | Set-Content dp.txt; diskpart /s dp.txt | Out-Null }
-function attach($x) { dp "select vdisk file=$d\$x.vhd" "attach vdisk"; Start-Sleep 2; dp "select vdisk file=$d\$x.vhd" "select partition 1" "assign letter=X"; Start-Sleep 1 }
+function attach($x) { dp "select vdisk file=$d\$x.vhd" "attach vdisk"; Start-Sleep 2; dp "select vdisk file=$d\$x.vhd" "select partition 1" "assign letter=X"; Start-Sleep 1; if (-not (Test-Path '\\.\X:')) { cmd /c "mountvol X: /L" | Out-Host } }
 function detach($x) { dp "select vdisk file=$d\$x.vhd" "detach vdisk"; Start-Sleep 1 }
 function run($title) {
   "### $title :: chkdsk $args"
@@ -26,7 +26,7 @@ $p = $env:PATH; $env:PATH += ";$pwd\cwd"; run 'C PATH' X:; $env:PATH = $p
 "===== D. uraw.dll in System32: arguments"
 Copy-Item probe.dll $sys\uraw.dll
 foreach ($a in @(),@('/f'),@('/r'),@('/x'),@('/v'),@('/f','/v'),@('/b'),@('/i'),@('/c'),@('/scan'),@('/spotfix'),@('/l'),@('/f','/offlinescanandfix'),@('/f','/sdcleanup'),@('/f','/freeorphanedchains'),@('/f','/markclean')) { run 'D' X: @a }
-$v = (Get-Partition -DriveLetter X).AccessPaths | ? { $_ -like '\\?\*' }
+$v = "$(cmd /c 'mountvol X: /L')".Trim()
 run 'D volume name' $v.TrimEnd('\')
 mkdir mnt | Out-Null; mountvol "$pwd\mnt" $v; run 'D mount point' "$pwd\mnt"; mountvol "$pwd\mnt" /d
 "===== E. volume in use"
