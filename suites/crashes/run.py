@@ -164,7 +164,8 @@ def t_slow():
         r = do('direct', l + ':\\big%d.264' % (5 + i), 5 + i, 1 << 20, t=200); rec('slow read %s' % l, '%s after %d s' % (r, time.time() - t)); time.sleep(20); mon('block_set_io_throttle %s 0 0 0 0 0 0' % d); time.sleep(5)
         rec('read again %s' % l, do('direct', l + ':\\big%d.264' % (5 + i), 5 + i, 1 << 20, t=120)); rec('list ' + l, do('list', l + ':\\many', t=120))
 
-D = [('EXT3', 'ext3', ['-I', '128']), ('EXT4', 'ext4', ['-I', '128']), ('EXT4L', 'ext4', ['-I', '256'])]
+I = '256' if TEST == 'nofo' else '128'     # the crash with 128 byte inodes must not come before the one of nofo
+D = [('EXT3', 'ext3', ['-I', I]), ('EXT4', 'ext4', ['-I', I]), ('EXT4L', 'ext4', ['-I', '256'])]
 for d in D: disk(*d)
 disk('CARD', 'ext4', ['-I', '256'] + (['-b', '1024'] if TEST == 'media' else []))
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci',

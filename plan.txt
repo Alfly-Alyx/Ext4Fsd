@@ -76,3 +76,11 @@ p all-automount automount all
 p pr116 format pr116
 p all-drive-letters letters all new
 p all-drive-letters-again letters all new
+q master-128-byte-inodes-1 crashes master inode
+q fixed-128-byte-inodes-1 crashes inode128 inode
+q master-128-byte-inodes-2 crashes master inode
+q fixed-128-byte-inodes-2 crashes inode128 inode
+q master-128-byte-inodes-3 crashes master inode
+q fixed-128-byte-inodes-3 crashes inode128 inode
+q control-request-without-file crashes master nofo
+q request-without-file crashes blue nofo
