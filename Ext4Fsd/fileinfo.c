@@ -48,6 +48,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_VCB               Vcb = NULL;
     PEXT2_FCB               Fcb = NULL;
     PEXT2_MCB               Mcb = NULL;
+    PEXT2_MCB               NameMcb = NULL;
     PEXT2_CCB               Ccb = NULL;
     PIRP                    Irp = NULL;
     PIO_STACK_LOCATION      IoStackLocation;
@@ -115,6 +116,8 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
         Mcb = Ccb->SymLink;
         if (!Mcb)
             Mcb = Fcb->Mcb;
+        NameMcb = Mcb;
+        Mcb = Ext2InodeMcb(Mcb);
 
         Irp = IrpContext->Irp;
         IoStackLocation = IoGetCurrentIrpStackLocation(Irp);
@@ -250,20 +253,20 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             ULONG   BytesToCopy = 0;
 
             if (Length < (ULONG)FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) +
-                    Mcb->FullName.Length) {
+                    NameMcb->FullName.Length) {
                 BytesToCopy = Length - FIELD_OFFSET(FILE_NAME_INFORMATION, FileName);
                 Status = STATUS_BUFFER_OVERFLOW;
             } else {
-                BytesToCopy = Mcb->FullName.Length;
+                BytesToCopy = NameMcb->FullName.Length;
                 Status = STATUS_SUCCESS;
             }
 
             FileNameInformation = (PFILE_NAME_INFORMATION) Buffer;
-            FileNameInformation->FileNameLength = Mcb->FullName.Length;
+            FileNameInformation->FileNameLength = NameMcb->FullName.Length;
 
             RtlCopyMemory(
                 FileNameInformation->FileName,
-                Mcb->FullName.Buffer,
+                NameMcb->FullName.Buffer,
                 BytesToCopy );
 
             Irp->IoStatus.Information = BytesToCopy +
@@ -368,15 +371,15 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             FilePositionInformation->CurrentByteOffset =
                 FileObject->CurrentByteOffset;
 
-            FileNameInformation->FileNameLength = Mcb->ShortName.Length;
+            FileNameInformation->FileNameLength = NameMcb->ShortName.Length;
 
             if (Length < sizeof(FILE_ALL_INFORMATION) +
-                    Mcb->ShortName.Length - sizeof(WCHAR)) {
+                    NameMcb->ShortName.Length - sizeof(WCHAR)) {
                 Irp->IoStatus.Information = sizeof(FILE_ALL_INFORMATION);
                 Status = STATUS_BUFFER_OVERFLOW;
                 RtlCopyMemory(
                     FileNameInformation->FileName,
-                    Mcb->ShortName.Buffer,
+                    NameMcb->ShortName.Buffer,
                     Length - FIELD_OFFSET(FILE_ALL_INFORMATION,
                                           NameInformation.FileName)
                 );
@@ -385,12 +388,12 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             RtlCopyMemory(
                 FileNameInformation->FileName,
-                Mcb->ShortName.Buffer,
-                Mcb->ShortName.Length
+                NameMcb->ShortName.Buffer,
+                NameMcb->ShortName.Length
             );
 
             Irp->IoStatus.Information = sizeof(FILE_ALL_INFORMATION) +
-                                        Mcb->ShortName.Length - sizeof(WCHAR);
+                                        NameMcb->ShortName.Length - sizeof(WCHAR);
 
             Status = STATUS_SUCCESS;
         }
@@ -520,6 +523,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
     PIO_STACK_LOCATION      IoStackLocation = NULL;
     FILE_INFORMATION_CLASS  FileInformationClass;
 
+    PEXT2_MCB               NameMcb = NULL;
     ULONG                   NotifyFilter = 0;
 
     ULONG                   Length;
@@ -596,6 +600,8 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
             Mcb = Fcb->Mcb;
         }
+        NameMcb = Mcb;
+        Mcb = Ext2InodeMcb(Mcb);
 
         if (FileInformationClass != FilePositionInformation) {
             if (IsVcbReadOnly(Vcb)) {
@@ -1054,7 +1060,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             Ext2NotifyReportChange(
                 IrpContext,
                 Vcb,
-                Mcb,
+                NameMcb,
                 NotifyFilter,
                 FILE_ACTION_MODIFIED );
 
@@ -1365,6 +1371,7 @@ Ext2SetRenameInfo(
 
     PEXT2_FCB               ExistingFcb = NULL; /* Target file Fcb if it exists*/
     PEXT2_MCB               ExistingMcb = NULL;
+    PEXT2_MCB               NameMcb = NULL;
 
     UNICODE_STRING          FileName;
 
@@ -1529,6 +1536,18 @@ Ext2SetRenameInfo(
 
         } else {
 
+            /* another name of the same file: the source is just removed. An
+               open handle by this name goes on with the inode it shares */
+            if (IsMcbHardLink(Mcb) && Mcb->Target == ExistingMcb) {
+                Status = Ext2DeleteFile(IrpContext, Vcb, NULL, Mcb);
+                if (NT_SUCCESS(Status)) {
+                    Ext2NotifyReportChange(IrpContext, Vcb, Mcb,
+                                           FILE_NOTIFY_CHANGE_FILE_NAME,
+                                           FILE_ACTION_REMOVED);
+                }
+                goto errorout;
+            }
+
             if ( (ExistingFcb = ExistingMcb->Fcb) && !IsMcbSymLink(ExistingMcb) ) {
 
                 Status = Ext2IsFileRemovable(IrpContext, Vcb, ExistingFcb, Ccb);
@@ -1539,6 +1558,13 @@ Ext2SetRenameInfo(
                 }
             }
 
+            /* other names of the replaced file may be in use */
+            NameMcb = Ext2GetNameToDelete(Vcb, ExistingMcb);
+            Ext2DerefMcb(ExistingMcb);
+            if (NameMcb != ExistingMcb) {
+                ExistingFcb = NULL;
+                ExistingMcb = NameMcb;
+            }
             Status = Ext2DeleteFile(IrpContext, Vcb, ExistingFcb, ExistingMcb);
             if (!NT_SUCCESS(Status)) {
                 DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to delete %wZ with status: %xh.\n",
@@ -1562,11 +1588,11 @@ Ext2SetRenameInfo(
     }
 
     /* add new entry for new target name */
-    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Mcb->Inode, &FileName, &NewEntry);
+    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
     if (!NT_SUCCESS(Status)) {
         DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
                        &FileName, Status));
-        Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Mcb->Inode, &Mcb->ShortName, &NewEntry);
+        Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Ext2InodeMcb(Mcb)->Inode, &Mcb->ShortName, &NewEntry);
         goto errorout;
     }
 
@@ -1717,6 +1743,7 @@ Ext2SetLinkInfo(
 
     PEXT2_FCB               ExistingFcb = NULL; /* Target file Fcb if it exists*/
     PEXT2_MCB               ExistingMcb = NULL;
+    PEXT2_MCB               NameMcb = NULL;
     PEXT2_MCB               LinkMcb = NULL;     /* Mcb for new hardlink */
 
     UNICODE_STRING          FileName;
@@ -1741,7 +1768,14 @@ Ext2SetLinkInfo(
     }
 
     if (IsMcbDirectory(Mcb)) {
-        Status = STATUS_INVALID_PARAMETER;
+        Status = STATUS_FILE_IS_A_DIRECTORY;
+        goto errorout;
+    }
+
+    if (Ext2InodeMcb(Mcb)->Inode.i_nlink >=
+        (EXT3_HAS_INCOMPAT_FEATURE(&Vcb->sb, EXT4_FEATURE_INCOMPAT_EXTENTS) ?
+         EXT4_LINK_MAX : EXT3_LINK_MAX)) {
+        Status = STATUS_TOO_MANY_LINKS;
         goto errorout;
     }
 
@@ -1864,6 +1898,11 @@ Ext2SetLinkInfo(
 
         } else {
 
+            /* it's already a name of this file */
+            if (Ext2InodeMcb(ExistingMcb) == Ext2InodeMcb(Mcb)) {
+                goto errorout;
+            }
+
             if ( (ExistingFcb = ExistingMcb->Fcb) && !IsMcbSymLink(ExistingMcb) ) {
                 Status = Ext2IsFileRemovable(IrpContext, Vcb, ExistingFcb, Ccb);
                 if (!NT_SUCCESS(Status)) {
@@ -1873,6 +1912,13 @@ Ext2SetLinkInfo(
                 }
             }
 
+            /* other names of the replaced file may be in use */
+            NameMcb = Ext2GetNameToDelete(Vcb, ExistingMcb);
+            Ext2DerefMcb(ExistingMcb);
+            if (NameMcb != ExistingMcb) {
+                ExistingFcb = NULL;
+                ExistingMcb = NameMcb;
+            }
             Status = Ext2DeleteFile(IrpContext, Vcb, ExistingFcb, ExistingMcb);
             if (!NT_SUCCESS(Status)) {
                 DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to delete %wZ with status: %xh.\n",
@@ -1885,7 +1931,7 @@ Ext2SetLinkInfo(
     }
 
     /* add new entry for new target name */
-    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Mcb->Inode, &FileName, NULL);
+    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, NULL);
     if (!NT_SUCCESS(Status)) {
         DEBUG(DL_REN, ("Ext2SetLinkInfo: Failed to add entry for %wZ with status: %xh.\n",
                        &FileName, Status));
@@ -2043,6 +2089,12 @@ Ext2DeleteFile(
             if (VcbResourceAcquired) {
                 ExReleaseResourceLite(&Vcb->MainResource);
                 VcbResourceAcquired = FALSE;
+            }
+
+            /* the inode still has at least the name of the target */
+            if (IsMcbHardLink(Mcb)) {
+                InterlockedIncrement(&Vcb->LinkGeneration);
+                __leave;
             }
 
             if (IsInodeSymLink(&Mcb->Inode)) {

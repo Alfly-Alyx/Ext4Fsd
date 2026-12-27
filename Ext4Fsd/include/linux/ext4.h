@@ -436,6 +436,9 @@ struct ext4_io_submit {
  * Maximal count of links to a file
  */
 #define EXT4_LINK_MAX		65000
+#ifndef EXT3_LINK_MAX
+#define EXT3_LINK_MAX		32000
+#endif
 
 /*
  * Macro-instructions used to manage several block sizes

@@ -948,12 +948,20 @@ struct _EXT2_MCB {
 #define MCB_ENTRY_TREE              0x00000004
 #define MCB_FILE_DELETED            0x00000008
 
+#define MCB_TYPE_HARDLINK           0x10000000  /* other name of Mcb->Target's inode */
 #define MCB_ZONE_INITED             0x20000000
 #define MCB_TYPE_SPECIAL            0x40000000  /* unresolved symlink + device node */
 #define MCB_TYPE_SYMLINK            0x80000000
 
 #define IsMcbUsed(Mcb)          ((Mcb)->Refercount > 0)
 #define IsMcbSymLink(Mcb)       IsFlagOn((Mcb)->Flags, MCB_TYPE_SYMLINK)
+
+/* All names of a file share one inode, so only one of their Mcb holds it, with
+   the Fcb. The other ones are only names: they refer to the first one as a
+   symlink does (MCB_TYPE_SYMLINK is also set), and their Inode isn't used. */
+#define IsMcbHardLink(Mcb)      IsFlagOn((Mcb)->Flags, MCB_TYPE_HARDLINK)
+#define Ext2InodeMcb(Mcb)       (IsMcbHardLink(Mcb) ? (Mcb)->Target : (Mcb))
+
 #define IsZoneInited(Mcb)       IsFlagOn((Mcb)->Flags, MCB_ZONE_INITED)
 #define IsMcbSpecialFile(Mcb)   IsFlagOn((Mcb)->Flags, MCB_TYPE_SPECIAL)
 #define IsMcbRoot(Mcb)          ((Mcb)->Inode.i_ino == EXT2_ROOT_INO)
@@ -1305,6 +1313,18 @@ Ext2NoOpRelease (IN PVOID Fcb);
 
 BOOLEAN
 Ext2IsNameValid(PUNICODE_STRING FileName);
+
+PEXT2_MCB
+Ext2SearchInodeHolder (
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Ino
+);
+
+PEXT2_MCB
+Ext2GetNameToDelete (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb
+);
 
 BOOLEAN
 Ext2IsFastSymlink (

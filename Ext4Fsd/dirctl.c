@@ -143,7 +143,15 @@ Ext2ProcessEntry(
             goto errorout;
         }
 
-        if (S_ISDIR(Inode.i_mode) || S_ISREG(Inode.i_mode)) {
+        if (S_ISREG(Inode.i_mode) && Inode.i_nlink > 1) {
+            /* the file could be opened by another of it's names */
+            PEXT2_MCB Holder;
+            ExAcquireResourceSharedLite(&Vcb->McbLock, TRUE);
+            Holder = Ext2SearchInodeHolder(Vcb, in);
+            if (Holder)
+                Inode = Holder->Inode;
+            ExReleaseResourceLite(&Vcb->McbLock);
+        } else if (S_ISDIR(Inode.i_mode) || S_ISREG(Inode.i_mode)) {
         } else if (S_ISLNK(Inode.i_mode)) {
             DEBUG(DL_RES, ("Ext2ProcessDirEntry: SymLink: %wZ\\%wZ\n",
                            &Dcb->Mcb->FullName, pName));
@@ -161,7 +169,13 @@ Ext2ProcessEntry(
     if (Mcb != NULL)  {
 
         FileAttributes = Mcb->FileAttr;
-        if (IsMcbSymLink(Mcb)) {
+        if (IsMcbHardLink(Mcb)) {
+            Target = Mcb->Target;
+            FileSize = Target->Inode.i_size;
+            /* a file is hidden by it's name */
+            FileAttributes = (Target->FileAttr & ~FILE_ATTRIBUTE_HIDDEN) |
+                             (Mcb->FileAttr & FILE_ATTRIBUTE_HIDDEN);
+        } else if (IsMcbSymLink(Mcb)) {
             Target = Mcb->Target;
             ASSERT(Target);
             ASSERT(!IsMcbSymLink(Target));
@@ -248,10 +262,10 @@ Ext2ProcessEntry(
 
         if (Mcb) {
 
-            FDI->CreationTime = Mcb->CreationTime;
-            FDI->LastAccessTime = Mcb->LastAccessTime;
-            FDI->LastWriteTime = Mcb->LastWriteTime;
-            FDI->ChangeTime = Mcb->ChangeTime;
+            FDI->CreationTime = Ext2InodeMcb(Mcb)->CreationTime;
+            FDI->LastAccessTime = Ext2InodeMcb(Mcb)->LastAccessTime;
+            FDI->LastWriteTime = Ext2InodeMcb(Mcb)->LastWriteTime;
+            FDI->ChangeTime = Ext2InodeMcb(Mcb)->ChangeTime;
 
         } else {
 
@@ -307,10 +321,10 @@ Ext2ProcessEntry(
 
         if (Mcb) {
 
-            FBI->CreationTime = Mcb->CreationTime;
-            FBI->LastAccessTime = Mcb->LastAccessTime;
-            FBI->LastWriteTime = Mcb->LastWriteTime;
-            FBI->ChangeTime = Mcb->ChangeTime;
+            FBI->CreationTime = Ext2InodeMcb(Mcb)->CreationTime;
+            FBI->LastAccessTime = Ext2InodeMcb(Mcb)->LastAccessTime;
+            FBI->LastWriteTime = Ext2InodeMcb(Mcb)->LastWriteTime;
+            FBI->ChangeTime = Ext2InodeMcb(Mcb)->ChangeTime;
 
         } else {
 

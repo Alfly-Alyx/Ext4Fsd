@@ -507,6 +507,16 @@ Ext2LookupFile (
                             break;
                         }
 
+                        /* a mere name if another one already holds the inode */
+                        if (S_ISREG(Mcb->Inode.i_mode) && Mcb->Inode.i_nlink > 1) {
+                            PEXT2_MCB Holder = Ext2SearchInodeHolder(Vcb, Inode);
+                            if (Holder) {
+                                Ext2ReferMcb(Holder);
+                                Mcb->Target = Holder;
+                                SetLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK | MCB_TYPE_HARDLINK);
+                            }
+                        }
+
                         /* set inode attribute */
                         if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
                             SetFlag(Mcb->FileAttr, FILE_ATTRIBUTE_READONLY);
@@ -1402,6 +1412,11 @@ Openit:
             } else if (IsMcbSymLink(Mcb)) {
 
                 if (IsFileDeleted(Mcb->Target)) {
+                    if (IsMcbHardLink(Mcb)) {
+                        Ext2DerefMcb(Mcb);
+                        Status = STATUS_FILE_DELETED;
+                        __leave;
+                    }
                     DbgBreak();
                     SetLongFlag(Mcb->Flags, MCB_TYPE_SPECIAL);
                     ClearLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK);
