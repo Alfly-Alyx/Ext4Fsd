@@ -1,6 +1,9 @@
 name: windows 10 and 11
 on: { push: { branches: [ 'ci/win10-win11' ] } }
-permissions: { contents: read }
+# The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
+# the public part, the build job encrypts its files for these keys, and the last job deletes them.
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}" }
 jobs:
   e2fsck:
     runs-on: ubuntu-24.04
@@ -15,7 +18,7 @@ jobs:
   build:
     needs: e2fsck
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -24,21 +27,32 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: ./build.ps1
+      - shell: bash
+        run: bash crypt.sh lock pkg 3
       - uses: actions/upload-artifact@v4
-        with: { name: pkg, path: pkg, retention-days: 1 }
+        with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
-    needs: build
-    if: false # until the installation of Windows is known to work
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { os: [ win10, win11 ], part: [ a, b, c ] } }
+    strategy: { fail-fast: false, matrix: { os: [ win10 ], part: [ a, b, c ] } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: pkg, path: pkg }
+      - run: bash crypt.sh key
+      - uses: actions/upload-artifact@v4
+        with: { name: "key-${{ matrix.os }}-${{ matrix.part }}", path: key.crt, retention-days: 1 }
       - run: |
           sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk >/dev/null
           sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/base.raw
+      - run: bash crypt.sh unlock pkg
       - run: |
           grep "^${{ matrix.part }} " plan.txt | while read -r part label suite version arg; do sudo -E bash suite.sh "$label" $suite $version $arg </dev/null; done
           echo "===== SUMMARY ${{ matrix.os }}"; cat /tmp/summary
+  clean:
+    needs: [ build, vm ]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: { actions: write }
+    steps:
+      - run: |
+          for i in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id'); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$i"; done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '"files left: \(.total_count)"'
