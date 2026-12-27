@@ -1667,10 +1667,9 @@ Openit:
             if (DeleteOnClose)
                 SetLongFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
 
-            if (SymLink)
-                Ccb->filp.f_dentry = SymLink->de;
-            else
-                Ccb->filp.f_dentry = Fcb->Mcb->de;
+            /* always the directory which is read, never the link to it: an
+               indexed directory was listed as empty through a symlink */
+            Ccb->filp.f_dentry = Fcb->Mcb->de;
 
             Ccb->filp.f_version = Fcb->Mcb->Inode.i_version;
             Ext2ReferXcb(&Fcb->OpenHandleCount);
