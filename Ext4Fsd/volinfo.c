@@ -22,6 +22,36 @@ extern PEXT2_GLOBAL Ext2Global;
 #pragma alloc_text(PAGE, Ext2SetVolumeInformation)
 #endif
 
+NTKERNELAPI
+PCHAR
+PsGetProcessImageFileName (
+    IN PEPROCESS Process
+);
+
+/* mklink /h and mklink /j are commands of cmd.exe, which refuses every volume
+   that isn't named NTFS, even if hard links and reparse points are supported.
+   Other programs get the real name of the file system. */
+static BOOLEAN
+Ext2IsNtfsExpected (
+    IN PIRP Irp
+)
+{
+    PEPROCESS   Process;
+    PCHAR       Name;
+
+    if (Irp->RequestorMode == KernelMode) {
+        return FALSE;
+    }
+
+    Process = IoGetRequestorProcess(Irp);
+    if (Process == NULL) {
+        return FALSE;
+    }
+
+    Name = PsGetProcessImageFileName(Process);
+    return Name != NULL && _stricmp(Name, "cmd.exe") == 0;
+}
+
 NTSTATUS
 Ext2QueryVolumeInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -200,7 +230,9 @@ Ext2QueryVolumeInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
-            if (IsFlagOn(SUPER_BLOCK->s_feature_incompat, EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+            if (Ext2IsNtfsExpected(Irp)) {
+                RtlCopyMemory(FsAttrInfo->FileSystemName,  L"NTFS\0", 10);
+            } else if (IsFlagOn(SUPER_BLOCK->s_feature_incompat, EXT4_FEATURE_INCOMPAT_EXTENTS)) {
                 RtlCopyMemory(FsAttrInfo->FileSystemName,  L"EXT4\0", 10);
             } else if (Vcb->IsExt3fs) {
                 RtlCopyMemory(FsAttrInfo->FileSystemName,  L"EXT3\0", 10);
