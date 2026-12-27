@@ -2786,6 +2786,9 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* from now on, journal the changes of the metadata */
         Ext2JournalSetup(Vcb);
 
+        /* does the device want to know which blocks are freed ? */
+        Ext2TrimSetup(Vcb);
+
         SetLongFlag(Vcb->Flags, VCB_INITIALIZED);
 
     } __finally {

@@ -752,6 +752,7 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
         Status = Ext2FlushDisk(Vcb);
     }
     if (NT_SUCCESS(Status)) {
+        Ext2TrimFreed(Vcb);
         Ext2JournalSetWritten(Vcb);
     }
 
@@ -878,6 +879,9 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
     Journal->TailBlocks = Needed;
     Journal->Head = Head;
     Journal->Sequence++;
+
+    /* a crash can't bring back the freed blocks any more */
+    Ext2TrimFreed(Vcb);
     Ext2JournalSetWritten(Vcb);
 
     return STATUS_SUCCESS;

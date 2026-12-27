@@ -130,6 +130,9 @@
     <ClCompile Include="ext3\recover.c">
       <Filter>Source Files\ext3</Filter>
     </ClCompile>
+    <ClCompile Include="ext3\trim.c">
+      <Filter>Source Files\ext3</Filter>
+    </ClCompile>
     <ClCompile Include="ext4\ext4_bh.c">
       <Filter>Source Files\ext4</Filter>
     </ClCompile>

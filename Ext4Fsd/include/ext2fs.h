@@ -816,6 +816,11 @@ typedef struct _EXT2_VCB {
     // Journal of the metadata
     EXT2_JOURNAL                Journal;
 
+    // Tell the device which blocks are freed. TrimEnabled doesn't change while
+    // the volume is mounted, TrimFailed is set if the device refuses.
+    BOOLEAN                     TrimEnabled;
+    BOOLEAN                     TrimFailed;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -3180,6 +3185,16 @@ Ext2JournalHideFreed(
     IN ULONG        First,
     IN PRTL_BITMAP  Bitmap
 );
+
+//
+// ext3\trim.c
+//
+
+VOID
+Ext2TrimSetup(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimFreed(IN PEXT2_VCB Vcb);
 
 //
 // ext3\recover.c
