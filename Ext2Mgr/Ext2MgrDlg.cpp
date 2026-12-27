@@ -1513,6 +1513,14 @@ void CExt2MgrDlg::OnDrvLetter()
 {
 	// TODO: Add your command handler code here
     CMountPoints    mntPoint;
+
+    /* the shortcuts work without any selection or on a line of a disk,
+       and neither has a volume to give a letter to */
+    if (!m_sdev || m_type == EXT2_DISK_MAGIC ||
+        m_type == EXT2_DISK_NULL_MAGIC) {
+        return;
+    }
+
     if (m_bFocusVolume) {
         if (m_type == EXT2_VOLUME_MAGIC) {
             mntPoint.m_Volume = (PEXT2_VOLUME) m_sdev;
@@ -1552,6 +1560,13 @@ void CExt2MgrDlg::OnDrvLetter()
 void CExt2MgrDlg::OnDrvQuickMount() 
 {
     CHAR    drv = 0;
+
+    /* the shortcuts work without any selection or on a line of a disk,
+       and neither has a volume to give a letter to */
+    if (!m_sdev || m_type == EXT2_DISK_MAGIC ||
+        m_type == EXT2_DISK_NULL_MAGIC) {
+        return;
+    }
 
     if (m_bFocusVolume) {
         if (m_type == EXT2_VOLUME_MAGIC) {
