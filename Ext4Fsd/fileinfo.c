@@ -2001,7 +2001,8 @@ Ext2DeleteFile(
                     __leave;
                 }
             } else {
-                if (Mcb->Inode.i_nlink >= 2) {
+                /* ext3_dec_count keeps 2 links for an empty directory */
+                if (Mcb->Inode.i_nlink > 2) {
                     __leave;
                 }
             }
