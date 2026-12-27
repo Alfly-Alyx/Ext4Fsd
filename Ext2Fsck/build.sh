@@ -8,7 +8,11 @@
 # usage: ./build.sh [x64|x86]
 #
 # The result is Release/x64/e2fsck.exe or Release/x86/e2fsck.exe, it does not
-# need any other files.
+# need any other files. The same sources and the same versions of the compiler
+# give the same file.
+#
+# If the directory e2fsprogs exists beside this script, like in the archive made
+# by source.sh, it is used and nothing is downloaded.
 
 set -e
 
@@ -29,20 +33,29 @@ OBJ=$TOP/build/$ARCH
 OUT=$TOP/Release/$ARCH
 JOBS=$(nproc 2>/dev/null || echo 2)
 
-if [ ! -d "$SRC" ]; then
-    git -c core.autocrlf=false clone -q --depth 1 --branch $VERSION "$URL" "$SRC"
+if [ -d "$TOP/e2fsprogs" ]; then
+    SRC=$TOP/e2fsprogs
+else
+    if [ ! -d "$SRC" ]; then
+        git -c core.autocrlf=false clone -q --depth 1 --branch $VERSION \
+            "$URL" "$SRC"
+    fi
+    if [ "$(git -C "$SRC" rev-parse HEAD)" != $COMMIT ]; then
+        echo "$SRC is not the expected version of e2fsprogs" >&2
+        exit 1
+    fi
 fi
-if [ "$(git -C "$SRC" rev-parse HEAD)" != $COMMIT ]; then
-    echo "$SRC is not the expected version of e2fsprogs" >&2
-    exit 1
-fi
+
+# no names of local directories in the program
+MAP=-ffile-prefix-map=$SRC=e2fsprogs
 
 mkdir -p "$OBJ" "$OUT"
 cd "$OBJ"
 
 if [ ! -f Makefile ]; then
     "$SRC/configure" --host=$HOST --disable-nls --disable-mmp \
-        --disable-fuse2fs --without-libarchive CFLAGS="-O2 -g0" LDFLAGS=-static
+        --disable-fuse2fs --without-libarchive CFLAGS="-O2 -g0 $MAP" \
+        LDFLAGS=-static
 fi
 
 # the rest of e2fsprogs can't be built for Windows
@@ -59,7 +72,7 @@ OBJS="unix.o e2fsck.o super.o pass1.o pass1b.o pass2.o pass3.o pass4.o pass5.o
       journal.o badblocks.o util.o dirinfo.o dx_dirinfo.o ehandler.o problem.o
       message.o quota.o recovery.o region.o revoke.o ea_refcount.o rehash.o
       logfile.o readahead.o extents.o encrypted_files.o"
-FLAGS="-O2 -g0 -include $TOP/compat/compat.h -idirafter $TOP/compat"
+FLAGS="-O2 -g0 $MAP -include $TOP/compat/compat.h -idirafter $TOP/compat"
 
 # make doesn't know that they depend on compat.h
 rm -f e2fsck/*.o
@@ -71,7 +84,8 @@ $HOST-gcc -O2 -Wall -D_WIN32_WINNT=0x0600 -DHAVE_CONFIG_H -I lib \
 $HOST-gcc -O2 -Wall -c "$TOP/compat/compat.c" -o e2fsck/compat.o
 
 WRAP=-Wl,--wrap=malloc,--wrap=open,--wrap=check_plausibility
-(cd e2fsck && $HOST-gcc -static -s $WRAP -o "$OUT/e2fsck.exe" \
+(cd e2fsck && $HOST-gcc -static -s -Wl,--no-insert-timestamp $WRAP \
+    -o "$OUT/e2fsck.exe" \
     $OBJS volume_io.o compat.o \
     ../lib/libsupport.a ../lib/libext2fs.a ../lib/libe2p.a ../lib/libblkid.a \
     ../lib/libuuid.a ../lib/libcom_err.a -lws2_32 -lpthread)

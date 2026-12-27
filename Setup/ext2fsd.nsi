@@ -197,6 +197,10 @@ File "..\ext4fsd\FAQ.txt"
 File "..\ext4fsd\notes.txt"
 File "..\ext4fsd\readme.txt"
 
+; the licenses of e2fsck.exe and where to get its source code. The archive made by
+; Ext2Fsck\source.sh must be offered in the same place as this install program.
+File /oname=e2fsck-licenses.txt "..\Ext2Fsck\licenses.txt"
+
 ; install the driver.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else32
     ; 64-bit
@@ -293,6 +297,8 @@ SetShellVarContext all
 ; stop and uninstall Ext2Srv.
 ExecWait '"net.exe" stop ext2srv'
 ExecWait '"$INSTDIR\Ext2Srv.exe" /removeservice'
+
+Delete "$INSTDIR\Documents\e2fsck-licenses.txt"
 
 ; uninstall the driver.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
