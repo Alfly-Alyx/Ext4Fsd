@@ -2642,6 +2642,13 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
 
         Vcb->sbi.s_gdb_count = (Vcb->sbi.s_groups_count + Vcb->sbi.s_desc_per_block - 1) /
                                Vcb->sbi.s_desc_per_block;
+
+        /* a damaged superblock gets a valid checksum when it is written the next
+           time, the error flag stays until e2fsck was run */
+        if (!ext4_superblock_csum_verify(&Vcb->sb, sb)) {
+            SetFlag(sb->s_state, EXT4_ERROR_FS);
+        }
+
         /* load all gorup desc */
         if (!Ext2LoadGroup(Vcb)) {
             Status = STATUS_UNSUCCESSFUL;
@@ -2653,8 +2660,21 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         if (Vcb->IsExt3fs) {
             Ext2RecoverJournal(IrpContext, Vcb);
             if (IsFlagOn(Vcb->Flags, VCB_JOURNAL_RECOVER)) {
+                /* it wasn't tried if the volume was already read-only, and an
+                   external journal is no damage */
+                if (!IsVcbReadOnly(Vcb) && sb->s_journal_inum != 0) {
+                    SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
+                }
                 SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
             }
+        }
+
+        /* Linux and e2fsck clear EXT4_VALID_FS while they modify a volume that
+           has no journal. With a journal it stays set, so a volume that only
+           needed the recovery of its journal is not reported. */
+        if (!IsFlagOn(sb->s_state, EXT4_VALID_FS) ||
+            IsFlagOn(sb->s_state, EXT4_ERROR_FS)) {
+            SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
         }
 
         /* Now allocating the mcb for root ... */
