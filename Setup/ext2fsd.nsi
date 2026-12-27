@@ -5,7 +5,7 @@
 ;
 ; To build an installation program follow these steps:
 ; 1. Install NSIS (Nullsoft Scriptable Install System)
-; 2. Compile Ext2Mgr, Ext2Srv and Ext4Fsd.
+; 2. Compile Ext2Mgr, Ext2Srv, Ext2Defrag and Ext4Fsd.
 ; 3. Run the command "makensis ext2fsd.nsi"
 ; This will create an install program called "Ext2Fsd-setup.exe".
 ; (for compatibility reasons the install program, install direcory and
@@ -28,6 +28,8 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
+!define DFGPATH_X86 "..\Ext2Defrag\Release\x86"
+!define DFGPATH_X64 "..\Ext2Defrag\Release\x64"
 !define SYSPATH_X86 "..\drivers\Release\x86"
 !define SYSPATH_X64 "..\drivers\Release\x64"
 !define MSVPATH_X86 "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\14.42.34433\x86\Microsoft.VC143.CRT"
@@ -94,6 +96,7 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${MFCPATH_X64}\${MFCDLL}.dll"
     File "${MGRPATH_X64}\Ext2Mgr.exe"
     File "${SRVPATH_X64}\Ext2Srv.exe"
+    File "${DFGPATH_X64}\Ext2Defrag.exe"
 ;    File "${SYSPATH_X64}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
     Goto endif
@@ -103,6 +106,7 @@ else:
     File "${MFCPATH_X86}\${MFCDLL}.dll"
     File "${MGRPATH_X86}\Ext2Mgr.exe"
     File "${SRVPATH_X86}\Ext2Srv.exe"
+    File "${DFGPATH_X86}\Ext2Defrag.exe"
 ;    File "${SYSPATH_X86}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
 endif:
@@ -146,6 +150,9 @@ createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\README.lnk" "$INSTDIR\Docum
 ; install Ext2Srv and start the driver.
 ExecWait '"$INSTDIR\Ext2Srv.exe" /installasservice'
 ExecWait '"net.exe" start ${DRIVERNAME}'
+
+; optimize the volumes in the automatic maintenance of Windows.
+ExecWait '"$INSTDIR\Ext2Defrag.exe" /install'
 SectionEnd
 
 Function un.onInit
@@ -167,6 +174,9 @@ FunctionEnd
 
 Section "Uninstall"
 SetShellVarContext all
+
+; remove the task that optimizes the volumes.
+ExecWait '"$INSTDIR\Ext2Defrag.exe" /uninstall'
 
 ; stop and uninstall Ext2Srv.
 ExecWait '"net.exe" stop ext2srv'
@@ -207,6 +217,7 @@ Delete $INSTDIR\${DRIVERNAME}.sys
 Delete $INSTDIR\${MFCDLL}.dll"
 Delete $INSTDIR\Ext2Mgr.exe"
 Delete $INSTDIR\Ext2Srv.exe"
+Delete $INSTDIR\Ext2Defrag.exe"
 Delete $INSTDIR\Uninstall.exe
 
 RMDir $INSTDIR\Documents
