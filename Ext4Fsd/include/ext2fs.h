@@ -3211,6 +3211,9 @@ Ext2TrimForget(
 VOID
 Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
 
+NTSTATUS
+Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
+
 //
 // ext3\recover.c
 //

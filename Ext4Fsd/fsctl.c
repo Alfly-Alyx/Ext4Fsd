@@ -1983,6 +1983,10 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2GetRetrievalPointerBase(IrpContext);
         break;
 
+    case FSCTL_EXT2_TRIM_FREE_SPACE:
+        Status = Ext2TrimFreeSpace(IrpContext);
+        break;
+
     default:
 
         DEBUG(DL_INF, ( "Ext2UserFsRequest: Invalid User Request: %xh.\n", FsControlCode));

@@ -11,6 +11,29 @@ CTL_CODE(FILE_DEVICE_UNKNOWN, 2001, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_APP_MOUNT_POINT \
 CTL_CODE(FILE_DEVICE_UNKNOWN, 2002, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+/*
+ * Tell the device which blocks are free (TRIM), as fstrim does on Linux. Must be
+ * sent to a volume, with SeManageVolumePrivilege enabled. The driver can stop
+ * before the end: call it again from NextLcn until the end of the volume.
+ *
+ * STATUS_NOT_SUPPORTED:        the device has no TRIM, or it's disabled
+ * STATUS_JOURNAL_NOT_ACTIVE:   the bitmaps can't be trusted without a journal
+ * STATUS_DISK_CORRUPT_ERROR:   e2fsck is needed first
+ */
+#define FSCTL_EXT2_TRIM_FREE_SPACE \
+CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 3000, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _EXT2_TRIM_INPUT {
+    LONGLONG    StartingLcn;
+    LONGLONG    ClusterCount;
+    LONGLONG    MinimumClusters;    /* smaller free ranges are ignored */
+} EXT2_TRIM_INPUT, *PEXT2_TRIM_INPUT;
+
+typedef struct _EXT2_TRIM_OUTPUT {
+    LONGLONG    NextLcn;
+    LONGLONG    TrimmedClusters;
+} EXT2_TRIM_OUTPUT, *PEXT2_TRIM_OUTPUT;
+
 
 /* performance / memory allocaiton statistics */
 #define PS_IRP_CONTEXT  0x00

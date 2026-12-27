@@ -1369,6 +1369,11 @@ Ext2JournalAddFreed(
         }
     }
 
+    /* these blocks are free, but not known as being still in use on the disk */
+    if (!rc) {
+        Vcb->TrimFailed = TRUE;
+    }
+
     Journal->FreedBlocks += Number;
 }
 
