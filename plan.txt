@@ -68,3 +68,11 @@ o all-letters letters all new
 o all-uninstall installer all plain
 o all-ext234 ext234 all
 o all-repair repair all
+p pr114 bluescreen pr114
+p all-bluescreen bluescreen all
+p pr115 automount pr115
+p internal-disks automount pr115b
+p all-automount automount all
+p pr116 format pr116
+p all-drive-letters letters all new
+p all-drive-letters-again letters all new

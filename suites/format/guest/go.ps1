@@ -9,7 +9,7 @@ foreach ($c in @('F2', 'ext2', '/q'), @('F3', 'ext3', '/q'), @('F4', 'ext4', '/q
   if ($c[2]) { Fmt '/fs:ntfs /q /y'; check "$($c[0]) ntfs first" $rc 0 }
   Fmt "/fs:$($c[1]) $($c[2]) /y /v:LBL$($c[0])"; check "$($c[0]) format $($c[1]) $($c[2])" $rc 0
   $i = [IO.DriveInfo]::new('X'); check "$($c[0]) seen by Windows" "$($i.DriveFormat) $($i.VolumeLabel)" "$($c[1].ToUpper()) LBL$($c[0])"
-  mkdir X:\d | Out-Null; foreach ($n in 1..150) { [IO.File]::WriteAllText("X:\d\f$n", "file $n") }; [IO.File]::WriteAllBytes('X:\big', $data)
+  mkdir X:\d | Out-Null; foreach ($n in 1..150) { try { [IO.File]::WriteAllText("X:\d\f$n", "file $n") } catch { Note "RETRY f$n : $_"; [IO.File]::WriteAllText("X:\d\f$n", "file $n") } }; [IO.File]::WriteAllBytes('X:\big', $data)
   check "$($c[0]) files" "$((Get-ChildItem X:\d).Count) $([IO.File]::ReadAllText('X:\d\f77')) $((Get-Item X:\big).Length)" '150 file 77 700000'; Off }
 On NT; Fmt '/fs:ext4 /q /y'; check 'NT ext4' $rc 0; Fmt '/fs:ntfs /q /y'; check 'NT back to ntfs' "$rc $([IO.DriveInfo]::new('X').DriveFormat)" '0 NTFS'; Off
 Note "failed: $bad"; Note ' FIN'

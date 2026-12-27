@@ -9,5 +9,5 @@ truncate -s 40M c.raw; sgdisk -n1:2048:+32M -t1:0700 c.raw >/dev/null; dd if=c.i
 for x in a b c d e f; do qemu-img convert -O vpc -o subformat=fixed,force_size=on $x.raw $x.vhd; done
 for x in e f; do dumpe2fs -h $x.img 2>/dev/null | sed -n 's/^Filesystem UUID: *//p' > $x.uuid; done)
 cp $PK/master/Ext2Srv.exe $W/Ext2Srv-old.exe; cp $SYS/Ext2Srv.exe $W/Ext2Srv-new.exe; R=0
-FILES="$DRV/Ext2Fsd.sys $PK/test.cer $W/Ext2Srv-old.exe $W/Ext2Srv-new.exe $O/*.vhd $O/*.uuid"
+FILES="$DRV/Ext2Fsd.sys $PK/test.cer $W/Ext2Srv-old.exe $W/Ext2Srv-new.exe $PK/redist/vcruntime140.dll $PK/redist/vcruntime140_1.dll $PK/redist/msvcp140.dll $O/*.vhd $O/*.uuid"
 for w in 'ci-test 1' 'cmp 1' 'ci-test 0'; do echo "$w" > guest/which.txt; vm 14 || R=1; done; exit $R

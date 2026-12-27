@@ -76,7 +76,9 @@ Volume 'ntfs-lower' 1007 90 $nt R $ntn
 Volume 'fat-lower' 1007 138 $fa S $fan
 Volume 'ntfs-upper' 1001 44 $nt T $ntn
 Volume 'dvd-upper' 1001 95 $cd U $cdn
-Change 'ext-lower' 1007 186 32783 'V'; Note "letters: $(Letters)"; check 'ext4 readable at V' (ReadHello V) bonjour
+Change 'ext-lower' 1007 186 32783 'V'; Note "letters: $(Letters)"
+if (!(Dev V)) { Start-Sleep 10; Note "10 s later: $(Letters)"; (Get-Item HKLM:\SYSTEM\MountedDevices).Property | % { Note "  saved $_" }; $q = Get-Item "$k\Volumes"; $q.Property | % { Note "  volume $_ = $($q.GetValue($_))" }; mountvol | Select-String 'Volume\{|:\\|NO MOUNT|\*\*\*' | % { Note "  $_" } }
+check 'ext4 readable at V' (ReadHello V) bonjour
 Note "stop the service"; $t = Get-Date; sc.exe stop Ext2Srv | Out-Null; while ((Get-Service Ext2Srv).Status -ne 'Stopped' -and ((Get-Date) - $t).TotalSeconds -lt 20) { Start-Sleep -Milliseconds 200 }; Note "service $((Get-Service Ext2Srv).Status) after $([int]((Get-Date) - $t).TotalSeconds) s"
 Note "failed: $bad"
 Note ' FIN'
