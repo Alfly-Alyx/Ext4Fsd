@@ -816,6 +816,9 @@ typedef struct _EXT2_VCB {
     // Metadata was modified since the last Ext2FlushVcb
     LONG                        MetadataDirty;
 
+    // s_mtime as it was on the disk when the volume was mounted
+    ULONG                       PreviousMountTime;
+
     // Journal of the metadata
     EXT2_JOURNAL                Journal;
 
@@ -3219,6 +3222,32 @@ Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// move.c
+//
+
+NTSTATUS
+Ext2GetVolumeBitmap(IN PEXT2_IRP_CONTEXT IrpContext);
+
+NTSTATUS
+Ext2MoveFile(IN PEXT2_IRP_CONTEXT IrpContext);
+
+NTSTATUS
+Ext2QueryBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PULONG              Buffer,
+    OUT PULONG              Length
+);
+
+NTSTATUS
+Ext2ReserveBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Block,
+    IN ULONG                Number
+);
 
 //
 // ext3\recover.c

@@ -904,6 +904,31 @@ Ext2QueryRetrievalPointers (
     return Status;
 }
 
+/* Add a run that ends before NextVcn. Lcn is -1 for a hole. Returns FALSE if
+   there is no more place in the buffer. */
+static BOOLEAN
+Ext2AddRetrievalPointer(
+    IN PRETRIEVAL_POINTERS_BUFFER   RPSB,
+    IN ULONG                        OutputSize,
+    IN OUT PULONG                   Count,
+    IN LONGLONG                     NextVcn,
+    IN LONGLONG                     Lcn
+)
+{
+    ULONG   i = *Count;
+
+    if (FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents) +
+            ((ULONGLONG)i + 1) * sizeof(RPSB->Extents[0]) > OutputSize) {
+        return FALSE;
+    }
+
+    RPSB->Extents[i].NextVcn.QuadPart = NextVcn;
+    RPSB->Extents[i].Lcn.QuadPart = Lcn;
+    RPSB->ExtentCount = *Count = i + 1;
+
+    return TRUE;
+}
+
 NTSTATUS
 Ext2GetRetrievalPointers (
     IN PEXT2_IRP_CONTEXT IrpContext
@@ -928,9 +953,9 @@ Ext2GetRetrievalPointers (
 
     LONGLONG            Vbn = 0;
     ULONG               Length = 0;
+    LONGLONG            NextVcn = 0;
     ULONG               i = 0;
 
-    ULONG               UsedSize = 0;
     ULONG               InputSize;
     ULONG               OutputSize;
 
@@ -1026,8 +1051,6 @@ Ext2GetRetrievalPointers (
             __leave;
         }
 
-        UsedSize = FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0]);
-
         /* request size beyonds whole file size ? */
         DEBUG(DL_DBG, ("Ext2GetRetrievalPointers: Startin from Vbn: %I64xh\n",
                        SVIB->StartingVcn.QuadPart));
@@ -1036,6 +1059,10 @@ Ext2GetRetrievalPointers (
             Status = STATUS_END_OF_FILE;
             __leave;
         }
+
+        NextVcn = SVIB->StartingVcn.QuadPart;
+        RPSB->StartingVcn.QuadPart = NextVcn;
+        RPSB->ExtentCount = 0;
 
         /* now building all the request extents */
         while (Vbn < Fcb->Header.AllocationSize.QuadPart) {
@@ -1062,29 +1089,29 @@ Ext2GetRetrievalPointers (
             }
 
             /* fill user buffer of RETRIEVAL_POINTERS_BUFFER */
-            Extent = Chain;
-            while (Extent) {
+            for (Extent = Chain; Extent; Extent = Extent->Next) {
 
                 DEBUG(DL_MAP, ("Ext2GetRetrievalPointers: %wZ %d Vbn = %I64xh Lbn = %I64xh\n",
                                &Fcb->Mcb->FullName, i,
                                ((Vbn + Extent->Offset) >> BLOCK_BITS),
                                Extent->Lba));
 
-                RPSB->Extents[i].Lcn.QuadPart = (Extent->Lba >> BLOCK_BITS);
-                RPSB->Extents[i].NextVcn.QuadPart = ((Vbn + Extent->Offset + Extent->Length) >> BLOCK_BITS);
-                if (i == 0) {
-                    RPSB->StartingVcn.QuadPart = ((Vbn + Extent->Offset) >> BLOCK_BITS);
-                } else {
-                    ASSERT(RPSB->Extents[i-1].NextVcn.QuadPart == ((Vbn + Extent->Offset) >> BLOCK_BITS));
+                /* there is a hole before this extent */
+                if (((Vbn + Extent->Offset) >> BLOCK_BITS) > NextVcn) {
+                    NextVcn = (Vbn + Extent->Offset) >> BLOCK_BITS;
+                    if (!Ext2AddRetrievalPointer(RPSB, OutputSize, &i, NextVcn, -1)) {
+                        Status = STATUS_BUFFER_OVERFLOW;
+                        __leave;
+                    }
                 }
-                if (UsedSize + sizeof(RETRIEVAL_POINTERS_BUFFER) > OutputSize) {
+
+                NextVcn = (Vbn + Extent->Offset + Extent->Length +
+                           BLOCK_SIZE - 1) >> BLOCK_BITS;
+                if (!Ext2AddRetrievalPointer(RPSB, OutputSize, &i, NextVcn,
+                                             Extent->Lba >> BLOCK_BITS)) {
                     Status = STATUS_BUFFER_OVERFLOW;
                     __leave;
                 }
-                UsedSize += sizeof(LARGE_INTEGER) * 2;
-                Irp->IoStatus.Information = (ULONG_PTR)UsedSize;
-                RPSB->ExtentCount = ++i;
-                Extent = Extent->Next;
             }
 
             if (Chain) {
@@ -1093,6 +1120,13 @@ Ext2GetRetrievalPointers (
             }
 
             Vbn = Vbn + Length;
+        }
+
+        /* and there can be one at the end */
+        if ((Vbn >> BLOCK_BITS) > NextVcn &&
+            !Ext2AddRetrievalPointer(RPSB, OutputSize, &i, Vbn >> BLOCK_BITS, -1)) {
+            Status = STATUS_BUFFER_OVERFLOW;
+            __leave;
         }
 
 #if 0
@@ -1142,6 +1176,11 @@ exit_to_get_rps:
         }
 
         if (!AbnormalTermination()) {
+            if (i > 0) {
+                Irp->IoStatus.Information =
+                    FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents) +
+                    i * sizeof(RPSB->Extents[0]);
+            }
             if (Status == STATUS_PENDING || Status == STATUS_CANT_WAIT) {
                 Status = Ext2QueueRequest(IrpContext);
             } else {
@@ -1987,6 +2026,14 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2TrimFreeSpace(IrpContext);
         break;
 
+    case FSCTL_GET_VOLUME_BITMAP:
+        Status = Ext2GetVolumeBitmap(IrpContext);
+        break;
+
+    case FSCTL_MOVE_FILE:
+        Status = Ext2MoveFile(IrpContext);
+        break;
+
     default:
 
         DEBUG(DL_INF, ( "Ext2UserFsRequest: Invalid User Request: %xh.\n", FsControlCode));
@@ -2236,7 +2283,8 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 DEBUG(DL_ERR, ( "Found ext4 filesystem with invalid superblock checksum. Run e2fsck?\n"));
             }
 
-            /* update fs mount time */
+            /* update fs mount time. It is written later, with other changes. */
+            Vcb->PreviousMountTime = Vcb->SuperBlock->s_mtime;
             KeQuerySystemTime(&SysTime);
             Ext2TimeToSecondsSince1970(&SysTime, &LinuxTime.LowPart, &LinuxTime.HighPart);
             Vcb->SuperBlock->s_mtime = LinuxTime.LowPart;
