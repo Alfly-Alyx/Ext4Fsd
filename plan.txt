@@ -112,3 +112,17 @@ x all-repair repair all
 x all-format format all
 x all-automount automount all
 x all-letter-loop internal all loop
+y boots-without-driver boots all none
+y boots-with-driver boots all driver
+y boots-071 boots v071 driver
+z pr114 bluescreen pr114
+z all-bluescreen bluescreen all
+z pr115 automount pr115
+z internal-disks automount pr115b
+z all-automount automount all
+a2 register-chkdsk repair chkreg
+a2 ext2mgr ext2mgr ext2mgr new
+a2 pr116 format pr116
+a2 pr119-addition dataloss pr119b
+a2 all-drive-letters letters all new
+a2 control-071-letters letters v071 new

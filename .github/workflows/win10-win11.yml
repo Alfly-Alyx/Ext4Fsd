@@ -28,13 +28,13 @@ jobs:
       - shell: pwsh
         run: ./build.ps1
       - shell: bash
-        run: bash crypt.sh lock pkg 3
+        run: bash crypt.sh lock pkg 4
       - uses: actions/upload-artifact@v4
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: v }, { os: win10, part: w }, { os: win10, part: x } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win11, part: y }, { os: win10, part: z }, { os: win11, part: z }, { os: win11, part: a2 } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key

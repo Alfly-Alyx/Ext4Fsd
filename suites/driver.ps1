@@ -12,5 +12,7 @@ function On($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d 
   # diskpart sees no volume in a partition of type Linux
   if (!(Test-Path X:\) -and !(Get-Partition -DiskNumber $k.Number -PartitionNumber 1 -EA 0).DriveLetter) { try { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter X -EA Stop; Note 'letter X given by PowerShell' } catch { Note "no letter from PowerShell: $_" }; Start-Sleep 2 } }
 function Off { Write-VolumeCache X -EA 0; 'select volume X', 'remove letter=X' | Set-Content C:\t\dp.txt; $p = Start-Process diskpart '/s C:\t\dp.txt' -PassThru; if (!$p.WaitForExit(60000)) { Note 'TIMEOUT remove letter' }
+  # diskpart sees no volume in a partition of type Linux: its letter stays
+  if ((Get-Partition -DiskNumber $k.Number -PartitionNumber 1 -EA 0).DriveLetter -eq 'X') { $p = Start-Process mountvol 'X: /D' -PassThru; if (!$p.WaitForExit(60000)) { Note 'TIMEOUT mountvol' } }
   $p = Start-Process powershell "-c Set-Disk $($k.Number) -IsOffline `$true" -PassThru; if (!$p.WaitForExit(60000)) { Note 'TIMEOUT offline' } }
 $bad = 0; function check($w, $g, $e) { if ("$g" -eq "$e") { Note "OK   $w = $g" } else { Note "FAIL $w = $g, expected $e"; $script:bad++ } }

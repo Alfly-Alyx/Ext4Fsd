@@ -81,6 +81,10 @@ Volume 'dvd-upper' 1001 (95 + $xU) $cd U $cdn
 Change 'ext-lower' 1007 (186 + $xL) 32783 'V'; Note "letters: $(Letters)"
 if (!(Dev V)) { Start-Sleep 10; Note "10 s later: $(Letters)"; (Get-Item HKLM:\SYSTEM\MountedDevices).Property | % { Note "  saved $_" }; $q = Get-Item "$k\Volumes"; $q.Property | % { Note "  volume $_ = $($q.GetValue($_))" }; mountvol | Select-String 'Volume\{|:\\|NO MOUNT|\*\*\*' | % { Note "  $_" } }
 check 'ext4 readable at V' (ReadHello V) bonjour
+# the line "DISK n" above the NTFS partition isn't a volume: no window must open
+$p = Start-Process C:\t\Ext2Mgr.exe -PassThru; Start-Sleep 15; $m = [U]::Top($p.Id); [U]::SetForegroundWindow($m) | Out-Null
+[U]::Click([U]::GetDlgItem($m, 1007), 120, 74 + $xL); Shot disk-row-selected; Cmd $m 32781; $d = [U]::Top($p.Id); check 'disk row opens a window' ($d -ne $m) $false
+if ($d -ne $m) { Shot disk-row-window; Cmd $d 32784; Cmd $d 32783; Start-Sleep 3 }; check 'disk row Ext2Mgr running' (!$p.HasExited) $true; if (!$p.HasExited) { Stop-Process $p -Force }
 Note "stop the service"; $t = Get-Date; sc.exe stop Ext2Srv | Out-Null; while ((Get-Service Ext2Srv).Status -ne 'Stopped' -and ((Get-Date) - $t).TotalSeconds -lt 20) { Start-Sleep -Milliseconds 200 }; Note "service $((Get-Service Ext2Srv).Status) after $([int]((Get-Date) - $t).TotalSeconds) s"
 Note "failed: $bad"
 Note ' FIN'
