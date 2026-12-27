@@ -15,3 +15,5 @@ LangString VOLFORMAT_DOWNLOAD ${LANG_ENGLISH} "Downloading VolFormat..."
 LangString VOLFORMAT_FAILED ${LANG_ENGLISH} "VolFormat was not installed ($0)."
 ; right-click menu of the drives in the Explorer
 LangString MENU_CHECK ${LANG_ENGLISH} "Check and repair (ext2, ext3, ext4)..."
+; shown on 32-bit and ARM64 versions of Windows
+LangString ONLY_X64 ${LANG_ENGLISH} "$(DRIVER_NAME) needs a 64-bit version of Windows for Intel or AMD processors (x64). Nothing was installed."

@@ -23,6 +23,14 @@ DirText "$(DIR_TEXT)"
 InstallDir "$PROGRAMFILES\${PROJECTNAME}"
 OutFile "${PROJECTNAME}-setup.exe"
 
+; only for 64-bit Windows (x64), the 32-bit programs are not included. To include
+; them, compile them too and run "makensis /DWITH_X86 ext2fsd.nsi".
+!ifndef WITH_X86
+!define X64_ONLY
+!endif
+!include "LogicLib.nsh"
+!include "x64.nsh"
+
 ; the install and uninstall programs use the display language of Windows, or the
 ; default language if it is missing here. The texts are in the directory lang.
 !macro LANGUAGE NAME
@@ -137,6 +145,12 @@ FunctionEnd
 
 Function .onInit
     SetShellVarContext all
+!ifdef X64_ONLY
+    ${IfNot} ${IsNativeAMD64}
+        MessageBox MB_OK|MB_ICONSTOP "$(ONLY_X64)" /SD IDOK
+        Abort
+    ${EndIf}
+!endif
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
         ; 64-bit
         StrCpy $INSTDIR "$PROGRAMFILES64\${PROJECTNAME}"
@@ -188,6 +202,7 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     SetRegView 32
     Goto endif
 else:
+!ifndef X64_ONLY
     ; 32-bit.
     File "${MSVPATH_X86}\${VCDLL_X86}.dll"
     File "${MFCPATH_X86}\${MFCDLL}.dll"
@@ -211,6 +226,7 @@ else:
     File "${FCKPATH_X86}\e2fsck.exe"
     SetOutPath $INSTDIR
     Call RegisterChkdsk
+!endif
 endif:
 
 File "..\ext4fsd\${DRIVERNAME}.inf"
