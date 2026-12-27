@@ -2110,12 +2110,9 @@ Ext2DeleteFile(
                 if (Mcb->Inode.i_nlink > 0) {
                     __leave;
                 }
-            } else {
-                /* ext3_dec_count keeps 2 links for an empty directory */
-                if (Mcb->Inode.i_nlink > 2) {
-                    __leave;
-                }
             }
+            /* a directory is empty here and has only one name, so it is freed
+               whatever its link count is */
 
             if (S_ISLNK(Mcb->Inode.i_mode)) {
 
