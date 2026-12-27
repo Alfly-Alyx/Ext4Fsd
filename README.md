@@ -50,6 +50,9 @@ Changes to the source code in git after latest release
     - The fields s_wtime and s_wtime_hi in the superblock will be
       updated with the current time at shutdown.
 
+    - Partitions with the GPT attribute "read only" are mounted read
+      only.
+
     Service:
 
     - Ext2Srv assigns a drive letter to ext2/3/4 volumes when Windows
@@ -57,6 +60,10 @@ Changes to the source code in git after latest release
       running. It can be turned off with the global setting "Assign
       drive letter automatically" in Ext2Mgr, settings saved for a
       volume override the global one.
+
+    - The GPT attributes "hidden" and "no drive letter" are respected
+      like for other volumes, and Windows remembers the letters that
+      are assigned with Ext2Mgr.
 
     Application:
 

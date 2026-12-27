@@ -2183,6 +2183,8 @@ Ext2IsMediaWriteProtected (
     KEVENT          Event;
     NTSTATUS        Status;
     IO_STATUS_BLOCK IoStatus;
+    ULONG           InfoSize;
+    PARTITION_INFORMATION_EX Info;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
 
@@ -2223,7 +2225,28 @@ Ext2IsMediaWriteProtected (
         }
     }
 
-    return (BOOLEAN)(Status == STATUS_MEDIA_WRITE_PROTECTED);
+    if (Status == STATUS_MEDIA_WRITE_PROTECTED) {
+        return TRUE;
+    }
+
+    /*
+     * Windows only write protects a partition with the read-only GPT attribute
+     * if its type is "basic data". The attribute has the same value for Linux
+     * partitions.
+     */
+
+    InfoSize = sizeof(PARTITION_INFORMATION_EX);
+    Status = Ext2DiskIoControl( TargetDevice,
+                                IOCTL_DISK_GET_PARTITION_INFO_EX,
+                                NULL,
+                                0,
+                                &Info,
+                                &InfoSize );
+
+    return (BOOLEAN)(NT_SUCCESS(Status) &&
+                     Info.PartitionStyle == PARTITION_STYLE_GPT &&
+                     IsFlagOn(Info.Gpt.Attributes,
+                              GPT_BASIC_DATA_ATTRIBUTE_READ_ONLY));
 }
 
 NTSTATUS
