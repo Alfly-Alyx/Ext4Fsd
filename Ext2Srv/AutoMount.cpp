@@ -470,6 +470,9 @@ Ext2HasManagedLetter(const WCHAR *Name)
  *
  * That is how Ext2Mgr assigns letters. The mount manager doesn't know them, so
  * they would be lost at the next restart.
+ *
+ * Don't broadcast that the letter is removed. Ext2Mgr reacts to this message by
+ * removing the letter itself, which would delete the new one.
  */
 
 static VOID
@@ -479,7 +482,8 @@ Ext2AdoptLetter(PEXT2_AUTO_VOLUME AV, WCHAR Letter)
 
     dos[0] = Letter;
     if (!DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION |
-                          DDD_EXACT_MATCH_ON_REMOVE, dos, AV->Device)) {
+                          DDD_EXACT_MATCH_ON_REMOVE |
+                          DDD_NO_BROADCAST_SYSTEM, dos, AV->Device)) {
         return;
     }
 
