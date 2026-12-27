@@ -72,11 +72,13 @@ function Volume($name, $list, $dy, $from, $to, $guid) {
   check "$name old letter $from gone" (Dev $from) ''; check "$name readable at new letter $to" (ReadHello $to) bonjour
   foreach ($l in $from, $to) { if (Dev $l) { mountvol "${l}:\" /D; & C:\t\deldos.ps1 $l } }; mountvol "${from}:\" $guid; Start-Sleep 2 }
 # rows of the lower list: one partition for each disk, 48 pixels; the upper list: 17 pixels
-Volume 'ntfs-lower' 1007 90 $nt R $ntn
-Volume 'fat-lower' 1007 138 $fa S $fan
-Volume 'ntfs-upper' 1001 44 $nt T $ntn
-Volume 'dvd-upper' 1001 95 $cd U $cdn
-Change 'ext-lower' 1007 186 32783 'V'; Note "letters: $(Letters)"
+# Windows 11 has a recovery partition on the first disk: one more row in both lists
+$x = @(Get-Partition -DiskNumber (Get-Partition -DriveLetter C).DiskNumber).Count - 1; $xL = 16 * $x; $xU = 17 * $x; Note "other partitions on the disk of Windows: $x"
+Volume 'ntfs-lower' 1007 (90 + $xL) $nt R $ntn
+Volume 'fat-lower' 1007 (138 + $xL) $fa S $fan
+Volume 'ntfs-upper' 1001 (44 + $xU) $nt T $ntn
+Volume 'dvd-upper' 1001 (95 + $xU) $cd U $cdn
+Change 'ext-lower' 1007 (186 + $xL) 32783 'V'; Note "letters: $(Letters)"
 if (!(Dev V)) { Start-Sleep 10; Note "10 s later: $(Letters)"; (Get-Item HKLM:\SYSTEM\MountedDevices).Property | % { Note "  saved $_" }; $q = Get-Item "$k\Volumes"; $q.Property | % { Note "  volume $_ = $($q.GetValue($_))" }; mountvol | Select-String 'Volume\{|:\\|NO MOUNT|\*\*\*' | % { Note "  $_" } }
 check 'ext4 readable at V' (ReadHello V) bonjour
 Note "stop the service"; $t = Get-Date; sc.exe stop Ext2Srv | Out-Null; while ((Get-Service Ext2Srv).Status -ne 'Stopped' -and ((Get-Date) - $t).TotalSeconds -lt 20) { Start-Sleep -Milliseconds 200 }; Note "service $((Get-Service Ext2Srv).Status) after $([int]((Get-Date) - $t).TotalSeconds) s"

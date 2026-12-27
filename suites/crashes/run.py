@@ -142,20 +142,30 @@ def t_unplug():
         mon('device_del u%d' % i); time.sleep(random.choice((0.5, 2, 4))); do('ping', t=90, quiet=True)
         if i % 10 == 0: say('round', i, 'cards read', seen)
     rec('cards plugged', '%d, read by Windows %d' % (i, seen))
-def t_media():
+def t_media(write=False):
     # a card reader : the reader stays, the card goes out and comes back without being ejected in Windows
     import random
-    random.seed(2); seen = 0; t = time.time()
+    random.seed(2); good = bad = 0; t = time.time(); cards = ['CARD.raw'] if write else ['CARD.raw', 'CARD2.raw']
     ps("'san policy=OnlineAll', 'automount enable' | Set-Content C:\\t\\dp.txt; diskpart /s C:\\t\\dp.txt")
     mon('eject -f card'); time.sleep(5); mon('change card %s/CARD.raw raw' % W); time.sleep(20)
-    for i in range(1, 201):
+    look = """$v = Get-Volume | ? { $_.DriveType -eq 'Removable' -and $_.DriveLetter -ne 'A' } | select -First 1; $l = $v.DriveLetter; if (!$l) { 'no letter'; exit }
+try { "$l $($v.FileSystem) $([IO.Directory]::GetFiles("${l}:\\many").Count) $([IO.File]::ReadAllText("${l}:\\name.txt"))" } catch { "$l $($v.FileSystem) $($_.Exception.InnerException.Message)" }"""
+    f = ps(look); rec('card', f)
+    if '3000 CARD' not in f: raise SystemExit('TEST NOT VALID, card not mounted')
+    for i in range(1, 151):
         if time.time() - t > 2100: break
-        f = ps("$l = (Get-Volume | ? FileSystem -like 'EXT*' | select -First 1).DriveLetter; if ($l) { \"$l $((Get-ChildItem ${l}:\\many).Count)\" }"); seen += '3000' in f
-        if i == 1: rec('card', f)
-        if i == 1 and '3000' not in f: rec('disks', ps("(Get-Disk | % { \"$($_.Number) $($_.FriendlyName) $($_.OperationalStatus)\" }) + (Get-Volume | % { \"$($_.DriveLetter) $($_.FileSystem) $($_.DriveType)\" }) -join ', '")); raise SystemExit('TEST NOT VALID, card not mounted')
-        mon('eject -f card'); time.sleep(random.choice((0.3, 1, 3, 12))); mon('change card %s/CARD.raw raw' % W); time.sleep(random.choice((0.3, 2, 6, 12))); do('ping', t=90, quiet=True)
-        if i % 10 == 0: say('round', i, 'cards read', seen)
-    rec('cards changed', '%d, read by Windows %d' % (i, seen))
+        c = cards[i % len(cards)]
+        mon('eject -f card'); time.sleep(random.choice((0.3, 1, 3, 12))); mon('change card %s/%s raw' % (W, c)); time.sleep(random.choice((1, 3, 6, 12))); do('ping', t=90, quiet=True)
+        f = ps(look)
+        if ('3000 ' + c[:-4]) not in f: time.sleep(5); f = ps(look)
+        ok = f.endswith('3000 ' + c[:-4]); good += ok; bad += not ok
+        if not ok and bad < 6: rec('round %d, expected %s' % (i, c), f)
+        if write and ok: ps("[IO.File]::WriteAllText('%s:\\many\\..\\w%d.txt', 'round %d')" % (f[0], i, i))
+        if i % 10 == 0: say('round', i, 'right', good, 'wrong', bad)
+    if write: rec('files written', ps("$l = (Get-Volume | ? { $_.DriveType -eq 'Removable' -and $_.DriveLetter -ne 'A' } | select -First 1).DriveLetter; $g = Get-ChildItem \"${l}:\\w*.txt\"; \"$($g.Count), right $(@($g | ? { [IO.File]::ReadAllText($_.FullName) -eq ('round ' + $_.BaseName.Substring(1)) }).Count)\""))
+    rec('cards changed', '%d, right content %d, wrong %d' % (i, good, bad))
+def t_mediaw(): t_media(True)
+def t_mediav(): t_media()
 def t_slow():
     attach('EXT4L', 'R'); attach('EXT3', 'P'); do('list', 'R:\\'); do('list', 'P:\\')
     for i, (d, l) in enumerate((('s2', 'R'), ('s0', 'P'))):
@@ -167,12 +177,18 @@ def t_slow():
 I = '256' if TEST == 'nofo' else '128'     # the crash with 128 byte inodes must not come before the one of nofo
 D = [('EXT3', 'ext3', ['-I', I]), ('EXT4', 'ext4', ['-I', I]), ('EXT4L', 'ext4', ['-I', '256'])]
 for d in D: disk(*d)
-disk('CARD', 'ext4', ['-I', '256'] + (['-b', '1024'] if TEST == 'media' else []))
+MEDIA = TEST.startswith('media')
+disk('CARD', 'ext4', ['-I', '256'] + (['-b', '1024'] if MEDIA else []))
+if MEDIA:
+    # two cards with the same UUID : like a card changed by a camera
+    sh('cp', '--sparse=always', W + '/CARD.raw', W + '/CARD2.raw')
+    for x in ('CARD', 'CARD2'):
+        open(W + '/name.txt', 'w').write(x); r = sh('debugfs', '-w', '-R', 'write %s/name.txt name.txt' % W, '%s/%s.raw?offset=1048576' % (W, x)); say(x, r.stdout, r.stderr)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 for i, (s, _, _) in enumerate(D): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s/%s.raw,cache=writeback' % (i, W, s), '-device', 'ide-hd,bus=ahci.%d,drive=s%d,serial=%s' % (i, i, s)]
-if TEST == 'media': c += ['-device', 'usb-bot,bus=xhci.0,id=bot', '-drive', 'if=none,id=card,format=raw,file=%s/CARD.raw,cache=writeback' % W, '-device', 'scsi-hd,bus=bot.0,drive=card,removable=on,vendor=Kingston,product=DataTraveler']
+if MEDIA: c += ['-device', 'usb-bot,bus=xhci.0,id=bot', '-drive', 'if=none,id=card,format=raw,file=%s/CARD.raw,cache=writeback' % W, '-device', 'scsi-hd,bus=bot.0,drive=card,removable=on,vendor=Kingston,product=DataTraveler']
 q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
 threading.Thread(target=watch, daemon=True).start()
 ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(target=reader, daemon=True).start()
@@ -207,4 +223,5 @@ else:
 try: q.wait(120)
 except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
 for s, _, _ in D: check(s)
+if MEDIA: check('CARD'); check('CARD2')
 print('\n==== RESULTS', NAME, TEST); [print(a, ':', b) for a, b in results]; sys.exit(code)

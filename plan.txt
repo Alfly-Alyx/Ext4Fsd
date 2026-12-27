@@ -88,3 +88,15 @@ r all-drive-letters letters all new
 r all-drive-letters-again letters all new
 r all-internal-disks internal all full
 r all-ext2mgr ext2mgr all new
+s card-reader crashes card media
+s all-card-reader crashes all media
+s all-card-reader-write crashes all mediaw
+s all-card-reader-verifier crashes all mediav
+t drive-letters letters letters new
+t all-drive-letters letters all new
+t control-071-letters letters v071 new
+u all-upgrade installer all upgrade
+u all-uninstall installer all plain
+u control-071-uninstall installer v071 plain
+u all-upgrade-again installer all upgrade
+u all-uninstall-again installer all plain

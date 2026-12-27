@@ -2,7 +2,7 @@
 Note "first logon, $([Environment]::OSVersion.VersionString)"
 Note "$(bcdedit /set testsigning on)"; Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Set-Service wuauserv -StartupType Disabled
-Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl AutoReboot 0
+Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl AutoReboot 0; Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl CrashDumpEnabled 3
 Copy-Item C:\t\Ext2Fsd.sys C:\Windows\System32\drivers
 sc.exe create Ext2Fsd type= filesys start= system binPath= C:\Windows\System32\drivers\Ext2Fsd.sys | Out-Null
 $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd'; New-Item "$k\Parameters", "$k\Volumes" -Force | Out-Null
