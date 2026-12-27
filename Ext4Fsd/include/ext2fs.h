@@ -3329,6 +3329,14 @@ Ext2StartFloppyFlushDpc (
     PEXT2_FCB   Fcb,
     PFILE_OBJECT FileObject );
 
+NTSTATUS
+Ext2ZeroCache (
+    IN PFILE_OBJECT FileObject,
+    IN PLARGE_INTEGER Start,
+    IN PLARGE_INTEGER End,
+    IN BOOLEAN Wait,
+    OUT PBOOLEAN Done );
+
 BOOLEAN
 Ext2ZeroData (
     IN PEXT2_IRP_CONTEXT IrpContext,

@@ -69,7 +69,8 @@ Ext2MapExtent(
     }
     
     if (Alloc) {
-        if (Number && !*Number) {
+        /* only allocate or initialize what the caller is going to write */
+        if (Number && *Number) {
             if (max_blocks > *Number) {
                 max_blocks = *Number;
             }

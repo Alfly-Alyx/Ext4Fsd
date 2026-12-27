@@ -1914,6 +1914,7 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 	unsigned a, b, block, num;
 	unsigned long ex_ee_block;
 	unsigned short ex_ee_len;
+	int unwritten;
 	struct ext4_extent *ex;
 
 	/* the header must be checked already in ext4_ext_remove_space() */
@@ -1931,6 +1932,7 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 	while (ex >= EXT_FIRST_EXTENT(eh) &&
 			ex_ee_block + ex_ee_len > start) {
 		path[depth].p_ext = ex;
+		unwritten = ext4_ext_is_unwritten(ex);
 
 		a = ex_ee_block > start ? ex_ee_block : start;
 		b = (unsigned long long)ex_ee_block + ex_ee_len - 1 < 
@@ -1989,6 +1991,9 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 
 		ex->ee_block = cpu_to_le32(block);
 		ex->ee_len = cpu_to_le16(num);
+		/* otherwise the old data of the disk would be valid */
+		if (unwritten && num)
+			ext4_ext_mark_unwritten(ex);
 
 		err = ext4_ext_dirty(icb, handle, inode, path + depth);
 		if (err)
@@ -2314,6 +2319,7 @@ static int ext4_ext_convert_to_initialized (
 {
 	int depth = ext_depth(inode), err;
 	struct ext4_extent *ex = (*ppath)[depth].p_ext;
+	struct ext4_ext_path *path;
 
 	assert (le32_to_cpu(ex->ee_block) <= split);
 
@@ -2329,14 +2335,40 @@ static int ext4_ext_convert_to_initialized (
 		/* split and initialize left part */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
 								   EXT4_EXT_MARK_UNWRIT2, flags);
+		if (0 == err) {
+			/* merge it with the previous extent, otherwise a file written
+			   from the start to the end gets one extent for each write */
+			path = ext4_find_extent(inode, split, ppath, 0);
+			if (IS_ERR(path)) {
+				*ppath = NULL;
+				return PTR_ERR(path);
+			}
+			*ppath = path;
+			depth = ext_depth(inode);
+			err = ext4_ext_get_access(icb, handle, inode, path + depth);
+			if (0 == err) {
+				ext4_ext_try_to_merge(icb, handle, inode, path,
+									  path[depth].p_ext);
+				err = ext4_ext_dirty(icb, handle, inode,
+									 path + path->p_depth);
+			}
+		}
 
 	} else {
 
-		/* split 1 extent to 3 and initialize the 2nd */
+		/* split 1 extent to 3 and initialize the 2nd. The first two parts
+		   must not be merged again, and the path leads to the last one. */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
 								   EXT4_EXT_MARK_UNWRIT1 |
-								   EXT4_EXT_MARK_UNWRIT2, flags);
+								   EXT4_EXT_MARK_UNWRIT2,
+								   flags | EXT4_GET_BLOCKS_PRE_IO);
 		if (0 == err) {
+			path = ext4_find_extent(inode, split, ppath, 0);
+			if (IS_ERR(path)) {
+				*ppath = NULL;
+				return PTR_ERR(path);
+			}
+			*ppath = path;
 			err = ext4_split_extent_at(icb, handle, inode, ppath, split,
 									   EXT4_EXT_MARK_UNWRIT1, flags);
 		}
@@ -2386,7 +2418,11 @@ int ext4_ext_get_blocks(void *icb, handle_t *handle, struct inode *inode, ext4_f
 			allocated = ee_len + ee_block - iblock;
 
 			if (ext4_ext_is_unwritten(ex)) {
-				if (create) {
+				if (create && !(flags & EXT4_GET_BLOCKS_PRE_IO)) {
+					/* the other blocks aren't written now, and still have
+					   old data of the disk */
+					if (allocated > max_blocks)
+						allocated = max_blocks;
 					newblock = iblock - ee_block + ee_start;
 					err = ext4_ext_convert_to_initialized (
 							icb, handle,
