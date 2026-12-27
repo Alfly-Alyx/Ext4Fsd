@@ -100,3 +100,15 @@ u all-uninstall installer all plain
 u control-071-uninstall installer v071 plain
 u all-upgrade-again installer all upgrade
 u all-uninstall-again installer all plain
+v journaling journal journal
+v trim trim trim
+w all-journaling journal all
+w all-trim trim all
+x all-dataloss dataloss all
+x all-ext234 ext234 all
+x all-links links all all
+x all-copy copy all
+x all-repair repair all
+x all-format format all
+x all-automount automount all
+x all-letter-loop internal all loop
