@@ -188,7 +188,7 @@ Sans la PR 120, `uext.dll` et `e2fsck.exe` ne sont pas installés : le module se
 
 - `ChkdskEx` de `uext4.dll` (PR 120) la respecte : superbloc relu, écriture seulement avec `Fix`, verrouillage par `e2fsck`, démontage seulement avec `/x`, `*ExitStatus` toujours écrit, `ERROR_UNRECOGNIZED_VOLUME`. Un seul écart, sans effet sur le code de sortie de `chkdsk` : si `e2fsck` plante, la DLL peut rendre `TRUE` au lieu de `FALSE`.
 - L'installateur de la PR 120 n'écrit **pas** la clé `Checkers`. VolFormat l'écrit à sa place, mais seulement s'il est installé après Ext4Fsd.
-- La branche `fix/register-chkdsk` du fork corrige ces deux points, au-dessus de la PR 120 et hors de celle-ci. Elle écrit toujours la clé, dans la vue 64 bits du registre, et la supprime à la désinstallation. Essai en file d'attente avec le vrai `chkdsk` et l'installateur de VolFormat.
+- La branche `fix/register-chkdsk` du fork corrige ces deux points, au-dessus de la PR 120 et hors de celle-ci. Elle écrit toujours la clé, dans la vue 64 bits du registre, et la supprime à la désinstallation. Essai réussi, aucun échec ([run 52137901511](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52137901511)) : vrai `chkdsk`, installateur de VolFormat, disque ext4 abîmé, deux ordres d'installation, volume occupé, désinstallations.
 
 | Cas | PR 120 seule | Avec `fix/register-chkdsk` |
 |---|---|---|
