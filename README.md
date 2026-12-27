@@ -86,6 +86,10 @@ Changes to the source code in git after latest release
       (ext2, ext3, ext4)..." in the right-click menu of a drive in
       the Windows Explorer. If the superblock is damaged, all of these
       refuse the volume, use "e2fsck X:" then.
+    - The installation program adds the filesystems to VolFormat, a
+      separate program that formats volumes with any installed
+      filesystem, see Ext2Fmt/volfmt.h. VolFormat is downloaded and
+      installed first if it is missing.
 
 
 About

@@ -1,3 +1,4 @@
 EXPORTS
     FormatEx        PRIVATE
     ChkdskEx        PRIVATE
+    FormatVolume    PRIVATE
