@@ -10,7 +10,7 @@ It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Branten, w
 
 ### Current state
 
-> **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is still identical to the one of the original project.
+> **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is kept identical to the one of the original project, and the `extfs-windows` branch only adds this page.
 
 - The tests so far were mostly done in virtual machines with Windows Server 2022. Tests on Windows 10 and 11 are in progress.
 - Nothing has been tested on physical disks, on 32-bit Windows or on ARM64.
@@ -81,7 +81,7 @@ C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Branten, 
 
 ### État actuel
 
-> **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` est encore identique à celle du projet d'origine.
+> **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` reste identique à celle du projet d'origine, et la branche `extfs-windows` y ajoute seulement cette page.
 
 - Les essais ont surtout été faits dans des machines virtuelles sous Windows Server 2022. Ceux sous Windows 10 et 11 sont en cours.
 - Rien n'a été essayé sur des disques physiques, sous Windows 32 bits ni sur ARM64.
