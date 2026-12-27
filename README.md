@@ -13,7 +13,8 @@ It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Brantén, 
 > **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is kept identical to the one of the original project, and the `extfs-windows` branch only adds this page and the `LICENSE` file.
 
 - The tests so far were mostly done in virtual machines with Windows Server 2022. Tests on Windows 10 and 11 are in progress.
-- Nothing has been tested on physical disks, on 32-bit Windows or on ARM64.
+- The version in preparation is only for 64-bit Windows on Intel or AMD processors (x64), not for 32-bit Windows or ARM64.
+- Nothing has been tested on physical disks.
 - Keep a backup of your data before you try a driver built from this repository.
 
 ### Download
@@ -98,7 +99,8 @@ C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Brantén,
 > **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` reste identique à celle du projet d'origine, et la branche `extfs-windows` y ajoute seulement cette page et le fichier `LICENSE`.
 
 - Les essais ont surtout été faits dans des machines virtuelles sous Windows Server 2022. Ceux sous Windows 10 et 11 sont en cours.
-- Rien n'a été essayé sur des disques physiques, sous Windows 32 bits ni sur ARM64.
+- La version en préparation est réservée à Windows 64 bits sur processeur Intel ou AMD (x64), pas à Windows 32 bits ni à ARM64.
+- Rien n'a été essayé sur des disques physiques.
 - Gardez une sauvegarde de vos données avant d'essayer un pilote compilé depuis ce dépôt.
 
 ### Téléchargement
