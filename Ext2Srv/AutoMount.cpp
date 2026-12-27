@@ -28,11 +28,26 @@ typedef unsigned char __u8;
  * like any other volume: the mount manager picks a letter and remembers it, or
  * remembers that the user has removed it. The only thing it doesn't do is to
  * notice that a hidden volume was removed, so the service cleans up after it.
+ *
+ * Windows applies the GPT attributes "hidden" and "no drive letter" only to the
+ * partition types it knows, so the service does it for the others.
  */
 
 #define EXT2_VOLUMES_KEY    L"SYSTEM\\CurrentControlSet\\Services\\Ext2Fsd\\Volumes"
 #define EXT2_MOUNTED_KEY    L"SYSTEM\\MountedDevices"
 #define EXT2_MOUNT_POINT_W  L"MountPoint"
+
+/* names the mount manager uses to save a drive letter, or that there is none */
+#define EXT2_DOS_PREFIX     L"\\DosDevices\\"
+#define EXT2_NO_LETTER      L'#'
+
+/* GPT attributes of a partition, from winioctl.h */
+#ifndef GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER
+#define GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER    (0x8000000000000000)
+#endif
+#ifndef GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
+#define GPT_BASIC_DATA_ATTRIBUTE_HIDDEN             (0x4000000000000000)
+#endif
 
 /* time to let a new disk settle, several events come for the same disk */
 #define EXT2_SETTLE_TIME    1000
@@ -49,6 +64,7 @@ typedef struct _EXT2_AUTO_VOLUME {
     WCHAR   Device[EXT2_NAME_LEN];      /* "\Device\HarddiskVolume1" */
     UCHAR   Id[EXT2_ID_LEN];            /* unique id for the mount manager */
     USHORT  IdLength;
+    DWORD64 Attributes;                 /* GPT attributes, 0 for MBR */
 } EXT2_AUTO_VOLUME, *PEXT2_AUTO_VOLUME;
 
 /* a value of the mount manager's registry key */
@@ -64,7 +80,7 @@ static HANDLE   g_amScan = NULL;    /* a scan is requested */
 static HANDLE   g_amStop = NULL;    /* the service is stopping */
 static HANDLE   g_amThread = NULL;
 
-/* Query the name of the device object and the unique id of a volume */
+/* Query the device name, the unique id and the GPT attributes of a volume */
 static BOOL
 Ext2QueryDevice(PEXT2_AUTO_VOLUME AV)
 {
@@ -72,6 +88,7 @@ Ext2QueryDevice(PEXT2_AUTO_VOLUME AV)
     DWORD   bytes = 0;
     BOOL    rc = FALSE;
     USHORT  buffer[EXT2_ID_LEN];    /* length in bytes followed by the data */
+    PARTITION_INFORMATION_EX info;
 
     /* no access is asked for, this doesn't mount the volume */
     handle = CreateFileW(AV->Interface, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -91,6 +108,12 @@ Ext2QueryDevice(PEXT2_AUTO_VOLUME AV)
             AV->IdLength = buffer[0];
             rc = TRUE;
         }
+    }
+
+    if (DeviceIoControl(handle, IOCTL_DISK_GET_PARTITION_INFO_EX, NULL, 0,
+                        &info, sizeof(info), &bytes, NULL) &&
+        info.PartitionStyle == PARTITION_STYLE_GPT) {
+        AV->Attributes = info.Gpt.Attributes;
     }
 
     CloseHandle(handle);
@@ -272,6 +295,41 @@ Ext2FreeDatabase(PEXT2_DB_VALUE List)
     }
 }
 
+/*
+ * Query what the mount manager has saved for the drive letter of a volume,
+ * returns FALSE if nothing. Forget tells to delete a saved letter.
+ */
+
+static BOOL
+Ext2QuerySavedLetter(PEXT2_AUTO_VOLUME AV, BOOL Forget)
+{
+    PEXT2_DB_VALUE list, v;
+    size_t  n = wcslen(EXT2_DOS_PREFIX);
+    BOOL    rc = FALSE;
+    HKEY    key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, EXT2_MOUNTED_KEY, 0,
+                      Forget ? KEY_READ | KEY_WRITE : KEY_READ,
+                      &key) != ERROR_SUCCESS) {
+        return FALSE;
+    }
+
+    list = Ext2QueryDatabase(key, AV);
+    for (v = list; v; v = v->Next) {
+        if (v->Name[0] == EXT2_NO_LETTER) {
+            rc = TRUE;
+        } else if (_wcsnicmp(v->Name, EXT2_DOS_PREFIX, n) == 0) {
+            rc = TRUE;
+            if (Forget)
+                RegDeleteValueW(key, v->Name);
+        }
+    }
+
+    Ext2FreeDatabase(list);
+    RegCloseKey(key);
+    return rc;
+}
+
 static BOOL
 Ext2MountMgrControl(DWORD Code, PVOID In, DWORD InLength,
                     PVOID Out, DWORD OutLength)
@@ -348,6 +406,91 @@ Ext2AnnounceVolume(PEXT2_AUTO_VOLUME AV)
 
     MsgLog("automount: announced %S\n", AV->Device);
     return TRUE;
+}
+
+/*
+ * Announce a volume that should not get a drive letter by itself. It still gets
+ * a volume name, so the user can give it a letter or mount it in a folder.
+ *
+ * The mount manager doesn't pick a letter for a volume that has a "#{guid}"
+ * value. It is only needed during the announcement. Leaving it would keep the
+ * volume without a letter after the attribute is removed from the partition.
+ */
+
+static BOOL
+Ext2AnnounceWithoutLetter(PEXT2_AUTO_VOLUME AV)
+{
+    WCHAR   name[50] = L"#";
+    GUID    guid;
+    HKEY    key;
+    BOOL    rc;
+
+    if (CoCreateGuid(&guid) != S_OK ||
+        !StringFromGUID2(guid, &name[1], 49) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, EXT2_MOUNTED_KEY, 0,
+                      KEY_READ | KEY_WRITE, &key) != ERROR_SUCCESS) {
+        return FALSE;
+    }
+
+    rc = RegSetValueExW(key, name, 0, REG_BINARY, AV->Id,
+                        AV->IdLength) == ERROR_SUCCESS;
+    if (rc) {
+        rc = Ext2AnnounceVolume(AV);
+        RegDeleteValueW(key, name);
+    }
+
+    RegCloseKey(key);
+    return rc;
+}
+
+/* Tell if the mount manager has given the volume a drive letter */
+static BOOL
+Ext2HasManagedLetter(const WCHAR *Name)
+{
+    WCHAR   *paths, *p;
+    DWORD   len = 0;
+    BOOL    rc = FALSE;
+
+    GetVolumePathNamesForVolumeNameW(Name, NULL, 0, &len);
+    if (len == 0)
+        return FALSE;
+
+    paths = new WCHAR[len];
+    if (GetVolumePathNamesForVolumeNameW(Name, paths, len, &len)) {
+        for (p = paths; *p && !rc; p += wcslen(p) + 1)
+            rc = (wcslen(p) == 3);      /* "E:\", not a folder */
+    }
+
+    delete [] paths;
+    return rc;
+}
+
+/*
+ * Hand a letter that was defined with DefineDosDevice over to the mount manager
+ *
+ * That is how Ext2Mgr assigns letters. The mount manager doesn't know them, so
+ * they would be lost at the next restart.
+ */
+
+static VOID
+Ext2AdoptLetter(PEXT2_AUTO_VOLUME AV, WCHAR Letter)
+{
+    WCHAR   dos[] = L"A:";
+
+    dos[0] = Letter;
+    if (!DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION |
+                          DDD_EXACT_MATCH_ON_REMOVE, dos, AV->Device)) {
+        return;
+    }
+
+    /* it replaces the letter the volume had before */
+    Ext2QuerySavedLetter(AV, TRUE);
+
+    if (Ext2CreateVolumeLetter(AV, Letter)) {
+        MsgLog("automount: kept %C: for %S\n", Letter, AV->Device);
+    } else {
+        DefineDosDeviceW(DDD_RAW_TARGET_PATH, dos, AV->Device);
+    }
 }
 
 /*
@@ -452,8 +595,8 @@ Ext2AutoMountVolume(const WCHAR *Interface)
     EXT2_VOLUME_PROPERTY3 EVP;
     PEXT2_AUTO_VOLUME AV, old, *link;
     WCHAR   root[EXT2_NAME_LEN], name[EXT2_NAME_LEN];
-    WCHAR   letter = 0;
-    BOOL    mount = FALSE, known, rc = TRUE;
+    WCHAR   letter = 0, current;
+    BOOL    mount = FALSE, known, listed = FALSE, rc = TRUE;
 
     if (wcslen(Interface) + 2 > EXT2_NAME_LEN)
         return TRUE;
@@ -469,8 +612,10 @@ Ext2AutoMountVolume(const WCHAR *Interface)
 
     for (link = &g_amVolumes; (old = *link) != NULL; link = &old->Next) {
         if (_wcsicmp(old->Interface, Interface) == 0) {
-            if (_wcsicmp(old->Device, AV->Device) == 0)
-                goto errorout;
+            if (_wcsicmp(old->Device, AV->Device) == 0) {
+                listed = TRUE;
+                break;
+            }
             /* it was removed and connected again since the last scan */
             Ext2DeleteVolumePoints(old);
             *link = old->Next;
@@ -480,27 +625,57 @@ Ext2AutoMountVolume(const WCHAR *Interface)
     }
 
     known = GetVolumeNameForVolumeMountPointW(root, name, EXT2_NAME_LEN);
-    if (!known && Ext2QueryDeviceLetter(AV->Device)) {
-        /* Ext2Mgr has given it a letter with DefineDosDevice */
+
+    /* a letter the mount manager doesn't know about */
+    current = Ext2QueryDeviceLetter(AV->Device);
+    if (known && current && Ext2HasManagedLetter(name))
+        current = 0;
+
+    if (listed && !current)
+        goto errorout;
+
+    if (!known && !current &&
+        (AV->Attributes & GPT_BASIC_DATA_ATTRIBUTE_HIDDEN)) {
         goto errorout;
     }
 
     if (!Ext2QueryVolume(Interface, root, &EVP))
         goto errorout;
 
-    if (!known) {
+    if (!known || current) {
 
         /* the settings of the volume override the global one */
         if (!Ext2QueryVolumeSettings(EVP.UUID, &mount, &letter))
             mount = EVP.AutoMount;
+    }
+
+    if (current && mount)
+        Ext2AdoptLetter(AV, current);
+
+    if (listed)
+        goto errorout;
+
+    if (!known) {
+
+        BOOL announced;
+
         if (!mount)
             goto errorout;
 
-        /* the letter saved with Ext2Mgr, otherwise the mount manager picks */
-        if (letter && Ext2IsLetterFree(letter))
+        if (current || Ext2QuerySavedLetter(AV, FALSE)) {
+            /* the mount manager knows what to do */
+            announced = Ext2AnnounceVolume(AV);
+        } else if (letter && Ext2IsLetterFree(letter)) {
+            /* the letter saved with Ext2Mgr */
             Ext2CreateVolumeLetter(AV, letter);
+            announced = Ext2AnnounceVolume(AV);
+        } else if (AV->Attributes & GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER) {
+            announced = Ext2AnnounceWithoutLetter(AV);
+        } else {
+            announced = Ext2AnnounceVolume(AV);
+        }
 
-        if (!Ext2AnnounceVolume(AV)) {
+        if (!announced) {
             rc = FALSE;
             goto errorout;
         }
