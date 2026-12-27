@@ -1881,6 +1881,14 @@ Ext2AddEntry (
         }
         de->d_inode = Inode;
 
+        if (S_ISLNK(Inode->i_mode)) {
+            struct inode disk = { 0 };
+            disk.i_ino = Inode->i_ino;
+            disk.i_sb = Inode->i_sb;
+            if (Ext2LoadInode(Vcb, &disk))
+                Inode->i_nlink = disk.i_nlink;
+        }
+
         rc = ext3_add_entry(IrpContext, de, Inode);
         status = Ext2WinntError(rc);
         if (NT_SUCCESS(status)) {
@@ -2018,9 +2026,19 @@ Ext2RemoveEntry (
         if (!bh)
             __leave;
 
-        inode = &Mcb->Inode;
+        inode = &Ext2InodeMcb(Mcb)->Inode;
         if (le32_to_cpu(de->inode) != inode->i_ino)
             __leave;
+
+        /* a symlink can have several names too, each with it's own copy of
+           the inode */
+        if (S_ISLNK(inode->i_mode)) {
+            struct inode disk = { 0 };
+            disk.i_ino = inode->i_ino;
+            disk.i_sb = inode->i_sb;
+            if (Ext2LoadInode(Vcb, &disk))
+                inode->i_nlink = disk.i_nlink;
+        }
 
         if (!inode->i_nlink) {
             ext3_warning (inode->i_sb, "ext3_unlink",
