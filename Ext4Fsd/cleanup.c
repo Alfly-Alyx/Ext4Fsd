@@ -25,6 +25,17 @@ Ext2DeleteAndNotify (
     IN PEXT2_MCB         Mcb
 )
 {
+    PEXT2_MCB   Holder = Mcb;
+
+    Mcb = Ext2GetNameToDelete(Vcb, Holder);
+    if (Mcb != Holder) {
+        /* the file lives on with another name */
+        if (Fcb) {
+            ClearLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
+        }
+        Fcb = NULL;
+    }
+
     if (NT_SUCCESS(Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb))) {
         Ext2NotifyReportChange( IrpContext, Vcb, Mcb,
                                 IsMcbDirectory(Mcb) ?
@@ -32,6 +43,8 @@ Ext2DeleteAndNotify (
                                 FILE_NOTIFY_CHANGE_FILE_NAME,
                                 FILE_ACTION_REMOVED );
     }
+
+    Ext2DerefMcb(Mcb);
 }
 
 NTSTATUS
