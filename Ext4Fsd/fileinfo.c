@@ -35,6 +35,9 @@ static int Ext2IterateAllEa(struct ext4_xattr_ref *xattr_ref, struct ext4_xattr_
     PULONG EaSize = xattr_ref->iter_arg;
     ULONG EaEntrySize = 4 + 1 + 1 + 2 + item->name_len + 1 + item->data_size;
 
+    if (!Ext2IsXattrVisible(item))
+        return EXT4_XATTR_ITERATE_CONT;
+
     *EaSize += EaEntrySize - 4;
     return EXT4_XATTR_ITERATE_CONT;
 }
