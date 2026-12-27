@@ -659,6 +659,9 @@ typedef struct _EXT2_JOURNAL {
     // Modified units of Vcb->Extents, some could be counted many times
     LONG                        DirtyUnits;
 
+    // Modified pages could be in the cache of the volume, even if committed
+    LONG                        CacheDirty;
+
     // Asynchronous writes of file data in progress
     LONG                        DataWrites;
     KEVENT                      DataWritten;

@@ -27,6 +27,10 @@
  * when the memory manager writes a page of the volume stream, the modified
  * blocks are kept in memory (the stash) and given back if the page is read.
  *
+ * The lazy writer can be blocked by a modified page that stays pinned, as the
+ * group descriptors do. So the cache of the volume is regularly cleaned by
+ * Ext2FlushVcb, which needs Vcb->MainResource: never call it from a commit.
+ *
  * Blocks freed since the last commit are not allocated again before the next
  * one: the metadata on the disk still refers to them.
  *
@@ -919,6 +923,13 @@ Ext2JournalSync(
         ExReleaseResourceLite(&Journal->Lock);
     }
 
+    /* a locked volume is not cleaned regularly */
+    if (bClean && Journal->CacheDirty && IsMounted(Vcb)) {
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        Ext2FlushVcb(Vcb);
+        ExReleaseResourceLite(&Vcb->MainResource);
+    }
+
     return Status;
 }
 
@@ -944,6 +955,21 @@ Ext2JournalTryCommit(IN PEXT2_VCB Vcb)
     return Status;
 }
 
+/* Clean the cache of the volume, without waiting. Returns FALSE if it's busy. */
+static BOOLEAN
+Ext2JournalCleanCache(IN PEXT2_VCB Vcb)
+{
+    if (Vcb->Journal.CacheDirty) {
+        if (!ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+            return FALSE;
+        }
+        Ext2FlushVcb(Vcb);
+        ExReleaseResourceLite(&Vcb->MainResource);
+    }
+
+    return TRUE;
+}
+
 /* Called regularly for every volume. Returns FALSE if the volume is busy. */
 BOOLEAN
 Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb)
@@ -952,12 +978,14 @@ Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb)
     NTSTATUS        Status;
     BOOLEAN         bDirty = (Vcb->MetadataDirty != 0);
 
-    if (Journal->State == EXT2_JOURNAL_ABORTED ||
-        (!bDirty && Journal->State == EXT2_JOURNAL_CLEAN) ||
-        !IsMounted(Vcb) ||
+    if (!IsMounted(Vcb) ||
         FlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING | VCB_VOLUME_LOCKED |
                            VCB_DEVICE_REMOVED)) {
         return TRUE;
+    }
+    if (Journal->State == EXT2_JOURNAL_ABORTED ||
+        (!bDirty && Journal->State == EXT2_JOURNAL_CLEAN)) {
+        return Ext2JournalCleanCache(Vcb);
     }
 
     /* don't wait at first, because the caller holds the global lock */
@@ -982,7 +1010,7 @@ Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb)
         ExReleaseResourceLite(&Journal->Lock);
     }
 
-    return TRUE;
+    return Ext2JournalCleanCache(Vcb);
 }
 
 /* Is a commit needed before modifying Blocks more blocks ? */

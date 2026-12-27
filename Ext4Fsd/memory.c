@@ -684,6 +684,7 @@ Again:
 
     InterlockedExchange(&Vcb->MetadataDirty, 1);
     InterlockedExchangeAdd(&Vcb->Journal.DirtyUnits, (LONG)Length);
+    InterlockedExchange(&Vcb->Journal.CacheDirty, 1);
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);

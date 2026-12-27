@@ -368,8 +368,13 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
         /* acquire bd lock to avoid bh creation */
         ExAcquireResourceExclusiveLite(&Vcb->bd.bd_bh_lock, TRUE);
 
-        /* must be cleared before flushing, to not miss later changes */
-        InterlockedExchange(&Vcb->MetadataDirty, 0);
+        /* must be cleared before flushing, to not miss later changes. With a
+           journal, this doesn't write to the disk but only cleans the cache. */
+        if (IsVcbJournaling(Vcb)) {
+            InterlockedExchange(&Vcb->Journal.CacheDirty, 0);
+        } else {
+            InterlockedExchange(&Vcb->MetadataDirty, 0);
+        }
 
         /* drop unused bh */
         Ext2DropBH(Vcb);
@@ -405,8 +410,13 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
             Status = rc;
 
         /* blocks in use were skipped, or the write failed: try again later */
-        if (bSkipped || !NT_SUCCESS(Status))
-            InterlockedExchange(&Vcb->MetadataDirty, 1);
+        if (bSkipped || !NT_SUCCESS(Status)) {
+            if (IsVcbJournaling(Vcb)) {
+                InterlockedExchange(&Vcb->Journal.CacheDirty, 1);
+            } else {
+                InterlockedExchange(&Vcb->MetadataDirty, 1);
+            }
+        }
 
     } __finally {
 

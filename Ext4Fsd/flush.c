@@ -43,7 +43,9 @@ Ext2FlushVolume (
     DEBUG(DL_INF, ( "Ext2FlushVolume: Flushing Vcb ...\n"));
 
     if (IsVcbJournaling(Vcb)) {
-        return Ext2JournalTryCommit(Vcb);
+        NTSTATUS Status = Ext2JournalTryCommit(Vcb);
+        Ext2FlushVcb(Vcb);
+        return Status;
     }
 
     ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
