@@ -109,12 +109,14 @@ CMountPoints::AddMountPoint(
 
     if (m_Volume) {
         strcpy(devPath, m_Volume->Name);
-        EVP = &m_Volume->EVP;
+        /* only for EXT volumes, the others just get the letter */
+        if (m_Volume->EVP.bExt2 || m_Volume->EVP.bExt3) {
+            EVP = &m_Volume->EVP;
+        }
     }
 
     if (m_Cdrom) {
         strcpy(devPath, m_Cdrom->Name);
-        EVP = &m_Cdrom->EVP;
     }
 
     if (bRegistry) {
