@@ -115,6 +115,26 @@ Page components
 Page instfiles
 UninstPage instfiles
 
+; VolFormat has a uraw.dll that several drivers can share. It uses this key to
+; find the library for ext2, ext3 and ext4, without it the key does nothing. See
+; https://github.com/Alfly-Alyx/VolFormat/blob/main/docs/adding-a-filesystem.md
+; The signatures are the magic number and the revision, which is 0 or 1.
+!define CHECKERS "Software\VolFormat\Checkers"
+
+Function RegisterChkdsk
+    WriteRegStr HKLM "${CHECKERS}\ext2/ext3/ext4" "Signatures" \
+                "1080:53EF+1100:00000000 1080:53EF+1100:01000000"
+    WriteRegStr HKLM "${CHECKERS}\ext2/ext3/ext4" "Library" \
+                "$WINDIR\System32\uext4.dll"
+FunctionEnd
+
+Function un.RegisterChkdsk
+    DeleteRegKey HKLM "${CHECKERS}\ext2/ext3/ext4"
+    ; other programs can have their own keys there.
+    DeleteRegKey /ifempty HKLM "${CHECKERS}"
+    DeleteRegKey /ifempty HKLM "Software\VolFormat"
+FunctionEnd
+
 Function .onInit
     SetShellVarContext all
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
@@ -163,6 +183,9 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File /oname=uraw.dll "${FMTPATH_X64}\uext.dll"
     File "${FCKPATH_X64}\e2fsck.exe"
     SetOutPath $INSTDIR
+    SetRegView 64
+    Call RegisterChkdsk
+    SetRegView 32
     Goto endif
 else:
     ; 32-bit.
@@ -187,6 +210,7 @@ else:
     File /oname=uraw.dll "${FMTPATH_X86}\uext.dll"
     File "${FCKPATH_X86}\e2fsck.exe"
     SetOutPath $INSTDIR
+    Call RegisterChkdsk
 endif:
 
 File "..\ext4fsd\${DRIVERNAME}.inf"
@@ -314,6 +338,9 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     Delete "$WINDIR\sysnative\uext3.dll"
     Delete "$WINDIR\sysnative\uext4.dll"
     Delete "$WINDIR\sysnative\e2fsck.exe"
+    SetRegView 64
+    Call un.RegisterChkdsk
+    SetRegView 32
     Goto endif
 else:
     ; 32-bit
@@ -327,6 +354,7 @@ else:
     Delete "$SYSDIR\uext3.dll"
     Delete "$SYSDIR\uext4.dll"
     Delete "$SYSDIR\e2fsck.exe"
+    Call un.RegisterChkdsk
 endif:
 
 ; delete the start menu items, their names depend on the language of the installation.
