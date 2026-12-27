@@ -132,7 +132,7 @@ N'inscrire que ce que la DLL accepte vraiment. ReiserFS a aussi un ancien emplac
 
 Règles de sûreté :
 
-- au moins 4 octets par possibilité ; position + longueur limitée à 1 Mio ; une valeur mal écrite fait ignorer l'inscription, jamais « tout accepter » ;
+- au moins 4 octets comparés par possibilité, conditions `!` comprises, et au moins une condition `:` ; position + longueur limitée à 1 Mio ; une valeur mal écrite fait ignorer l'inscription, jamais « tout accepter » ;
 - **deux DLL différentes correspondent : refuser**, n'en appeler aucune, nommer les deux et conseiller l'outil du driver. Un vieux superbloc resté sur le disque ferait sinon « réparer » avec le mauvais outil ;
 - **refuser avant tout**, avant même de lire les inscriptions (une vieille marque ReiserFS à 64 Kio peut survivre à un formatage rapide en NTFS) : `LUKS` + `BA BE` à 0 ; `-FVE-FS-` (BitLocker), `NTFS    ` ou `EXFAT   ` à 3 ; `FAT32   ` à 82 ;
 - aucune correspondance : ne rien écrire, afficher qu'aucun driver installé ne sait vérifier ce volume, rendre 3 ;
