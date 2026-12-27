@@ -65,7 +65,6 @@ A driver that you build yourself is not signed by Microsoft. 64-bit Windows only
 - **KaHo Ng:** previous developer, [GitHub](https://github.com/ngkaho1234)
 - **Bo Branten:** author of Ext4Fsd, metadata checksums and 64-bit jbd2, [GitHub](https://github.com/bobranten). Bo dedicated this work to their mother, Berit Ingegerd Branten.
 - **Olof Lagerkvist:** important help to Ext4Fsd, [GitHub](https://github.com/LTRData)
-- **Alyx:** this fork, [GitHub](https://github.com/Alfly-Alyx)
 
 Some branches also contain commits from pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) and [#110](https://github.com/bobranten/Ext4Fsd/pull/110) of the original project, with their authors kept.
 
@@ -136,7 +135,6 @@ Un pilote que vous compilez vous-même n'est pas signé par Microsoft. Windows 6
 - **KaHo Ng :** développement précédent, [GitHub](https://github.com/ngkaho1234)
 - **Bo Branten :** auteur d'Ext4Fsd, sommes de contrôle des métadonnées et jbd2 en 64 bits, [GitHub](https://github.com/bobranten). Bo a dédié ce travail à sa mère, Berit Ingegerd Branten.
 - **Olof Lagerkvist :** aide importante à Ext4Fsd, [GitHub](https://github.com/LTRData)
-- **Alyx :** ce fork, [GitHub](https://github.com/Alfly-Alyx)
 
 Certaines branches contiennent aussi des commits des pull requests [#101](https://github.com/bobranten/Ext4Fsd/pull/101) et [#110](https://github.com/bobranten/Ext4Fsd/pull/110) du projet d'origine, dont les auteurs sont conservés.
 
