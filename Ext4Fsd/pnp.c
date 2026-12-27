@@ -256,10 +256,12 @@ Ext2PnpRemove (
         ExAcquireResourceExclusiveLite(
             &Vcb->MainResource,  TRUE );
         Status = Ext2LockVcb(Vcb, IrpContext->FileObject);
-        ExReleaseResourceLite(&Vcb->MainResource);
 
-        /* Mark device removed early so concurrent I/O threads fail fast */
+        /* Mark device removed before the lock is released, otherwise a thread
+           waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+
+        ExReleaseResourceLite(&Vcb->MainResource);
 
         //
         // Setup the Irp. We'll send it to the lower disk driver.
@@ -335,10 +337,11 @@ Ext2PnpSurpriseRemove (
 
         Status = Ext2LockVcb(Vcb, IrpContext->FileObject);
 
-        ExReleaseResourceLite(&Vcb->MainResource);
-
-        /* Mark device removed early so concurrent I/O threads fail fast */
+        /* Mark device removed before the lock is released, otherwise a thread
+           waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+
+        ExReleaseResourceLite(&Vcb->MainResource);
 
         //
         // Setup the Irp. We'll send it to the lower disk driver.
