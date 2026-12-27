@@ -362,7 +362,7 @@ Ext2FreeCcb (IN PEXT2_VCB Vcb, IN PEXT2_CCB Ccb)
     if (Ccb->SymLink) {
         DEBUG(DL_INF, ( "Ext2FreeCcb: Ccb SymLink: %wZ.\n",
                         &Ccb->SymLink->FullName));
-        if (IsFileDeleted(Ccb->SymLink->Target)) {
+        if (IsFileDeleted(Ccb->SymLink) || IsLinkInvalid(Ccb->SymLink)) {
             Ext2UnlinkMcb(Vcb, Ccb->SymLink);
             Ext2DerefMcb(Ccb->SymLink);
             Ext2LinkHeadMcb(Vcb, Ccb->SymLink);
