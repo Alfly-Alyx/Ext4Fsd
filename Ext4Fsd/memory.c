@@ -3519,17 +3519,27 @@ static BOOLEAN
 Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
 {
     NTSTATUS        Status;
+    BOOLEAN         bTrim = FALSE;
 
     if (IsVcbJournaling(Vcb)) {
         return Ext2JournalPeriodicCommit(Vcb);
     }
 
-    if (!Vcb->MetadataDirty) {
+    if (!Vcb->MetadataDirty && !Vcb->Journal.FreedBlocks) {
         return TRUE;
+    }
+
+    /* freed blocks can be trimmed if no operation is in progress, otherwise
+       it's done the next time */
+    if (Vcb->Journal.FreedBlocks) {
+        bTrim = ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE);
     }
 
     /* don't wait with the global lock held, it would block the other volumes */
     if (!ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+        if (bTrim) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
         return FALSE;
     }
 
@@ -3542,10 +3552,15 @@ Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
         if (!NT_SUCCESS(Status)) {
             DEBUG(DL_ERR, ( "Ext2FlushDirtyVcb: failed to flush metadata: %xh\n",
                             Status));
+        } else if (bTrim) {
+            Ext2TrimWithoutJournal(Vcb);
         }
     }
 
     ExReleaseResourceLite(&Vcb->MainResource);
+    if (bTrim) {
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+    }
 
     return TRUE;
 }

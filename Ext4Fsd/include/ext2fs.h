@@ -897,6 +897,8 @@ typedef struct _EXT2_VCB {
 #define IsVcbForceWrite(Vcb) (IsFlagOn((Vcb)->Flags, VCB_FORCE_WRITING))
 #define CanIWrite(Vcb)       (IsExt3ForceWrite() || (!IsVcbReadOnly(Vcb) && IsVcbForceWrite(Vcb)))
 #define IsVcbJournaling(Vcb) ((Vcb)->Journal.State != EXT2_JOURNAL_NONE)
+/* Journal.Lock is held shared while blocks are freed or allocated */
+#define IsVcbUsingJournalLock(Vcb) (IsVcbJournaling(Vcb) || (Vcb)->TrimEnabled)
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -3119,6 +3121,9 @@ Ext2JournalSetup(IN PEXT2_VCB Vcb);
 NTSTATUS
 Ext2WriteRemainingMetadata(IN PEXT2_VCB Vcb);
 
+BOOLEAN
+Ext2IsMetadataWritten(IN PEXT2_VCB Vcb);
+
 NTSTATUS
 Ext2JournalSync(
     IN PEXT2_VCB    Vcb,
@@ -3195,6 +3200,16 @@ Ext2TrimSetup(IN PEXT2_VCB Vcb);
 
 VOID
 Ext2TrimFreed(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimForget(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Block,
+    IN ULONG        Number
+);
+
+VOID
+Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
 
 //
 // ext3\recover.c
