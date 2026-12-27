@@ -1684,8 +1684,8 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             ULONG group = (Mcb->Inode.i_ino - 1) / INODES_PER_GROUP;
             Ext2UpdateGroupDirStat(IrpContext, Vcb, group);
 
-            /* drop extra reference for dir inode */
-            ext3_dec_count(&Mcb->Inode);
+            /* only the name is left, the reference of '.' is dropped */
+            Mcb->Inode.i_nlink = 1;
         }
 
         /* overwrite inode mode as type SYMLINK */

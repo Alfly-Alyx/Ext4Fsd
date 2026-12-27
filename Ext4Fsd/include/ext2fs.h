@@ -904,6 +904,9 @@ struct _EXT2_MCB {
     // Vcb->LinkGeneration when Target was searched
     LONG                            LinkGeneration;
 
+    // Number of Ccb whose SymLink is this Mcb
+    LONG                            LinkHandles;
+
     // Extents zone
     LARGE_MCB                       Extents;
 
@@ -946,7 +949,12 @@ struct _EXT2_MCB {
 #define IsMcbDirectory(Mcb)     IsFlagOn((Mcb)->FileAttr, FILE_ATTRIBUTE_DIRECTORY)
 #define IsFileDeleted(Mcb)      IsFlagOn((Mcb)->Flags, MCB_FILE_DELETED)
 
-#define IsLinkInvalid(Mcb)      (IsMcbSymLink(Mcb) && ((Mcb)->Target == NULL || IsFileDeleted((Mcb)->Target)))
+/* the target can be changed while a handle still refers to the link */
+__inline BOOLEAN IsLinkInvalid(PEXT2_MCB Mcb)
+{
+    PEXT2_MCB Target = Mcb->Target;
+    return IsMcbSymLink(Mcb) && (Target == NULL || IsFileDeleted(Target));
+}
 
 /*
  * routines for reference count management

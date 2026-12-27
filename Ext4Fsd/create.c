@@ -260,12 +260,14 @@ Ext2RefreshLink (
             return;
         }
 
-        /* the target can't be changed while somebody else is using the link:
-           besides our own reference, only an idle Fcb is allowed */
+        /* the target can't be changed while somebody else is using it. Besides
+           our own reference, only an idle Fcb is allowed, and the handles which
+           followed the link: they already have the Fcb of the target, and can
+           stay long after they were closed */
         if (Mcb->Fcb && Mcb->Fcb->ReferenceCount) {
             return;
         }
-        if (Mcb->Refercount > (ULONG)(Mcb->Fcb ? 2 : 1)) {
+        if (Mcb->Refercount > (ULONG)(Mcb->Fcb ? 2 : 1) + Mcb->LinkHandles) {
             return;
         }
     }
