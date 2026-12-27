@@ -4,7 +4,7 @@ But : que `chkdsk X:` de Windows vérifie et répare aussi les disques XFS, APFS
 
 Complété le 2026-12-27 avec un essai du vrai `chkdsk` (version 10.0.20348.5499).
 
-Le module est en cours d'écriture dans la branche [`chkdsk`](https://github.com/Alfly-Alyx/VolFormat/tree/chkdsk) de VolFormat, dont `sdk/volchk.h` et `chkdsk/signature.h` font foi pour l'interface. La partie 1 décrit ce qui a été constaté. Les parties 2 à 6 sont la proposition d'origine, tenue à jour.
+L'interface est écrite dans VolFormat, branche `chkdsk`, et **fait foi** : [partie 3 de adding-a-filesystem.md](https://github.com/Alfly-Alyx/VolFormat/blob/chkdsk/docs/adding-a-filesystem.md) et [volchk.h](https://github.com/Alfly-Alyx/VolFormat/blob/chkdsk/sdk/volchk.h). Elle sera définitive à la publication. Ce dossier donne les constats (partie 1) et les raisons des choix.
 
 ## 1. Ce que fait chkdsk
 
@@ -158,8 +158,8 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 | VolFormat | installe `uraw.dll`, de l'architecture de Windows | supprime `uraw.dll` s'il est à lui ; laisse les clés des drivers |
 
 - Désinstaller VolFormat arrête `chkdsk` pour ces disques. Les outils propres aux drivers continuent de marcher.
-- **Version** : `setup/volformat.nsi` ne compare pas les versions aujourd'hui. Ajouter un refus de retour en arrière : un driver qui contient l'adresse d'une vieille version ne doit pas remplacer une plus récente.
-- **Drivers existants** : ils n'installent VolFormat que s'il est absent. Il faut qu'ils comparent `DisplayVersion`, sinon un VolFormat 1.0 déjà présent n'aura jamais `uraw.dll`.
+- **Version** : l'installateur de VolFormat ne remplace pas une version plus récente, et rend alors 0.
+- **Drivers existants** : ils n'installent VolFormat que s'il est absent. Il faut qu'ils comparent `DisplayVersion`, sinon un VolFormat 1.0 ou 1.0.1 déjà présent n'aura jamais `uraw.dll`.
 - **Propriété** : reconnaître notre fichier par sa ressource de version (`ProductName` = `VolFormat`, `InternalName` = `uraw`). Un `uraw.dll` d'un autre programme est laissé en place, avec un message ; l'installation réussit quand même. Exception pour Ext4Fsd, partie 5.
 - **Écriture** : copier sous un nom temporaire dans `System32`, puis renommer. Si le fichier est utilisé par un `chkdsk` en cours, renommer l'ancien et le supprimer au redémarrage (`Delete /REBOOTOK`).
 - Un installateur NSIS est en 32 bits : désactiver la redirection (`DisableX64FSRedirection`) ou passer par `$WINDIR\sysnative`.
@@ -184,16 +184,20 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 
 Sans la PR 120, `uext.dll` et `e2fsck.exe` ne sont pas installés : le module sert alors aux autres drivers, et `chkdsk` reste sans effet sur ext.
 
-**Si la PR 120 est fusionnée**, l'ordre d'installation compte :
+**Conformité d'Ext4Fsd**, comparée le 2026-12-27 à l'interface de VolFormat (`8eb69cb`) :
 
-| Cas | Conduite |
-|---|---|
-| Ext4Fsd d'abord, puis VolFormat | `uraw.dll` est identique à `System32\uext4.dll`. VolFormat écrit lui-même la clé `Checkers\ext2/ext3/ext4` (`Library` = `C:\Windows\System32\uext4.dll`, `Signatures` = ligne de la partie 3) si elle manque, **puis** remplace `uraw.dll`. Sans cette clé, ext perdrait `chkdsk`. |
-| VolFormat d'abord, puis Ext4Fsd | Ext4Fsd garde le `uraw.dll` commun, mais n'écrit pas encore de clé : `chkdsk` ne traite pas ext. Un ajout à l'installateur d'Ext4Fsd est à prévoir ; en attendant, réinstaller VolFormat suffit. |
-| VolFormat désinstallé | Si `uext4.dll` existe encore, VolFormat le recopie sous le nom `uraw.dll`. Sinon il faudrait réinstaller Ext4Fsd pour retrouver `chkdsk`. |
-| Ext4Fsd désinstallé | La clé écrite par VolFormat peut rester. Sans danger : la DLL n'existe plus, `uraw.dll` l'annonce et rend 3. |
+- `ChkdskEx` de `uext4.dll` (PR 120) la respecte : superbloc relu, écriture seulement avec `Fix`, verrouillage par `e2fsck`, démontage seulement avec `/x`, `*ExitStatus` toujours écrit, `ERROR_UNRECOGNIZED_VOLUME`. Un seul écart, sans effet sur le code de sortie de `chkdsk` : si `e2fsck` plante, la DLL peut rendre `TRUE` au lieu de `FALSE`.
+- L'installateur de la PR 120 n'écrit **pas** la clé `Checkers`. VolFormat l'écrit à sa place, mais seulement s'il est installé après Ext4Fsd.
+- La branche `fix/register-chkdsk` du fork corrige ces deux points, au-dessus de la PR 120 et hors de celle-ci. Elle écrit toujours la clé, dans la vue 64 bits du registre, et la supprime à la désinstallation. Essai en file d'attente avec le vrai `chkdsk` et l'installateur de VolFormat.
 
-`uext.dll` ne change pas : son `ChkdskEx` respecte déjà les règles de la partie 2.
+| Cas | PR 120 seule | Avec `fix/register-chkdsk` |
+|---|---|---|
+| Ext4Fsd, puis VolFormat | VolFormat écrit la clé, puis remplace le `uraw.dll` d'Ext4Fsd | la clé existe déjà |
+| VolFormat, puis Ext4Fsd | pas de clé : `chkdsk` ne traite pas ext tant que VolFormat n'est pas réinstallé | `chkdsk` traite ext |
+| VolFormat désinstallé | VolFormat remet le `uraw.dll` d'Ext4Fsd | pareil |
+| Ext4Fsd désinstallé | la clé écrite par VolFormat reste, sans danger : `uraw.dll` annonce que la DLL manque et rend 3 | clé supprimée |
+
+Écart accepté : Ext4Fsd installe encore son propre `uraw.dll` quand il n'y en a pas, pour que `chkdsk` marche sans VolFormat.
 
 ## 6. Place pour defrag
 
@@ -207,7 +211,7 @@ Machine `windows-2022` standard, gratuite pour un dépôt public ; l'essai y est
 - `essai/probe.ps1`, `essai/probe.yml` : l'essai complet. `essai/resultat.txt` : sa sortie.
 - Les disques virtuels, `uext.dll` (source) et `e2fsck.exe` sont dans la branche publique `ci/common-chkdsk` de https://github.com/Alfly-Alyx/Ext4Fsd.
 
-À vérifier pour le module lui-même :
+Points à couvrir pour le module lui-même (ses essais sont dans `tests/` de VolFormat) :
 
 1. ext sain et abîmé, avec et sans `/f` ; un second système de fichiers factice ; les deux inscrits ensemble.
 2. Contenu de la partition identique (SHA-256) après chaque refus : aucune signature, deux signatures, LUKS, DLL absente, chemin relatif ou réseau, signature mal écrite.
