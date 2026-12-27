@@ -1,0 +1,22 @@
+name: windows defrag settings
+on: { push: { branches: [ 'ci/defrag-task' ] } }
+permissions: { contents: read }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [ windows-2022, windows-2025, windows-11-arm ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - shell: powershell
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          schtasks /query /tn \Microsoft\Windows\Defrag\ScheduledDefrag /xml
+          Get-ScheduledTask ScheduledDefrag | fl State; Get-ScheduledTaskInfo -TaskName ScheduledDefrag -TaskPath \Microsoft\Windows\Defrag\
+          reg query HKLM\SOFTWARE\Microsoft\Dfrg /s; reg query HKLM\SOFTWARE\Microsoft\Dfrg\TaskSettings
+          reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance"
+          defrag /?
+          Get-Volume | ft; 
+          'create vdisk file=c:\t.vhdx maximum=600 type=expandable','attach vdisk','create partition primary','format fs=ntfs quick','assign letter=T' | Set-Content d.txt; diskpart /s d.txt | Select -Last 3
+          foreach ($o in '/A /V','/O /V','/D /V','/L /V','/C /H /O /$ /V','/C /H /O /E T: /V') { "=== defrag $o"; if ($o -match '^/C') { cmd /c "defrag $o 2>&1" } else { cmd /c "defrag T: $o 2>&1" }; "exit $LASTEXITCODE" }
+          Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Microsoft-Windows-Defrag'} -MaxEvents 12 | % { "$($_.Id) $($_.Message)" }
+          (Get-Command defrag).Source; $env:PATHEXT; [IO.File]::Copy("$env:windir\System32\whoami.exe", "$env:windir\System32\defrag.com"); cmd /c defrag; powershell -c defrag; (Get-Command defrag).Source; Remove-Item "$env:windir\System32\defrag.com"
