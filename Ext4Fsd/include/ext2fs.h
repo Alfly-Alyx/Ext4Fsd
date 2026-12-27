@@ -525,6 +525,9 @@ typedef struct _EXT2_GLOBAL {
     /* Thread writing the metadata of the volumes regularly */
     EXT2_REAPER                 Flusher;
 
+    /* The user disabled TRIM for all the volumes, see ext3\trim.c */
+    BOOLEAN                     TrimDisabled;
+
     /* Look Aside table of IRP_CONTEXT, FCB, MCB, CCB */
     NPAGED_LOOKASIDE_LIST       Ext2IrpContextLookasideList;
     NPAGED_LOOKASIDE_LIST       Ext2FcbLookasideList;
@@ -3194,6 +3197,9 @@ Ext2JournalHideFreed(
 //
 // ext3\trim.c
 //
+
+VOID
+Ext2TrimReadSetting(VOID);
 
 VOID
 Ext2TrimSetup(IN PEXT2_VCB Vcb);
