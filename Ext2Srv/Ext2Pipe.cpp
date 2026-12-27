@@ -22,6 +22,9 @@ HANDLE      g_wait;
 
 PEXT2_PIPE  g_hep = NULL;
 
+/* protects g_hep, there are two listeners */
+CRITICAL_SECTION g_hep_lock;
+
 /*
  * function prototypes
  */
@@ -456,8 +459,10 @@ retry:
         le = GetLastError();
         if (rc != 0 || le == ERROR_PIPE_CONNECTED) {
             DEBUG("got client connected.\n");
+            EnterCriticalSection(&g_hep_lock);
             ap->l = g_hep;
             g_hep = ap;
+            LeaveCriticalSection(&g_hep_lock);
             _beginthread(Ext2ClientEngine, 0, (PVOID)ap);
         } else {
             Ext2DestroyPipe(ap);
@@ -467,6 +472,7 @@ retry:
             goto errorout;
 
         /* do cleanup of closed pipes */
+        EnterCriticalSection(&g_hep_lock);
         cu = &g_hep;
         while (ap = *cu) {
             if (ap->s) {
@@ -476,6 +482,7 @@ retry:
                 cu = &ap->l;
             }
         }
+        LeaveCriticalSection(&g_hep_lock);
 
         DEBUG("Waiting for next client.\n");
     }
@@ -489,6 +496,8 @@ errorout:
 DWORD Ext2StartPipeSrv()
 {
     DWORD rc;
+
+    InitializeCriticalSection(&g_hep_lock);
 
     do {
         g_wait = CreateEvent(NULL, FALSE, FALSE, NULL);
