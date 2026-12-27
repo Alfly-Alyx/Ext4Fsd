@@ -2535,7 +2535,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         Vcb->sbi.s_first_ino = sb->s_first_ino;
         Vcb->sbi.s_desc_size = sb->s_desc_size;
         Vcb->sbi.s_clusters_per_group = sb->s_clusters_per_group;
-        Vcb->sbi.s_inode_size = sb->s_inode_size;
+        Vcb->sbi.s_inode_size = Vcb->InodeSize;
 
         /* Precompute checksum seed for all metadata */
         if (ext4_has_feature_csum_seed(&Vcb->sb))
