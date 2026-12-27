@@ -43,7 +43,7 @@ static struct utf8_table utf8_table[] =
 };
 
 int
-utf8_mbtowc(wchar_t *p, const __u8 *s, int n)
+utf8_mbtouc(long *p, const __u8 *s, int n)
 {
     long l;
     int c0, c, nc;
@@ -58,7 +58,7 @@ utf8_mbtowc(wchar_t *p, const __u8 *s, int n)
             l &= t->lmask;
             if (l < t->lval)
                 return -1;
-            *p = (wchar_t)l;
+            *p = l;
             return nc;
         }
         if (n <= nc)
@@ -70,6 +70,20 @@ utf8_mbtowc(wchar_t *p, const __u8 *s, int n)
         l = (l << 6) | c;
     }
     return -1;
+}
+
+int
+utf8_mbtowc(wchar_t *p, const __u8 *s, int n)
+{
+    long l;
+    int size = utf8_mbtouc(&l, s, n);
+
+    /* a character above 0xFFFF doesn't fit in one wchar_t */
+    if (size == -1 || l > 0xFFFF)
+        return -1;
+
+    *p = (wchar_t)l;
+    return size;
 }
 
 int
@@ -102,16 +116,14 @@ utf8_mbstowcs(wchar_t *pwcs, const __u8 *s, int n)
 }
 
 int
-utf8_wctomb(__u8 *s, wchar_t wc, int maxlen)
+utf8_uctomb(__u8 *s, long l, int maxlen)
 {
-    long l;
     int c, nc;
     struct utf8_table *t;
 
     if (s == 0)
         return 0;
 
-    l = wc;
     nc = 0;
     for (t = utf8_table; t->cmask && maxlen; t++, maxlen--) {
         nc++;
@@ -127,6 +139,12 @@ utf8_wctomb(__u8 *s, wchar_t wc, int maxlen)
         }
     }
     return -1;
+}
+
+int
+utf8_wctomb(__u8 *s, wchar_t wc, int maxlen)
+{
+    return utf8_uctomb(s, wc, maxlen);
 }
 
 int
@@ -491,6 +509,8 @@ EXPORT_SYMBOL(unregister_nls);
 EXPORT_SYMBOL(unload_nls);
 EXPORT_SYMBOL(load_nls);
 EXPORT_SYMBOL(load_nls_default);
+EXPORT_SYMBOL(utf8_mbtouc);
+EXPORT_SYMBOL(utf8_uctomb);
 EXPORT_SYMBOL(utf8_mbtowc);
 EXPORT_SYMBOL(utf8_mbstowcs);
 EXPORT_SYMBOL(utf8_wctomb);

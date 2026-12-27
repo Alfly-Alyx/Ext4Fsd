@@ -109,6 +109,64 @@ Ext2GetInodeTime(
     return SysTime;
 }
 
+static BOOLEAN
+Ext2IsUtf8(struct nls_table * PageTable)
+{
+    return strcmp(PageTable->charset, "utf8") == 0;
+}
+
+/* convert one character, uc gets 2 values (a surrogate pair) above 0xFFFF */
+static int
+Ext2MbToUnicode(
+    struct nls_table *     PageTable,
+    IN     PUCHAR          Mb,
+    IN     int             Length,
+    OUT    WCHAR           uc[2],
+    OUT    int *           Count )
+{
+    int  mbc;
+    long l;
+
+    *Count = 1;
+    mbc = PageTable->char2uni(Mb, Length, &uc[0]);
+    if (mbc > 0 || !Ext2IsUtf8(PageTable)) {
+        return mbc;
+    }
+
+    mbc = utf8_mbtouc(&l, Mb, Length);
+    if (mbc <= 0 || l < 0x10000 || l > 0x10FFFF) {
+        return -EINVAL;
+    }
+
+    l -= 0x10000;
+    uc[0] = (WCHAR)(0xD800 + (l >> 10));
+    uc[1] = (WCHAR)(0xDC00 + (l & 0x3FF));
+    *Count = 2;
+
+    return mbc;
+}
+
+/* convert one character or one surrogate pair, Count is what was used */
+static int
+Ext2UnicodeToMb(
+    struct nls_table *     PageTable,
+    IN     PWCHAR          uc,
+    IN     int             Length,
+    OUT    PUCHAR          Mb,
+    IN     int             MbLength,
+    OUT    int *           Count )
+{
+    if (Length >= 2 && (uc[0] & 0xFC00) == 0xD800 &&
+            (uc[1] & 0xFC00) == 0xDC00 && Ext2IsUtf8(PageTable)) {
+        *Count = 2;
+        return utf8_uctomb(Mb, 0x10000 + ((long)(uc[0] - 0xD800) << 10) +
+                           (uc[1] - 0xDC00), MbLength);
+    }
+
+    *Count = 1;
+    return PageTable->uni2char(uc[0], Mb, MbLength);
+}
+
 ULONG
 Ext2MbsToUnicode(
     struct nls_table *     PageTable,
@@ -116,16 +174,18 @@ Ext2MbsToUnicode(
     IN     PANSI_STRING    Mbs   )
 {
     ULONG Length = 0;
-    int i, mbc = 0;
-    WCHAR  uc;
+    int i, mbc = 0, count;
+    WCHAR  uc[2];
 
     /* Count the length of the resulting Unicode. */
     for (i = 0; i < Mbs->Length; i += mbc) {
 
-        mbc = PageTable->char2uni(
+        mbc = Ext2MbToUnicode(
+                  PageTable,
                   (PUCHAR)&(Mbs->Buffer[i]),
                   Mbs->Length - i,
-                  &uc
+                  uc,
+                  &count
               );
 
         if (mbc <= 0) {
@@ -137,7 +197,7 @@ Ext2MbsToUnicode(
             return 0;
         }
 
-        Length += 2;
+        Length += count * sizeof(WCHAR);
     }
 
     if (Unicode) {
@@ -152,13 +212,19 @@ Ext2MbsToUnicode(
 
         for (i = 0; i < Mbs->Length; i += mbc) {
 
-            mbc = PageTable->char2uni(
+            mbc = Ext2MbToUnicode(
+                      PageTable,
                       (PUCHAR)&(Mbs->Buffer[i]),
                       Mbs->Length - i,
-                      &uc
+                      uc,
+                      &count
                   );
-            Unicode->Buffer[Unicode->Length/2] = uc;
-            Unicode->Length += 2;
+            RtlCopyMemory(
+                &Unicode->Buffer[Unicode->Length/2],
+                uc,
+                count * sizeof(WCHAR)
+            );
+            Unicode->Length += (USHORT)(count * sizeof(WCHAR));
         }
     }
 
@@ -173,16 +239,19 @@ Ext2UnicodeToMbs (
 {
     ULONG Length = 0;
     UCHAR mbs[0x10];
-    int i, mbc;
+    int i, mbc, count;
 
     /* Count the length of the resulting mbc-8. */
-    for (i = 0; i < (Unicode->Length / 2); i++) {
+    for (i = 0; i < (Unicode->Length / 2); i += count) {
 
         RtlZeroMemory(mbs, 0x10);
-        mbc = PageTable->uni2char(
-                  Unicode->Buffer[i],
+        mbc = Ext2UnicodeToMb(
+                  PageTable,
+                  &Unicode->Buffer[i],
+                  Unicode->Length / 2 - i,
                   mbs,
-                  0x10
+                  0x10,
+                  &count
               );
 
         if (mbc <= 0) {
@@ -204,12 +273,15 @@ Ext2UnicodeToMbs (
 
         Mbs->Length = 0;
 
-        for (i = 0; i < (Unicode->Length / 2); i++) {
+        for (i = 0; i < (Unicode->Length / 2); i += count) {
 
-            mbc = PageTable->uni2char(
-                      Unicode->Buffer[i],
+            mbc = Ext2UnicodeToMb(
+                      PageTable,
+                      &Unicode->Buffer[i],
+                      Unicode->Length / 2 - i,
                       mbs,
-                      0x10
+                      0x10,
+                      &count
                   );
 
             RtlCopyMemory(
@@ -223,6 +295,59 @@ Ext2UnicodeToMbs (
     }
 
     return Length;
+}
+
+/*
+ * Older versions of the driver wrote a character above 0xFFFF as two surrogates
+ * of 3 bytes each, which is not valid UTF-8. Convert the name of an entry to
+ * that form, so that the files created that way can still be opened. Returns
+ * FALSE if there is no such character in the name.
+ */
+BOOLEAN
+Ext2SplitSurrogates(
+    IN PEXT2_VCB         Vcb,
+    IN OUT struct dentry *de
+)
+{
+    PUCHAR  Old = (PUCHAR)de->d_name.name, New;
+    ULONG   Length = de->d_name.len, Extra = 0, i, n = 0;
+    long    l;
+
+    if (!Vcb->Codepage.PageTable || !Ext2IsUtf8(Vcb->Codepage.PageTable)) {
+        return FALSE;
+    }
+
+    for (i = 0; i < Length; i++) {
+        if (Old[i] >= 0xF0) {
+            Extra += 2;
+        }
+    }
+    if (Extra == 0 || Length + Extra > EXT2_NAME_LEN) {
+        return FALSE;
+    }
+
+    New = Ext2AllocatePool(PagedPool, Length + Extra + 1, 'EB2E');
+    if (!New) {
+        return FALSE;
+    }
+
+    for (i = 0; i < Length; ) {
+        if (Old[i] >= 0xF0 && utf8_mbtouc(&l, &Old[i], Length - i) == 4) {
+            l -= 0x10000;
+            n += utf8_uctomb(&New[n], 0xD800 + (l >> 10), 3);
+            n += utf8_uctomb(&New[n], 0xDC00 + (l & 0x3FF), 3);
+            i += 4;
+        } else {
+            New[n++] = Old[i++];
+        }
+    }
+    New[n] = 0;
+
+    Ext2FreePool(Old, 'EB2E');
+    de->d_name.name = New;
+    de->d_name.len = n;
+
+    return TRUE;
 }
 
 ULONG
