@@ -50,6 +50,11 @@ Changes to the source code in git after latest release
     - The fields s_wtime and s_wtime_hi in the superblock will be
       updated with the current time at shutdown.
 
+    - The blocks of deleted files are reported to the devices that
+      support it (TRIM on SSDs, UNMAP on SCSI and thin disks), once
+      the deletion is written to the disk. As for NTFS, this can be
+      disabled with "fsutil behavior set DisableDeleteNotify 1".
+
     Application:
 
     - If an on disk filesystem contains new ext4 features that is
