@@ -882,6 +882,9 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 				xattr_ref->inode_ref->Inode.i_file_acl = 0;
 
 				xattr_ref->IsOnDiskInodeDirty = TRUE;
+				ext4_xattr_block_csum_set(
+					&xattr_ref->inode_ref->Inode,
+					xattr_ref->block_bh);
 				extents_mark_buffer_dirty(xattr_ref->block_bh);
 			}
 		}
@@ -928,8 +931,8 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 	if (block_modified) {
 		ext4_xattr_rehash(block_header,
 				  EXT4_XATTR_BFIRST(xattr_ref->block_bh));
-		/*ext4_xattr_block_csum_set(inode,
-					      xattr_ref->block_bh);*/
+		ext4_xattr_block_csum_set(&xattr_ref->inode_ref->Inode,
+					  xattr_ref->block_bh);
 		extents_mark_buffer_dirty(xattr_ref->block_bh);
 	}
 
