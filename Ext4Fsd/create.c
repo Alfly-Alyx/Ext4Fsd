@@ -1739,12 +1739,6 @@ Openit:
                         __leave;
                     }
 
-                    if (SymLink != NULL) {
-                        DbgBreak();
-                        Status = STATUS_INVALID_PARAMETER;
-                        __leave;
-                    }
-
                     if (IsVcbReadOnly(Vcb)) {
                         Status = STATUS_MEDIA_WRITE_PROTECTED;
                         __leave;
