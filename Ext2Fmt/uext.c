@@ -120,7 +120,7 @@ typedef struct _CHKDSK_OPTIONS {
 /* bits in the exit code of e2fsck */
 #define E2FSCK_NONDESTRUCT          0x01    /* errors were corrected */
 #define E2FSCK_UNCORRECTED          0x04
-#define E2FSCK_FAILED               0xF8
+#define E2FSCK_FAILED               0xFFFFFFF8  /* or it has crashed */
 
 #define SUPERBLOCK_READ             4096
 #define SUPERBLOCK_MAGIC            1080
