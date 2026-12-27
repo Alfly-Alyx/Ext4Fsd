@@ -1667,6 +1667,130 @@ Ext2SearchMcbWithoutLock(
     return TmpMcb;
 }
 
+/* Get the Mcb which holds the inode of a file with several names, if it's cached.
+   Vcb->McbLock must be acquired. */
+PEXT2_MCB
+Ext2SearchInodeHolder (
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Ino
+)
+{
+    PLIST_ENTRY     List;
+    PEXT2_MCB       Mcb;
+
+    for (List = Vcb->McbList.Flink; List != &Vcb->McbList; List = List->Flink) {
+        Mcb = CONTAINING_RECORD(List, EXT2_MCB, Link);
+        if (Mcb->Inode.i_ino == Ino && S_ISREG(Mcb->Inode.i_mode) &&
+            Mcb->Inode.i_nlink > 1 && !IsMcbHardLink(Mcb) && !IsFileDeleted(Mcb)) {
+            return Mcb;
+        }
+    }
+
+    return NULL;
+}
+
+/* Replace Old by New in the children of it's parent */
+static VOID
+Ext2ReplaceChild (
+    PEXT2_MCB   Parent,
+    PEXT2_MCB   Old,
+    PEXT2_MCB   New
+)
+{
+    PEXT2_MCB  *Link = &Parent->Child;
+
+    while (*Link && *Link != Old) {
+        Link = &(*Link)->Next;
+    }
+    if (*Link) {
+        *Link = New;
+    }
+}
+
+/*
+ * Get the Mcb which is to be given to Ext2DeleteFile to delete the name of Mcb.
+ *
+ * It's Mcb itself, unless it holds the inode for other cached names: it then
+ * takes the place of one of them and lives on, and this one gets the name to be
+ * deleted. The returned Mcb is referred, the caller must dereference it.
+ */
+PEXT2_MCB
+Ext2GetNameToDelete (
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb
+)
+{
+    PEXT2_MCB       Other = NULL, Parent, Next;
+    PLIST_ENTRY     List;
+    UNICODE_STRING  Name;
+    struct dentry  *de;
+    ULONG           Hidden, Tree;
+
+    ExAcquireResourceExclusiveLite(&Vcb->McbLock, TRUE);
+
+    if (S_ISREG(Mcb->Inode.i_mode) && !IsMcbHardLink(Mcb) &&
+        !IsFileDeleted(Mcb) && Mcb->Parent && Mcb->de) {
+
+        for (List = Vcb->McbList.Flink; List != &Vcb->McbList; List = List->Flink) {
+            Other = CONTAINING_RECORD(List, EXT2_MCB, Link);
+            if (IsMcbHardLink(Other) && Other->Target == Mcb &&
+                !IsFileDeleted(Other) && Other->Parent && Other->de) {
+                break;
+            }
+            Other = NULL;
+        }
+    }
+
+    if (Other) {
+
+        /* position in the tree, the order of the children doesn't matter */
+        Parent = Mcb->Parent;
+        if (Parent != Other->Parent) {
+            Ext2ReplaceChild(Parent, Mcb, Other);
+            Ext2ReplaceChild(Other->Parent, Other, Mcb);
+            Next = Mcb->Next;
+            Mcb->Next = Other->Next;
+            Other->Next = Next;
+            Mcb->Parent = Other->Parent;
+            Other->Parent = Parent;
+        }
+
+        Name = Mcb->ShortName;
+        Mcb->ShortName = Other->ShortName;
+        Other->ShortName = Name;
+
+        Name = Mcb->FullName;
+        Mcb->FullName = Other->FullName;
+        Other->FullName = Name;
+
+        de = Mcb->de;
+        Mcb->de = Other->de;
+        Other->de = de;
+        Mcb->de->d_inode = &Mcb->Inode;
+        Other->de->d_inode = &Other->Inode;
+
+        /* these ones depend on the name */
+        Hidden = Mcb->FileAttr & FILE_ATTRIBUTE_HIDDEN;
+        Mcb->FileAttr = (Mcb->FileAttr & ~FILE_ATTRIBUTE_HIDDEN) |
+                        (Other->FileAttr & FILE_ATTRIBUTE_HIDDEN);
+        Other->FileAttr = (Other->FileAttr & ~FILE_ATTRIBUTE_HIDDEN) | Hidden;
+
+        Tree = Mcb->Flags & MCB_ENTRY_TREE;
+        Mcb->Flags = (Mcb->Flags & ~MCB_ENTRY_TREE) | (Other->Flags & MCB_ENTRY_TREE);
+        Other->Flags = (Other->Flags & ~MCB_ENTRY_TREE) | Tree;
+
+        /* symlinks to the deleted name now lead to the other one */
+        InterlockedIncrement(&Vcb->LinkGeneration);
+
+        Mcb = Other;
+    }
+
+    Ext2ReferMcb(Mcb);
+    ExReleaseResourceLite(&Vcb->McbLock);
+
+    return Mcb;
+}
+
 VOID
 Ext2InsertMcb (
     PEXT2_VCB Vcb,
