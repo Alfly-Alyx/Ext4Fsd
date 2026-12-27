@@ -2073,16 +2073,14 @@ Ext2SetParentEntry (
     IN ULONG               OldParent,
     IN ULONG               NewParent )
 {
+    struct inode            *dir = Dcb->Inode;
+    struct buffer_head      *bh = NULL;
+    struct ext3_dir_entry_2 *self;
+    struct ext3_dir_entry_2 *parent;
+    int                     rc = 0;
+
     NTSTATUS                Status = STATUS_UNSUCCESSFUL;
-
-    PEXT2_DIR_ENTRY2        pSelf   = NULL;
-    PEXT2_DIR_ENTRY2        pParent = NULL;
-
-    ULONG                   dwBytes = 0;
-
     BOOLEAN                 MainResourceAcquired = FALSE;
-
-    ULONG                   Offset = 0;
 
     if (!IsDirectory(Dcb)) {
         return STATUS_NOT_A_DIRECTORY;
@@ -2099,66 +2097,49 @@ Ext2SetParentEntry (
 
         Ext2ReferXcb(&Dcb->ReferenceCount);
 
-        pSelf = (PEXT2_DIR_ENTRY2)
-                Ext2AllocatePool(
-                    PagedPool,
-                    EXT2_DIR_REC_LEN(1) + EXT2_DIR_REC_LEN(2),
-                    EXT2_DENTRY_MAGIC
-                );
-        if (!pSelf) {
-            DEBUG(DL_ERR, ( "Ex2SetParentEntry: failed to allocate pSelf.\n"));
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            __leave;
-        }
-
-        dwBytes = 0;
-
-        //
-        // Reading the DCB contents
-        //
-
-        Status = Ext2ReadInode(
-                     IrpContext,
-                     Vcb,
-                     Dcb->Mcb,
-                     (ULONGLONG)Offset,
-                     (PVOID)pSelf,
-                     EXT2_DIR_REC_LEN(1) + EXT2_DIR_REC_LEN(2),
-                     FALSE,
-                     &dwBytes );
-
-        if (!NT_SUCCESS(Status)) {
+        bh = ext3_bread(IrpContext, dir, 0, &rc);
+        if (!bh) {
             DEBUG(DL_ERR, ( "Ext2SetParentEntry: failed to read directory.\n"));
+            Status = rc ? Ext2WinntError(rc) : STATUS_UNSUCCESSFUL;
             __leave;
         }
 
-        ASSERT(dwBytes == EXT2_DIR_REC_LEN(1) + EXT2_DIR_REC_LEN(2));
+        self = (struct ext3_dir_entry_2 *)bh->b_data;
+        if (self->name_len != 1 || self->name[0] != '.' ||
+            ext3_rec_len_from_disk(self->rec_len) != EXT3_DIR_REC_LEN(1)) {
+            DbgBreak();
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            __leave;
+        }
 
-        pParent = (PEXT2_DIR_ENTRY2)((PUCHAR)pSelf + pSelf->rec_len);
+        parent = (struct ext3_dir_entry_2 *)(bh->b_data + EXT3_DIR_REC_LEN(1));
+        if (parent->name_len != 2 || parent->name[0] != '.' ||
+            parent->name[1] != '.') {
+            DbgBreak();
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            __leave;
+        }
 
-        if (pSelf->name_len == 1 && pSelf->name[0] == '.' &&
-                pParent->name_len == 2 && pParent->name[0] == '.' &&
-                pParent->name[1] == '.') {
-
-            if (pParent->inode != OldParent) {
-                DbgBreak();
-            }
-            pParent->inode = NewParent;
-
-            Status = Ext2WriteInode(
-                         IrpContext,
-                         Vcb,
-                         Dcb->Mcb,
-                         (ULONGLONG)Offset,
-                         pSelf,
-                         dwBytes,
-                         FALSE,
-                         &dwBytes );
-        } else {
+        if (le32_to_cpu(parent->inode) != OldParent) {
             DbgBreak();
         }
+        parent->inode = cpu_to_le32(NewParent);
+
+        /* the first block of an indexed directory is the root of the index */
+        if (is_dx(dir)) {
+            ext4_dx_csum_set(dir, (struct ext4_dir_entry *)bh->b_data);
+        } else {
+            ext4_dirent_csum_set(dir, (struct ext4_dir_entry *)bh->b_data);
+        }
+        mark_buffer_dirty(bh);
+
+        Status = STATUS_SUCCESS;
 
     } __finally {
+
+        if (bh) {
+            brelse(bh);
+        }
 
         if (Ext2DerefXcb(&Dcb->ReferenceCount) == 0) {
             DEBUG(DL_ERR, ( "Ext2SetParentEntry: Dcb reference goes to ZERO.\n"));
@@ -2166,10 +2147,6 @@ Ext2SetParentEntry (
 
         if (MainResourceAcquired)    {
             ExReleaseResourceLite(&Dcb->MainResource);
-        }
-
-        if (pSelf) {
-            Ext2FreePool(pSelf, EXT2_DENTRY_MAGIC);
         }
     }
 

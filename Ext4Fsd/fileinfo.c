@@ -1383,6 +1383,7 @@ Ext2SetRenameInfo(
     BOOLEAN                 bFcbLockAcquired = FALSE;
 
     PFILE_RENAME_INFORMATION    FRI;
+    __u16                   LinkCount;
 
     if (Ccb->SymLink) {
         Mcb = Ccb->SymLink;
@@ -1549,6 +1550,7 @@ Ext2SetRenameInfo(
     }
 
     /* remove directory entry of old name */
+    LinkCount = Mcb->Inode.i_nlink;
     Status = Ext2RemoveEntry(IrpContext, Vcb, ParentDcb, Mcb);
     if (!NT_SUCCESS(Status)) {
         DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to remove entry %wZ with status %xh.\n",
@@ -1568,6 +1570,12 @@ Ext2SetRenameInfo(
 
     /* correct the inode number in ..  entry, but not in the target of a link */
     if (S_ISDIR(Mcb->Inode.i_mode)) {
+        /* the count of a directory isn't decreased below 2 when it's old name
+           is removed, but the new name increased it */
+        if (Mcb->Inode.i_nlink != LinkCount) {
+            Mcb->Inode.i_nlink = LinkCount;
+            Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
+        }
         Status = Ext2SetParentEntry(
                      IrpContext, Vcb, Fcb,
                      ParentMcb->Inode.i_ino,
@@ -2046,9 +2054,8 @@ Ext2DeleteFile(
                     __leave;
                 }
             } else {
-                if (Mcb->Inode.i_nlink >= 2) {
-                    __leave;
-                }
+                /* the directory is empty and lost its only name. The link count
+                   is still 2 here, since ext3_dec_count never goes below */
             }
 
             if (S_ISLNK(Mcb->Inode.i_mode)) {
