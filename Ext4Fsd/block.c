@@ -405,9 +405,15 @@ Ext2ReadWriteBlocks(
             Status = KeWaitForSingleObject( &(pContext->Event),
                                    Executive, KernelMode, FALSE, &Timeout );
             if (Status == STATUS_TIMEOUT) {
-                /* Device likely removed — unblock and report error */
-                MasterIrp->IoStatus.Status = STATUS_IO_TIMEOUT;
-                MasterIrp->IoStatus.Information = 0;
+                /* The disk driver still uses pContext, the irps and the
+                   buffer: they can't be released before it is done. The
+                   associated irps free themselves at completion, so only
+                   MasterIrp can be cancelled safely. */
+                if (NULL == Chain->Next && 0 == Chain->Offset) {
+                    IoCancelIrp(MasterIrp);
+                }
+                KeWaitForSingleObject( &(pContext->Event),
+                                       Executive, KernelMode, FALSE, NULL );
             }
             KeClearEvent( &(pContext->Event) );
         } else {
