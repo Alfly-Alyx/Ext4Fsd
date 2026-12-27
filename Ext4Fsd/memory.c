@@ -3607,6 +3607,9 @@ Ext2FlusherThread(
         if (IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP))
             break;
 
+        if (!Busy) {
+            Ext2TrimReadSetting();
+        }
         Busy = FALSE;
 
         FsRtlEnterFileSystem();

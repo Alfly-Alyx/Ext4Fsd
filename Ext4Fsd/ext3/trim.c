@@ -59,9 +59,10 @@ typedef struct _EXT2_TRIM_REQUEST {
 
 /* FUNCTIONS ***************************************************************/
 
-/* Same setting as for NTFS: fsutil behavior set DisableDeleteNotify 1 */
-static BOOLEAN
-Ext2IsTrimDisabledByUser(VOID)
+/* Same setting as for NTFS: fsutil behavior set DisableDeleteNotify 1. It can
+   be changed at any time without a restart, so this is called regularly. */
+VOID
+Ext2TrimReadSetting(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE    QueryTable[2];
     ULONG                       Disabled = 0;
@@ -76,10 +77,10 @@ Ext2IsTrimDisabledByUser(VOID)
 
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"FileSystem",
                                            QueryTable, NULL, NULL))) {
-        return FALSE;
+        Disabled = 0;
     }
 
-    return (Disabled != 0);
+    Ext2Global->TrimDisabled = (Disabled != 0);
 }
 
 /* Called when the volume is mounted: does the device want to know ? */
@@ -93,9 +94,7 @@ Ext2TrimSetup(IN PEXT2_VCB Vcb)
 
     Vcb->TrimEnabled = Vcb->TrimFailed = FALSE;
 
-    if (Ext2IsTrimDisabledByUser()) {
-        return;
-    }
+    Ext2TrimReadSetting();
 
     RtlZeroMemory(&Query, sizeof(Query));
     RtlZeroMemory(&Trim, sizeof(Trim));
@@ -187,7 +186,7 @@ Ext2TrimFreed(IN PEXT2_VCB Vcb)
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Journal.Lock));
 
-    if (!Vcb->TrimEnabled || Vcb->TrimFailed ||
+    if (!Vcb->TrimEnabled || Vcb->TrimFailed || Ext2Global->TrimDisabled ||
         Vcb->Journal.FreedBlocks == 0 || IsVcbReadOnly(Vcb) ||
         IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
         return;
@@ -431,7 +430,7 @@ Ext2TrimCheckVolume(IN PEXT2_VCB Vcb)
     if (IsVcbReadOnly(Vcb)) {
         return STATUS_MEDIA_WRITE_PROTECTED;
     }
-    if (!Vcb->TrimEnabled || Vcb->TrimFailed) {
+    if (!Vcb->TrimEnabled || Vcb->TrimFailed || Ext2Global->TrimDisabled) {
         return STATUS_NOT_SUPPORTED;
     }
 
@@ -520,6 +519,8 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_INSUFFICIENT_RESOURCES;
             __leave;
         }
+
+        Ext2TrimReadSetting();
 
         for (i = 0; i < EXT2_TRIM_MAX_GROUPS; i++) {
 
