@@ -8,3 +8,10 @@ LangString UNINSTALL_QUESTION ${LANG_ENGLISH} "This will uninstall ${PROJECTNAME
 ; names of shortcuts in the start menu
 LangString LINK_UNINSTALL ${LANG_ENGLISH} "Uninstall Ext2Fsd"
 LangString LINK_NOTES ${LANG_ENGLISH} "Release notes"
+; names of the components, and messages about VolFormat
+LangString SECTION_DRIVER ${LANG_ENGLISH} "Driver"
+LangString SECTION_VOLFORMAT ${LANG_ENGLISH} "VolFormat (format drives)"
+LangString VOLFORMAT_DOWNLOAD ${LANG_ENGLISH} "Downloading VolFormat..."
+LangString VOLFORMAT_FAILED ${LANG_ENGLISH} "VolFormat was not installed ($0)."
+; right-click menu of the drives in the Explorer
+LangString MENU_CHECK ${LANG_ENGLISH} "Check and repair (ext2, ext3, ext4)..."

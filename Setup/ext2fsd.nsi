@@ -127,7 +127,7 @@ Function .onInit
     endif:
 FunctionEnd
 
-Section "Driver"
+Section "$(SECTION_DRIVER)"
 SectionIn RO
 SetShellVarContext all
 ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
@@ -209,7 +209,7 @@ else32:
 endif32:
 
 ; add an entry to the right-click menu of the drives in the Explorer.
-WriteRegStr HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check" "" "Check and repair (ext2, ext3, ext4)..."
+WriteRegStr HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check" "" "$(MENU_CHECK)"
 WriteRegStr HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check" "Icon" "$INSTDIR\Ext2Mgr.exe"
 WriteRegStr HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check\command" "" '"$INSTDIR\Ext2Mgr.exe" /check %1'
 
@@ -240,7 +240,7 @@ SectionEnd
 
 ; a separate program that formats drives with any installed filesystem. The
 ; driver works without it, so a failed download is not an error.
-Section "VolFormat (adds a format command to drives in the Explorer)"
+Section "$(SECTION_VOLFORMAT)"
 IfFileExists $WINDIR\SysWOW64\*.* 0 view32
     SetRegView 64
 view32:
@@ -249,7 +249,7 @@ ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\VolForma
 SetRegView 32
 StrCmp $0 "" 0 register
 
-DetailPrint "Downloading VolFormat..."
+DetailPrint "$(VOLFORMAT_DOWNLOAD)"
 SetOutPath $INSTDIR
 File "volformat.ps1"
 nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile \
@@ -260,7 +260,7 @@ Pop $0
 Delete "$INSTDIR\volformat.ps1"
 Delete "$INSTDIR\VolFormat-setup.exe"
 StrCmp $0 "0" register
-    DetailPrint "VolFormat was not installed ($0)."
+    DetailPrint "$(VOLFORMAT_FAILED)"
     Goto done
 
 register:

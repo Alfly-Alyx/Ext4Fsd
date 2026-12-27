@@ -21,7 +21,7 @@ try {
     }
     $Hash = [BitConverter]::ToString($Bytes) -replace '-', ''
     if ($Hash -ne $Sha256) {
-        throw "Wrong SHA-256: $Hash"
+        throw "SHA-256: $Hash"
     }
 
     $Process = Start-Process -FilePath $Path -ArgumentList '/S' -Wait -PassThru

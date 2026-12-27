@@ -5,3 +5,10 @@ LangString UNINSTALL_QUESTION ${LANG_FRENCH} "${PROJECTNAME} va être désinstal
 ; names of shortcuts in the start menu
 LangString LINK_UNINSTALL ${LANG_FRENCH} "Désinstaller Ext2Fsd"
 LangString LINK_NOTES ${LANG_FRENCH} "Notes de version"
+; names of the components, and messages about VolFormat
+LangString SECTION_DRIVER ${LANG_FRENCH} "Pilote"
+LangString SECTION_VOLFORMAT ${LANG_FRENCH} "VolFormat (formatage)"
+LangString VOLFORMAT_DOWNLOAD ${LANG_FRENCH} "Téléchargement de VolFormat..."
+LangString VOLFORMAT_FAILED ${LANG_FRENCH} "VolFormat n’a pas été installé ($0)."
+; right-click menu of the drives in the Explorer
+LangString MENU_CHECK ${LANG_FRENCH} "Vérifier et réparer (ext2, ext3, ext4)..."
