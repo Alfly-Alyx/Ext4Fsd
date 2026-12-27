@@ -16,6 +16,7 @@
 #pragma alloc_text(PAGE, Ext2QueryEa)
 #pragma alloc_text(PAGE, Ext2SetEa)
 #pragma alloc_text(PAGE, Ext2IsEaNameValid)
+#pragma alloc_text(PAGE, Ext2IsXattrVisible)
 #endif
 
 // Ea iterator
@@ -51,17 +52,21 @@ static int Ext2IterateAllEa(struct ext4_xattr_ref *xattr_ref, struct ext4_xattr_
 	if (!is_last && !pEaIterator->ReturnSingleEntry)
 		EaEntrySize = ALIGN_UP(EaEntrySize, ULONG);
 
+	if (!Ext2IsXattrVisible(item))
+		return EXT4_XATTR_ITERATE_CONT;
+
 	// Start iteration from index specified
 	if (pEaIterator->EaIndexCounter < pEaIterator->EaIndex) {
 		pEaIterator->EaIndexCounter++;
 		return EXT4_XATTR_ITERATE_CONT;
 	}
-	pEaIterator->EaIndexCounter++;
 
+	// An entry that doesn't fit is returned by the next query
 	if (EaEntrySize > pEaIterator->RemainingUserBufferLength) {
 		pEaIterator->OverFlow = TRUE;
 		return EXT4_XATTR_ITERATE_STOP;
 	}
+	pEaIterator->EaIndexCounter++;
 	pEaIterator->FullEa->NextEntryOffset = 0;
 	pEaIterator->FullEa->Flags = 0;
 	pEaIterator->FullEa->EaNameLength = (UCHAR)item->name_len;
@@ -333,9 +338,6 @@ Ext2QueryEa (
 
 			RemainingUserBufferLength = EaIterator.RemainingUserBufferLength;
 
-			if (Ccb->EaIndex < EaIterator.EaIndexCounter)
-				Ccb->EaIndex = EaIterator.EaIndexCounter;
-
 			Status = STATUS_SUCCESS;
 
 			if (EaIterator.OverFlow) {
@@ -343,7 +345,13 @@ Ext2QueryEa (
 					Status = STATUS_BUFFER_TOO_SMALL;
 				else
 					Status = STATUS_BUFFER_OVERFLOW;
+			} else if (RemainingUserBufferLength == UserBufferLength) {
+				Status = (Ccb->EaIndex > 1) ?
+					STATUS_NO_MORE_EAS : STATUS_NO_EAS_ON_FILE;
 			}
+
+			if (Ccb->EaIndex < EaIterator.EaIndexCounter)
+				Ccb->EaIndex = EaIterator.EaIndexCounter;
 
 		}
 	}
@@ -430,6 +438,28 @@ Ext2IsEaNameValid(
 	}
 
 	return TRUE;
+}
+
+//
+// Only the attributes of the "user" namespace are extended attributes for
+// Windows. The others (POSIX ACLs, which have an empty name, SELinux labels,
+// capabilities...) only make sense on Linux, and a copy to NTFS or FAT fails
+// if it gets an attribute whose name is not valid there.
+//
+BOOLEAN
+Ext2IsXattrVisible(
+	IN struct ext4_xattr_item *item
+)
+{
+	OEM_STRING Name;
+
+	if (item->name_index != EXT4_XATTR_INDEX_USER)
+		return FALSE;
+
+	Name.MaximumLength = Name.Length = (USHORT)item->name_len;
+	Name.Buffer = item->name;
+
+	return Ext2IsEaNameValid(Name);
 }
 
 NTSTATUS
