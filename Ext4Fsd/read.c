@@ -345,7 +345,7 @@ Ext2ReadInode (
 
 
         /* handle fast symlinks */
-        if (S_ISLNK(Mcb->Inode.i_mode) && 0 == Mcb->Inode.i_blocks) {
+        if (Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
 
             PUCHAR Data = (PUCHAR) (&Mcb->Inode.i_block[0]);
             if (!Buffer) {

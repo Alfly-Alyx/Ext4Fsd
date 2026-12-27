@@ -337,6 +337,7 @@ Ext2AllocateCcb (ULONG Flags, PEXT2_MCB SymLink)
     if (SymLink) {
         ASSERT(SymLink->Refercount > 0);
         Ext2ReferMcb(SymLink);
+        InterlockedIncrement(&SymLink->LinkHandles);
         DEBUG(DL_INF, ( "ExtAllocateCcb: Ccb SymLink: %wZ.\n",
                         &Ccb->SymLink->FullName));
     }
@@ -362,7 +363,8 @@ Ext2FreeCcb (IN PEXT2_VCB Vcb, IN PEXT2_CCB Ccb)
     if (Ccb->SymLink) {
         DEBUG(DL_INF, ( "Ext2FreeCcb: Ccb SymLink: %wZ.\n",
                         &Ccb->SymLink->FullName));
-        if (IsFileDeleted(Ccb->SymLink->Target)) {
+        InterlockedDecrement(&Ccb->SymLink->LinkHandles);
+        if (IsFileDeleted(Ccb->SymLink) || IsLinkInvalid(Ccb->SymLink)) {
             Ext2UnlinkMcb(Vcb, Ccb->SymLink);
             Ext2DerefMcb(Ccb->SymLink);
             Ext2LinkHeadMcb(Vcb, Ccb->SymLink);
@@ -1807,9 +1809,8 @@ Ext2CleanupAllMcbs(PEXT2_VCB Vcb)
         while (Mcb = Ext2FirstUnusedMcb(Vcb, TRUE, Vcb->NumOfMcb)) {
             while (Mcb) {
                 PEXT2_MCB Next = Mcb->Next;
-                if (IsMcbSymLink(Mcb)) {
-                    Mcb->Target = NULL;
-                }
+                /* it also releases the target of a symlink, which is
+                   collected by the next pass then */
                 Ext2FreeMcb(Vcb, Mcb);
                 Mcb = Next;
             }

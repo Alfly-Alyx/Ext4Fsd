@@ -438,9 +438,9 @@ Ext2FastIoQueryStandardInfo (
             */
 
             Buffer->NumberOfLinks = Fcb->Inode->i_nlink;
-            Buffer->DeletePending = IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING);
+            Buffer->DeletePending = IsDeletePending(Fcb, (PEXT2_CCB)FileObject->FsContext2);
 
-            if (IsDirectory(Fcb)) {
+            if (IsDirectory(Fcb) || IsInodeSymLink(Fcb->Inode)) {
                 Buffer->Directory = IsDirectory(Fcb);
                 Buffer->AllocationSize.QuadPart = 0;
                 Buffer->EndOfFile.QuadPart = 0;
@@ -955,7 +955,7 @@ Ext2FastIoQueryNetworkOpenInfo (
             FcbResourceAcquired = TRUE;
         }
 
-        if (IsDirectory(Fcb)) {
+        if (IsDirectory(Fcb) || IsInodeSymLink(Fcb->Inode)) {
             PFNOI->AllocationSize.QuadPart = 0;
             PFNOI->EndOfFile.QuadPart = 0;
         } else {

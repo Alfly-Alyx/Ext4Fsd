@@ -61,6 +61,19 @@ Ext2IsNameValid(PUNICODE_STRING FileName)
     return TRUE;
 }
 
+/* Is the target path stored in the inode itself ? The block of the extended
+   attributes is counted in i_blocks, but it doesn't hold the path. */
+BOOLEAN
+Ext2IsFastSymlink (
+    IN PEXT2_VCB            Vcb,
+    IN struct inode        *Inode
+)
+{
+    ULONG   EaSectors = Inode->i_file_acl ? (BLOCK_SIZE >> 9) : 0;
+
+    return S_ISLNK(Inode->i_mode) && Inode->i_blocks <= EaSectors;
+}
+
 NTSTATUS
 Ext2FollowLink (
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -85,43 +98,56 @@ Ext2FollowLink (
         RtlZeroMemory(&UniName, sizeof(UNICODE_STRING));
         RtlZeroMemory(&OemName, sizeof(OEM_STRING));
 
+        /* forget the previous target */
+        if (IsMcbSymLink(Mcb)) {
+            Target = Mcb->Target;
+            ClearLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK);
+            Mcb->Target = NULL;
+            if (Target) {
+                Ext2DerefMcb(Target);
+                Target = NULL;
+            }
+        }
+        SetLongFlag(Mcb->Flags, MCB_TYPE_SPECIAL);
+        ClearFlag(Mcb->FileAttr, FILE_ATTRIBUTE_DIRECTORY);
+        Mcb->LinkGeneration = Vcb->LinkGeneration;
+
         /* exit if we jump into a possible symlink forever loop */
         if ((Linkdep + 1) > EXT2_MAX_NESTED_LINKS ||
             IoGetRemainingStackSize() < 1024) {
             __leave;
         }
 
-        /* read the symlink target path */
-        if (!Mcb->Inode.i_blocks) {
+        /* the path can't be longer than one block, the inode is corrupted
+           otherwise */
+        if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
+            Mcb->Inode.i_size >= USHRT_MAX) {
+            __leave;
+        }
 
-            OemName.Buffer = (PUCHAR) (&Mcb->Inode.i_block[0]);
-            OemName.Length = (USHORT)Mcb->Inode.i_size;
-            OemName.MaximumLength = OemName.Length + 1;
+        /* read the symlink target path. It's always copied, the slashes must
+           not be converted in the inode, which could be written to disk */
+        OemName.Length = (USHORT)Mcb->Inode.i_size;
+        OemName.MaximumLength = OemName.Length + 1;
+        OemName.Buffer = Ext2AllocatePool(PagedPool,
+                                          OemName.MaximumLength,
+                                          'NL2E');
+        if (OemName.Buffer == NULL) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            __leave;
+        }
+        bOemBuffer = TRUE;
+        RtlZeroMemory(OemName.Buffer, OemName.MaximumLength);
 
-        } else {
-
-            OemName.Length = (USHORT)Mcb->Inode.i_size;
-            OemName.MaximumLength = OemName.Length + 1;
-            OemName.Buffer = Ext2AllocatePool(PagedPool,
-                                              OemName.MaximumLength,
-                                              'NL2E');
-            if (OemName.Buffer == NULL) {
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-                __leave;
-            }
-            bOemBuffer = TRUE;
-            RtlZeroMemory(OemName.Buffer, OemName.MaximumLength);
-
-            Status = Ext2ReadSymlink(
-                         IrpContext,
-                         Vcb,
-                         Mcb,
-                         OemName.Buffer,
-                         (ULONG)(Mcb->Inode.i_size),
-                         NULL);
-            if (!NT_SUCCESS(Status)) {
-                __leave;
-            }
+        Status = Ext2ReadSymlink(
+                     IrpContext,
+                     Vcb,
+                     Mcb,
+                     OemName.Buffer,
+                     (ULONG)(Mcb->Inode.i_size),
+                     NULL);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
         }
 
         /* convert Linux slash to Windows backslash */
@@ -186,7 +212,7 @@ Ext2FollowLink (
             Ext2ReferMcb(Target->Target);
             Mcb->Target = Target->Target;
             Ext2DerefMcb(Target);
-            ASSERT(!IsMcbSymLink(Target->Target));
+            ASSERT(!IsMcbSymLink(Mcb->Target));
             SetLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK);
             ClearLongFlag(Mcb->Flags, MCB_TYPE_SPECIAL);
             ASSERT(Mcb->Target->Refercount > 0);
@@ -216,6 +242,39 @@ Ext2FollowLink (
     }
 
     return Status;
+}
+
+/* Search again the target of a cached symlink if it isn't known, or if it
+   could have changed since. Vcb->McbLock must be acquired exclusively. */
+static VOID
+Ext2RefreshLink (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Linkdep
+)
+{
+    if (IsMcbSymLink(Mcb)) {
+
+        if (Mcb->LinkGeneration == Vcb->LinkGeneration && !IsLinkInvalid(Mcb)) {
+            return;
+        }
+
+        /* the target can't be changed while somebody else is using it. Besides
+           our own reference, only an idle Fcb is allowed, and the handles which
+           followed the link: they already have the Fcb of the target, and can
+           stay long after they were closed */
+        if (Mcb->Fcb && Mcb->Fcb->ReferenceCount) {
+            return;
+        }
+        if (Mcb->Refercount > (ULONG)(Mcb->Fcb ? 2 : 1) + Mcb->LinkHandles) {
+            return;
+        }
+    }
+
+    if (Mcb->Parent) {
+        Ext2FollowLink(IrpContext, Vcb, Mcb->Parent, Mcb, Linkdep);
+    }
 }
 
 BOOLEAN
@@ -397,16 +456,8 @@ Ext2LookupFile (
                     Status = STATUS_SUCCESS;
                     Parent = Mcb;
 
-                    if (IsMcbSymLink(Mcb) && IsFileDeleted(Mcb->Target) &&
-                        Mcb->Refercount == 1) {
-
-                        ASSERT(Mcb->Target);
-                        ASSERT(Mcb->Target->Refercount > 0);
-                        Ext2DerefMcb(Mcb->Target);
-                        Mcb->Target = NULL;
-                        ClearLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK);
-                        SetLongFlag(Mcb->Flags, MCB_TYPE_SPECIAL);
-                        Mcb->FileAttr = FILE_ATTRIBUTE_NORMAL;
+                    if (S_ISLNK(Mcb->Inode.i_mode) && !bNotFollow) {
+                        Ext2RefreshLink(IrpContext, Vcb, Mcb, Linkdep+1);
                     }
 
                 } else {
@@ -1343,12 +1394,14 @@ Openit:
             ASSERT(Mcb->Refercount > 0);
 
             /* refer it's target if it's a symlink, so both refered */
-            if (IsMcbSymLink(Mcb)) {
+            if (OpenReparsePoint && IsInodeSymLink(&Mcb->Inode)) {
 
-                if (OpenReparsePoint) {
-                    /* set Ccb flag */
-                    CcbFlags = CCB_OPEN_REPARSE_POINT;
-                } else if (IsFileDeleted(Mcb->Target)) {
+                /* set Ccb flag, the target may not exist */
+                CcbFlags = CCB_OPEN_REPARSE_POINT;
+
+            } else if (IsMcbSymLink(Mcb)) {
+
+                if (IsFileDeleted(Mcb->Target)) {
                     DbgBreak();
                     SetLongFlag(Mcb->Flags, MCB_TYPE_SPECIAL);
                     ClearLongFlag(Mcb->Flags, MCB_TYPE_SYMLINK);
@@ -1626,10 +1679,9 @@ Openit:
             if (DeleteOnClose)
                 SetLongFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
 
-            if (SymLink)
-                Ccb->filp.f_dentry = SymLink->de;
-            else
-                Ccb->filp.f_dentry = Fcb->Mcb->de;
+            /* always the directory which is read, never the link to it: an
+               indexed directory was listed as empty through a symlink */
+            Ccb->filp.f_dentry = Fcb->Mcb->de;
 
             Ccb->filp.f_version = Fcb->Mcb->Inode.i_version;
             Ext2ReferXcb(&Fcb->OpenHandleCount);
@@ -1696,12 +1748,6 @@ Openit:
 
                     if (IsDirectory(Fcb)) {
                         Status = STATUS_FILE_IS_A_DIRECTORY;
-                        __leave;
-                    }
-
-                    if (SymLink != NULL) {
-                        DbgBreak();
-                        Status = STATUS_INVALID_PARAMETER;
                         __leave;
                     }
 
@@ -2161,6 +2207,11 @@ Ext2SupersedeOrOverWriteFile(
 {
     LARGE_INTEGER   CurrentTime;
     LARGE_INTEGER   Size;
+
+    /* the link itself was opened, there is no data to overwrite */
+    if (IsInodeSymLink(Fcb->Inode)) {
+        return STATUS_ACCESS_DENIED;
+    }
 
     KeQuerySystemTime(&CurrentTime);
 

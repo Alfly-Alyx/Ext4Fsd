@@ -1429,8 +1429,10 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
+        /* the path can't be longer than one block */
         OemNameLength = (ULONG)Mcb->Inode.i_size;
-        if (OemNameLength > USHRT_MAX) {
+        if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
+            Mcb->Inode.i_size >= USHRT_MAX) {
             Status = STATUS_INVALID_PARAMETER;
             __leave;
         }
@@ -1451,6 +1453,9 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
                                  OemNameLength,
                                  &BytesRead
                                 );
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
         OemName.Buffer[OemName.Length] = '\0';
         for (i = 0;i < OemName.Length;i++) {
             if (OemName.Buffer[i] == '/') {
@@ -1518,7 +1523,7 @@ Ext2WriteSymlink (
     if (Size >= EXT2_LINKLEN_IN_INODE) {
 
         /* initialize inode i_block[] */
-        if (0 == Mcb->Inode.i_blocks) {
+        if (0 == Mcb->Inode.i_blocks || Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
             memset(Data, 0, EXT2_LINKLEN_IN_INODE);
             ClearFlag(Mcb->Inode.i_flags, EXT4_EXTENTS_FL);
             Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
@@ -1679,8 +1684,8 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             ULONG group = (Mcb->Inode.i_ino - 1) / INODES_PER_GROUP;
             Ext2UpdateGroupDirStat(IrpContext, Vcb, group);
 
-            /* drop extra reference for dir inode */
-            ext3_dec_count(&Mcb->Inode);
+            /* only the name is left, the reference of '.' is dropped */
+            Mcb->Inode.i_nlink = 1;
         }
 
         /* overwrite inode mode as type SYMLINK */
@@ -1692,6 +1697,7 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
         if (NT_SUCCESS(Status)) {
             Ext2SetFileType(IrpContext, Vcb, ParentDcb, Mcb,
                             S_IFLNK | S_IRWXUGO);
+            InterlockedIncrement(&Vcb->LinkGeneration);
         }
 
     } __finally {
@@ -1747,7 +1753,7 @@ Ext2TruncateSymlink(
     ULONG    len = (ULONG)Mcb->Inode.i_size;
     LARGE_INTEGER NewSize;
     
-    if (len < EXT2_LINKLEN_IN_INODE && !Mcb->Inode.i_blocks) {
+    if (len < EXT2_LINKLEN_IN_INODE && Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
 
         RtlZeroMemory(data + Size, EXT2_LINKLEN_IN_INODE - Size);
         Mcb->Inode.i_size = Size;

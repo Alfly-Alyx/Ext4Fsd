@@ -121,8 +121,14 @@ Ext2ProcessEntry(
 
     Mcb = Ext2SearchMcb(Vcb, Dcb->Mcb, pName);
     if (NULL != Mcb) {
-        if (S_ISLNK(Mcb->Inode.i_mode) && NULL == Mcb->Target) {
-            Ext2FollowLink( IrpContext, Vcb, Dcb->Mcb, Mcb, 0);
+        if (S_ISLNK(Mcb->Inode.i_mode)) {
+            /* check it's target again */
+            PEXT2_MCB Link = NULL;
+            if (NT_SUCCESS(Ext2LookupFile(IrpContext, Vcb, pName,
+                                          Dcb->Mcb, &Link, 0))) {
+                Ext2DerefMcb(Mcb);
+                Mcb = Link;
+            }
         }
 
     } else {
@@ -160,14 +166,10 @@ Ext2ProcessEntry(
             ASSERT(Target);
             ASSERT(!IsMcbSymLink(Target));
             if (IsMcbDirectory(Target)) {
-                FileSize = 0;
                 FileAttributes |= FILE_ATTRIBUTE_DIRECTORY;
-            } else {
-                FileSize = Target->Inode.i_size;
             }
             if (IsFileDeleted(Target)) {
                 ClearFlag(FileAttributes, FILE_ATTRIBUTE_DIRECTORY);
-                FileSize = 0;
             }
         } else {
             if (IsMcbDirectory(Mcb)) {
@@ -179,6 +181,8 @@ Ext2ProcessEntry(
 
         if (IsInodeSymLink(&Mcb->Inode)) {
             IsEntrySymlink = TRUE;
+            /* like NTFS: the size of the target isn't the one of the link */
+            FileSize = 0;
         }
 
     } else {
@@ -194,6 +198,7 @@ Ext2ProcessEntry(
         } else if (S_ISLNK(Inode.i_mode)) {
             FileAttributes = FILE_ATTRIBUTE_REPARSE_POINT;
             IsEntrySymlink = TRUE;
+            FileSize = 0;
         } else {
             FileAttributes = FILE_ATTRIBUTE_NORMAL;
         }
@@ -319,6 +324,11 @@ Ext2ProcessEntry(
         }
 
         FBI->FileAttributes = FileAttributes;
+        if (IsEntrySymlink) {
+            /* the tag returned by FindFirstFile. Without it, programs such as
+               rd /s, robocopy and Explorer take the link for a directory */
+            FBI->EaSize = IO_REPARSE_TAG_SYMLINK;
+        }
 
         FBI->FileNameLength = NameLength;
         if (InfoLength + NameLength > Length) {
@@ -327,9 +337,6 @@ Ext2ProcessEntry(
 
         if (FIB) {
             FIB->FileId.QuadPart = (LONGLONG)in;
-            if (IsEntrySymlink) {
-                FIB->EaSize = IO_REPARSE_TAG_SYMLINK;
-            }
             RtlCopyMemory(&FIB->FileName[0], &pName->Buffer[0], NameLength);
         } else {
             RtlCopyMemory(&FBI->FileName[0], &pName->Buffer[0], NameLength);

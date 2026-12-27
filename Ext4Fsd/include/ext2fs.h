@@ -652,6 +652,9 @@ typedef struct _EXT2_VCB {
     // Entry of Mcb Tree (Root Node)
     PEXT2_MCB                   McbTree;
 
+    // Changed when a rename or a new link can change what links lead to
+    LONG                        LinkGeneration;
+
     // Link list to Global
     LIST_ENTRY                  Next;
 
@@ -910,6 +913,12 @@ struct _EXT2_MCB {
     // reference count
     ULONG                           Refercount;
 
+    // Vcb->LinkGeneration when Target was searched
+    LONG                            LinkGeneration;
+
+    // Number of Ccb whose SymLink is this Mcb
+    LONG                            LinkHandles;
+
     // Extents zone
     LARGE_MCB                       Extents;
 
@@ -952,7 +961,12 @@ struct _EXT2_MCB {
 #define IsMcbDirectory(Mcb)     IsFlagOn((Mcb)->FileAttr, FILE_ATTRIBUTE_DIRECTORY)
 #define IsFileDeleted(Mcb)      IsFlagOn((Mcb)->Flags, MCB_FILE_DELETED)
 
-#define IsLinkInvalid(Mcb)      (IsMcbSymLink(Mcb) && IsFileDeleted(Mcb->Target))
+/* the target can be changed while a handle still refers to the link */
+__inline BOOLEAN IsLinkInvalid(PEXT2_MCB Mcb)
+{
+    PEXT2_MCB Target = Mcb->Target;
+    return IsMcbSymLink(Mcb) && (Target == NULL || IsFileDeleted(Target));
+}
 
 /*
  * routines for reference count management
@@ -1005,6 +1019,12 @@ typedef struct _EXT2_CCB {
 	ULONG           EaIndex;
 
 } EXT2_CCB, *PEXT2_CCB;
+
+/* A handle which followed a symlink shares the Fcb of the target, so the
+   deletion of the link is only recorded in its Ccb. */
+#define IsDeletePending(Fcb, Ccb) \
+    (((Ccb) && (Ccb)->SymLink) ? IsFlagOn((Ccb)->Flags, CCB_DELETE_ON_CLOSE) : \
+                                 IsFlagOn((Fcb)->Flags, FCB_DELETE_PENDING))
 
 //
 // Flags for CCB
@@ -1285,6 +1305,12 @@ Ext2NoOpRelease (IN PVOID Fcb);
 
 BOOLEAN
 Ext2IsNameValid(PUNICODE_STRING FileName);
+
+BOOLEAN
+Ext2IsFastSymlink (
+    IN PEXT2_VCB            Vcb,
+    IN struct inode        *Inode
+);
 
 NTSTATUS
 Ext2FollowLink (

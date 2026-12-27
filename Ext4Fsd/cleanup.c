@@ -17,6 +17,23 @@ extern PEXT2_GLOBAL Ext2Global;
 
 /* DEFINITIONS *************************************************************/
 
+static VOID
+Ext2DeleteAndNotify (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_FCB         Fcb,
+    IN PEXT2_MCB         Mcb
+)
+{
+    if (NT_SUCCESS(Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb))) {
+        Ext2NotifyReportChange( IrpContext, Vcb, Mcb,
+                                IsMcbDirectory(Mcb) ?
+                                FILE_NOTIFY_CHANGE_DIR_NAME :
+                                FILE_NOTIFY_CHANGE_FILE_NAME,
+                                FILE_ACTION_REMOVED );
+    }
+}
+
 NTSTATUS
 Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -33,6 +50,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         FcbPagingIoResourceAcquired = FALSE;
     BOOLEAN         SymLinkDelete = FALSE;
+    BOOLEAN         FileDelete = FALSE;
 
     __try {
 
@@ -121,7 +139,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
         }
 
         if (IsDirectory(Fcb)) {
-            if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE))  {
+            if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE) && !Ccb->SymLink)  {
                 SetLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
 
                 FsRtlNotifyFullChangeDirectory(
@@ -142,6 +160,10 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         ASSERT((Ccb->Identifier.Type == EXT2CCB) &&
                (Ccb->Identifier.Size == sizeof(EXT2_CCB)));
+
+        /* the link was followed: only the link is to be deleted, the Fcb
+           is the one of it's target */
+        SymLinkDelete = (BOOLEAN)(Ccb->SymLink && IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE));
 
         Ext2DerefXcb(&Vcb->OpenHandleCount);
         Ext2DerefXcb(&Fcb->OpenHandleCount);
@@ -190,12 +212,8 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                 Fcb->NonCachedOpenCount--;
             }
 
-            if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE))  {
-                if (Ccb->SymLink || IsInodeSymLink(&Mcb->Inode)) {
-                    SymLinkDelete = TRUE;
-                } else {
-                    SetLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
-                }
+            if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE) && !Ccb->SymLink)  {
+                SetLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
             }
 
             //
@@ -317,9 +335,10 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             CcUninitializeCacheMap(FileObject, NULL, NULL);
         }
 
-        if (SymLinkDelete ||
-            (IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) &&
-             Fcb->OpenHandleCount == 0) ) {
+        FileDelete = IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) &&
+                     Fcb->OpenHandleCount == 0;
+
+        if (SymLinkDelete || FileDelete) {
 
             //
             // Ext2DeleteFile will acquire these lock inside
@@ -331,25 +350,15 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             //
-            //  this file is to be deleted ...
+            //  this link and/or this file is to be deleted ...
             //
-            if (Ccb->SymLink) {
-                Mcb = Ccb->SymLink;
+            if (SymLinkDelete) {
                 FileObject->DeletePending = FALSE;
+                Ext2DeleteAndNotify(IrpContext, Vcb, NULL, Ccb->SymLink);
             }
 
-            Status = Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb);
-
-            if (NT_SUCCESS(Status)) {
-                if (IsMcbDirectory(Mcb)) {
-                    Ext2NotifyReportChange( IrpContext, Vcb, Mcb,
-                                            FILE_NOTIFY_CHANGE_DIR_NAME,
-                                            FILE_ACTION_REMOVED );
-                } else {
-                    Ext2NotifyReportChange( IrpContext, Vcb, Mcb,
-                                            FILE_NOTIFY_CHANGE_FILE_NAME,
-                                            FILE_ACTION_REMOVED );
-                }
+            if (FileDelete) {
+                Ext2DeleteAndNotify(IrpContext, Vcb, Fcb, Mcb);
             }
 
             //
@@ -361,7 +370,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     &Fcb->MainResource,
                     TRUE
                 );
-            if (!SymLinkDelete) {
+            if (FileDelete) {
                  SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
                 if (CcIsFileCached(FileObject)) {
                     CcSetFileSizes(FileObject,
