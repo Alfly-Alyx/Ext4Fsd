@@ -264,6 +264,10 @@ BOOLEAN Ext2DefineDrive(PPIPE_REQ *pr, ULONG len)
     q->result = (UCHAR)DefineDosDeviceA(q->flags, dosPath, &q->name[0]);
     rc = (BOOLEAN) q->result;
 
+    /* let the mount manager know the new letter */
+    if (rc)
+        Ext2RequestAutoMount();
+
 errorout:
 
     return rc;    

@@ -58,6 +58,10 @@ Changes to the source code in git after latest release
       drive letter automatically" in Ext2Mgr, settings saved for a
       volume override the global one.
 
+    - The GPT attributes "hidden" and "no drive letter" are respected
+      like for other volumes, and Windows remembers the letters that
+      are assigned with Ext2Mgr.
+
     Application:
 
     - If an on disk filesystem contains new ext4 features that is
