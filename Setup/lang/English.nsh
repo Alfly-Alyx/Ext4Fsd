@@ -2,9 +2,9 @@
 ; To add a language, translate a copy of this file (replace LANG_ENGLISH too) and
 ; add a LANGUAGE line to ext2fsd.nsi. The name of the file must be the name of one
 ; of the files in the directory "Contrib\Language files" of NSIS.
-LangString DRIVER_NAME ${LANG_ENGLISH} "Ext2,Ext3,Ext4 filesystem driver"
+LangString DRIVER_NAME ${LANG_ENGLISH} "ExtFS for Windows"
 LangString DIR_TEXT ${LANG_ENGLISH} "This is a release of the ${PROJECTNAME} project from Bo Brantén to test the new ext4 features metadata checksums and 64-bit block numbers. You may choose the install directory:"
-LangString UNINSTALL_QUESTION ${LANG_ENGLISH} "This will uninstall ${PROJECTNAME}. Continue?"
+LangString UNINSTALL_QUESTION ${LANG_ENGLISH} "This will uninstall $(DRIVER_NAME). Continue?"
 ; names of shortcuts in the start menu
-LangString LINK_UNINSTALL ${LANG_ENGLISH} "Uninstall Ext2Fsd"
+LangString LINK_UNINSTALL ${LANG_ENGLISH} "Uninstall ExtFS for Windows"
 LangString LINK_NOTES ${LANG_ENGLISH} "Release notes"
