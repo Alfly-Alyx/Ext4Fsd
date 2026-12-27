@@ -1,5 +1,5 @@
 # name  branch  what is built (sys: driver, srv: service, uext: format DLL, setup: driver and installer, uses=N: driver of N)
-master  master  sys srv
+master  master  setup
 pr114   fix/mount-failure-pinned-buffers    sys
 pr115   feature/automount-service           uses=pr114 srv
 pr116   feature/format-ext2-ext3-ext4       sys uext

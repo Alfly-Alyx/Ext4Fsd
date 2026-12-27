@@ -1,4 +1,4 @@
 #!/bin/bash
-# run.sh volformat|foreign
-. $TOP/suites/vm.sh; [ $1 = volformat ] && NET=1; touch $W/$1.txt
-FILES="$SYS/Ext2Fsd-setup.exe $PK/test.cer $TOP/suites/driver.ps1 $W/$1.txt"; vm 20
+# run.sh volformat|foreign|upgrade (from the version of master)
+. $TOP/suites/vm.sh; [ $1 = volformat ] && NET=1; touch $W/$1.txt; cp $PK/master/Ext2Fsd-setup.exe $W/old-setup.exe
+FILES="$SYS/Ext2Fsd-setup.exe $PK/test.cer $TOP/suites/driver.ps1 $W/$1.txt $W/old-setup.exe"; vm 20

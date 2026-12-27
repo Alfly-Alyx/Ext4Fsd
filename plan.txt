@@ -26,3 +26,4 @@ f all-installer-foreign installer all foreign
 d all-copy copy all
 e copy-emoji-empty-dirs copy copy
 e free-deleted-directories copy freedirs
+e all-upgrade installer all upgrade

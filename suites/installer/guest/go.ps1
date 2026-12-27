@@ -2,7 +2,7 @@
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 . C:\t\driver.ps1; $sys = 'C:\Windows\System32'; Import-Certificate C:\t\test.cer Cert:\LocalMachine\Root | Out-Null
 function Key($k) { Note "KEY $k"; Start-Sleep 6 }; function Shot($n) { Note "SHOT $n"; Start-Sleep 6 }
-function Setup { $p = Start-Process C:\t\Ext2Fsd-setup.exe $(if ($foreign) { '/S /D=C:\Other folder\Ext2' } else { '/S' }) -PassThru; foreach ($i in 1..12) { if ($p.WaitForExit(25000)) { break }; if ($i -in 2, 5, 8) { Shot "setup$i" }; Key ret }; if (!$p.HasExited) { 'timeout' } else { $p.ExitCode } }
+function Setup($f = 'Ext2Fsd-setup.exe') { $p = Start-Process C:\t\$f $(if ($foreign) { '/S /D=C:\Other folder\Ext2' } else { '/S' }) -PassThru; foreach ($i in 1..12) { if ($p.WaitForExit(25000)) { break }; if ($i -in 2, 5, 8) { Shot "setup$i" }; Key ret }; if (!$p.HasExited) { 'timeout' } else { $p.ExitCode } }
 function Vf { Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat' }
 function Reg { ('ext2', 'ext3', 'ext4' | ? { (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\VolFormat\FileSystems\$_" -EA 0).Library -eq "$sys\u$_.dll" }) -join ' ' }
 $foreign = Test-Path C:\t\foreign.txt; $vol = Test-Path C:\t\volformat.txt
@@ -11,7 +11,9 @@ if ($vol) { $hosts = "$sys\drivers\etc\hosts"; $old = Get-Content $hosts -Raw; A
   check 'offline: exit code' (Setup) 0; check 'offline: VolFormat' (Vf) False; check 'offline: registered' (Reg) ''; check 'offline: driver' (Get-Service Ext2Fsd).Status Running
   Set-Content $hosts $old; ipconfig /flushdns | Out-Null; Note "network: $((Test-NetConnection github.com -Port 443 -WarningAction SilentlyContinue).TcpTestSucceeded)"
   Get-Process Ext2Mgr, Ext2Srv -EA 0 | Stop-Process -Force }
-check 'exit code' (Setup) 0; check 'driver' (Get-Service Ext2Fsd).Status Running; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
+function Apps { (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | ? { "$($_.DisplayName) $($_.UninstallString)" -match 'Ext2|ExtFS' } | % DisplayName) -join ' | ' }
+if (Test-Path C:\t\upgrade.txt) { check 'old version: exit code' (Setup 'old-setup.exe') 0; Note "programs: $(Apps)"; Get-Process Ext2Mgr -EA 0 | Stop-Process }
+check 'exit code' (Setup) 0; Note "programs: $(Apps)"; check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; check 'driver' (Get-Service Ext2Fsd).Status Running; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
 $menu = (Get-ItemProperty HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check -EA 0).'(default)'; $name = (Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Ext2Fsd -EA 0).DisplayName
 Note "language $((Get-UICulture).Name), right-click entry '$menu', program name '$name', start menu: $((Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ext2Fsd" -Recurse -EA 0 | % BaseName) -join ', ')"
 if ($vol) { check 'VolFormat installed' (Vf) True; check 'registered' (Reg) 'ext2 ext3 ext4'; Note "right-click: $((Get-ChildItem HKLM:\SOFTWARE\Classes\Drive\shell | % PSChildName) -join ' ')" }

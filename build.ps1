@@ -18,12 +18,13 @@ foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' }) {
   if ('uext' -in $what) { Build Ext2Fmt\uext x64; Copy-Item (Get-ChildItem Ext2Fmt -Recurse -Filter uext.dll | select -First 1).FullName $out }
   if ('mgr' -in $what) { Build Ext2Mgr\Ext2Mgr x64; Copy-Item Ext2Mgr\Release\x64\Ext2Mgr.exe $out }
   if ('setup' -in $what) {
-    foreach ($a in 'x64', 'Win32') { foreach ($x in 'Ext2Srv\Ext2Srv', 'Ext2Fmt\uext', 'Ext2Mgr\Ext2Mgr') { Build $x $a } }
+    foreach ($a in 'x64', 'Win32') { foreach ($x in 'Ext2Srv\Ext2Srv', 'Ext2Fmt\uext', 'Ext2Mgr\Ext2Mgr') { if (Test-Path "$x.vcxproj") { Build $x $a } } }
     if (Test-Path Ext2Fsck) { mkdir Ext2Fsck\Release -Force | Out-Null; Copy-Item "$top\e2fsck\*" Ext2Fsck\Release -Recurse -Force; Copy-Item Ext2Fsck\Release\x64\e2fsck.exe $out }
     mkdir drivers\Release\x64, drivers\Release\x86 -Force | Out-Null; Copy-Item "$out\Ext2Fsd.sys" drivers\Release\x64 -Force; 'the WDK has no x86' > drivers\Release\x86\Ext2Fsd.sys
     $e = [Text.Encoding]::Latin1; [IO.File]::WriteAllBytes("$pwd\Setup\ext2fsd.nsi", $e.GetBytes($e.GetString([IO.File]::ReadAllBytes("$pwd\Setup\ext2fsd.nsi")).Replace('C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\14.42.34433', $r)))
     & $mk /INPUTCHARSET CP1252 /V2 Setup\ext2fsd.nsi; if ($LASTEXITCODE) { throw 'makensis' }
-    Copy-Item Setup\Ext2Fsd-setup.exe, Ext2Fmt\Release\x64\uext.dll, Ext2Srv\Release\x64\Ext2Srv.exe, Ext2Mgr\Release\x64\Ext2Mgr.exe $out }
+    if (Test-Path Ext2Fmt) { Copy-Item Ext2Fmt\Release\x64\uext.dll $out }
+    Copy-Item Setup\Ext2Fsd-setup.exe, Ext2Srv\Release\x64\Ext2Srv.exe, Ext2Mgr\Release\x64\Ext2Mgr.exe $out }
   if ($what[0] -like 'uses=*') { $what[0].Substring(5) | Set-Content "$out\uses" -NoNewline }
   Pop-Location }
 Get-ChildItem pkg -Recurse -File | % { "$($_.FullName.Substring($top.Length)) $($_.Length)" }
