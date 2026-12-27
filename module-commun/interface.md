@@ -154,7 +154,7 @@ VolFormat est le **seul propriétaire** de `System32\uraw.dll`. Les drivers n'in
 
 | Qui | Installation | Désinstallation |
 |---|---|---|
-| Driver | copie sa DLL, écrit sa clé `Checkers\<nom>`, installe VolFormat s'il est absent ou plus ancien que la première version avec `Checkers` | supprime sa clé et sa DLL, puis `DeleteRegKey /ifempty` sur `Checkers` et `VolFormat` ; laisse VolFormat |
+| Driver | copie sa DLL, écrit sa clé `Checkers\<nom>`, installe VolFormat s'il est absent ou plus ancien que la première version avec `Checkers` | retire ses propres valeurs et sa DLL, puis la clé, `Checkers` et `VolFormat` seulement s'ils n'ont plus ni valeur ni sous-clé (`DeleteRegKey /ifempty` de NSIS ne regarde que les sous-clés) ; laisse VolFormat |
 | VolFormat | installe `uraw.dll`, de l'architecture de Windows | supprime `uraw.dll` s'il est à lui ; laisse les clés des drivers |
 
 - Désinstaller VolFormat arrête `chkdsk` pour ces disques. Les outils propres aux drivers continuent de marcher.
@@ -188,14 +188,14 @@ Sans la PR 120, `uext.dll` et `e2fsck.exe` ne sont pas installés : le module se
 
 - `ChkdskEx` de `uext4.dll` (PR 120) la respecte : superbloc relu, écriture seulement avec `Fix`, verrouillage par `e2fsck`, démontage seulement avec `/x`, `*ExitStatus` toujours écrit, `ERROR_UNRECOGNIZED_VOLUME`. Un seul écart, sans effet sur le code de sortie de `chkdsk` : si `e2fsck` plante, la DLL peut rendre `TRUE` au lieu de `FALSE`.
 - L'installateur de la PR 120 n'écrit **pas** la clé `Checkers`. VolFormat l'écrit à sa place, mais seulement s'il est installé après Ext4Fsd.
-- La branche `fix/register-chkdsk` du fork corrige ces deux points, au-dessus de la PR 120 et hors de celle-ci. Elle écrit toujours la clé, dans la vue 64 bits du registre, et la supprime à la désinstallation. Essai réussi, aucun échec ([run 52137901511](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52137901511)) : vrai `chkdsk`, installateur de VolFormat, disque ext4 abîmé, deux ordres d'installation, volume occupé, désinstallations.
+- La branche `fix/register-chkdsk` du fork corrige ces deux points, au-dessus de la PR 120 et hors de celle-ci. Elle écrit toujours la clé, dans la vue 64 bits du registre. À la désinstallation, elle ne retire que `Library` et `Signatures`, puis la clé si elle est vide. `Signatures` reste tant qu'un outil de défragmentation est inscrit dans la même clé (`OptimizeProgram`). Essai réussi, aucun échec ([run 52157493068](https://github.com/Alfly-Alyx/Ext4Fsd/actions/runs/52157493068)) : vrai `chkdsk`, installateur de VolFormat, disque ext4 abîmé, deux ordres d'installation, volume occupé, désinstallations, clé partagée avec l'outil de défragmentation dans les deux ordres.
 
 | Cas | PR 120 seule | Avec `fix/register-chkdsk` |
 |---|---|---|
 | Ext4Fsd, puis VolFormat | VolFormat écrit la clé, puis remplace le `uraw.dll` d'Ext4Fsd | la clé existe déjà |
 | VolFormat, puis Ext4Fsd | pas de clé : `chkdsk` ne traite pas ext tant que VolFormat n'est pas réinstallé | `chkdsk` traite ext |
 | VolFormat désinstallé | VolFormat remet le `uraw.dll` d'Ext4Fsd | pareil |
-| Ext4Fsd désinstallé | la clé écrite par VolFormat reste, sans danger : `uraw.dll` annonce que la DLL manque et rend 3 | clé supprimée |
+| Ext4Fsd désinstallé | la clé écrite par VolFormat reste, sans danger : `uraw.dll` annonce que la DLL manque et rend 3 | nos valeurs retirées, clé supprimée si elle est vide |
 
 Écart accepté : Ext4Fsd installe encore son propre `uraw.dll` quand il n'y en a pas, pour que `chkdsk` marche sans VolFormat.
 
