@@ -818,6 +818,11 @@ Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext)
         if (Fcb && Fcb->Identifier.Type == EXT2FCB)
             Mcb = Fcb->Mcb;
 
+        /* the root can't be encrypted: it stands for the volume, which only an
+           administrator could open */
+        if (Mcb && IsMcbRoot(Mcb))
+            Mcb = NULL;
+
         switch (Request->Command) {
         case EXT2_ENCRYPTION_KEY_ADD:
             Status = Ext2CryptAddKey(IrpContext, Vcb, Mcb, Request);
