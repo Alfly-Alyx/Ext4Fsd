@@ -1415,6 +1415,11 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_NOT_A_REPARSE_POINT;
             __leave;
         }
+
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = STATUS_FILE_ENCRYPTED;
+            __leave;
+        }
         
         OutputBuffer  = (PVOID)Irp->AssociatedIrp.SystemBuffer;
         OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;

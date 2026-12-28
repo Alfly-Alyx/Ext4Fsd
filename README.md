@@ -160,6 +160,7 @@ Read-only Ext4 Features
     3, EXT4_FEATURE_RO_COMPAT_PROJECT
     4, EXT4_FEATURE_RO_COMPAT_VERITY
     5, EXT4_FEATURE_RO_COMPAT_ORPHAN_PRESENT
+    6, EXT4_FEATURE_INCOMPAT_ENCRYPT (encrypted directories can't be opened)
 
 
 Unsupported Ext4 Features
@@ -171,5 +172,4 @@ Unsupported Ext4 Features
     1, EXT4_FEATURE_INCOMPAT_EA_INODE (extended attributes)
     2, EXT4_FEATURE_INCOMPAT_MMP (multiple mount protection)
     3, EXT4_FEATURE_INCOMPAT_INLINE_DATA (storing small files in inode)
-    4, EXT4_FEATURE_INCOMPAT_ENCRYPT
-    5, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)
+    4, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)

@@ -627,6 +627,11 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = STATUS_FILE_ENCRYPTED;
+            __leave;
+        }
+
         Ccb = (PEXT2_CCB) FileObject->FsContext2;
 
         ASSERT(Ccb);
