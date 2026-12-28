@@ -1,3 +1,5 @@
-# Resizing ext with real programs and real cuts : x1 files, nearly full volumes and power cuts, x2 encrypted volumes
+# Resizing ext : what the programs of Windows do, then files, nearly full volumes and power cuts (x1), or encrypted volumes (x2)
+x1 resize10 resize study
 x1 full rfull all
+x2 resize11 resize study
 x2 crypt rcrypt bitl
