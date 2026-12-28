@@ -17,3 +17,5 @@ LangString VOLFORMAT_FAILED ${LANG_ENGLISH} "VolFormat was not installed ($0)."
 LangString MENU_CHECK ${LANG_ENGLISH} "Check and repair (ext2, ext3, ext4)..."
 ; shown on 32-bit and ARM64 versions of Windows
 LangString ONLY_X64 ${LANG_ENGLISH} "$(DRIVER_NAME) needs a 64-bit version of Windows for Intel or AMD processors (x64). Nothing was installed."
+; shown if Windows was not restarted since the driver was uninstalled
+LangString RESTART_FIRST ${LANG_ENGLISH} "$(DRIVER_NAME) was uninstalled, but Windows only removes the driver when it is restarted. Restart Windows, then run this program again. Nothing was installed.$\n$\nDo you want to restart Windows now?"
