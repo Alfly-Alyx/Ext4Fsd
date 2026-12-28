@@ -1845,6 +1845,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     PIRP                Irp;
     PEXT2_CCB           Ccb;
     PRIVILEGE_SET       Privileges;
+    PACCESS_STATE       AccessState;
 
     NTSTATUS            Status;
 
@@ -1938,15 +1939,16 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     IrpSp->FileObject->FsContext  = Vcb;
     IrpSp->FileObject->FsContext2 = Ccb;
 
-    /* the privilege can be enabled only while the volume is opened */
+    /* administrators and those who have the privilege can mark the volume */
+    AccessState = IrpSp->Parameters.Create.SecurityContext->AccessState;
     Privileges.PrivilegeCount = 1;
     Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
     Privileges.Privilege[0].Luid = RtlConvertLongToLuid(SE_MANAGE_VOLUME_PRIVILEGE);
     Privileges.Privilege[0].Attributes = 0;
-    if (SePrivilegeCheck(&Privileges,
-            &IrpSp->Parameters.Create.SecurityContext->AccessState->SubjectSecurityContext,
-            IsFlagOn(IrpSp->Flags, SL_FORCE_ACCESS_CHECK) ?
-            UserMode : Irp->RequestorMode)) {
+    if (SeTokenIsAdmin(SeQuerySubjectContextToken(&AccessState->SubjectSecurityContext)) ||
+        SePrivilegeCheck(&Privileges, &AccessState->SubjectSecurityContext,
+                         IsFlagOn(IrpSp->Flags, SL_FORCE_ACCESS_CHECK) ?
+                         UserMode : Irp->RequestorMode)) {
         SetFlag(Ccb->Flags, CCB_MANAGE_VOLUME);
     }
 
