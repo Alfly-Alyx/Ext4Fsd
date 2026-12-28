@@ -1,49 +1,35 @@
 name: windows 10 and 11
 on: { push: { branches: [ 'ci/format-bitlocker' ] } }
-# The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
-# the public part, the build job encrypts its files for these keys, and the last job deletes them.
+# The compiled files must never be downloadable: they go through the cache, which only the runs of this branch can read
+# (an artifact of a public repository can be read by everybody), and the last job deletes them.
+# The machines with Windows start after the build, so that they don't occupy a runner while they wait for it.
 permissions: { contents: read, actions: read }
 env: { GH_TOKEN: "${{ github.token }}" }
 jobs:
-  e2fsck:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: feature/e2fsck-sources-and-licenses }
-      - run: |
-          sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
-          (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
-      - uses: actions/upload-artifact@v4
-        with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
   build:
-    needs: e2fsck
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@v4
-        with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: ./build.ps1
-      - shell: bash
-        run: bash crypt.sh lock pkg 2
-      - uses: actions/upload-artifact@v4
-        with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
+      - uses: actions/cache/save@v4
+        with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }
   vm:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win11, part: a } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win11, part: b } ] } }
     steps:
       - uses: actions/checkout@v4
-      - run: bash crypt.sh key
-      - uses: actions/upload-artifact@v4
-        with: { name: "key-${{ matrix.os }}-${{ matrix.part }}", path: key.crt, retention-days: 1 }
+      - uses: actions/cache/restore@v4
+        with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true, fail-on-cache-miss: true }
+      - run: ls pkg
       - run: |
           sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk cryptsetup-bin dosfstools >/dev/null
           sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/base.raw
-      - run: bash crypt.sh unlock pkg
       - run: |
           grep "^${{ matrix.part }} " plan.txt | while read -r part label suite version arg; do sudo -E bash suite.sh "$label" $suite $version $arg </dev/null; done
           echo "===== SUMMARY ${{ matrix.os }}"; cat /tmp/summary
@@ -59,4 +45,5 @@ jobs:
     steps:
       - run: |
           for i in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[]|select(.name|startswith("dump-")|not)|.id'); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$i"; done
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=pkg-$GITHUB_RUN_ID" --jq '"cache entries deleted: \(.total_count)"' || echo "no cache entry"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '"files left: \(.total_count)"'
