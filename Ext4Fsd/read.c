@@ -532,6 +532,11 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
+        if (IsInodeEncrypted(Vcb, Fcb->Inode)) {
+            Status = STATUS_FILE_ENCRYPTED;
+            __leave;
+        }
+
         if ((IsSymLink(Fcb) && IsFileDeleted(Fcb->Mcb->Target)) ||
             IsFileDeleted(Fcb->Mcb)) {
             Status = STATUS_FILE_DELETED;

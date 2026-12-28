@@ -91,6 +91,12 @@ Ext2FollowLink (
             __leave;
         }
 
+        /* the target can't be read without the key */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = STATUS_FILE_ENCRYPTED;
+            __leave;
+        }
+
         /* read the symlink target path */
         if (!Mcb->Inode.i_blocks) {
 
@@ -603,6 +609,12 @@ Ext2ScanDir (
                 Status = STATUS_NOT_A_DIRECTORY;
                 __leave;
             }
+        }
+
+        /* the names on the disk can't be compared without the key */
+        if (IsInodeEncrypted(Vcb, &Parent->Inode)) {
+            Status = STATUS_FILE_ENCRYPTED;
+            __leave;
         }
 
         de = Ext2BuildEntry(Vcb, Parent, FileName);
@@ -1350,6 +1362,16 @@ Openit:
                     Ext2ReferMcb(Mcb);
                     ASSERT (!IsMcbSymLink(Mcb));
                 }
+            }
+
+            /* The names and the data can't be read without the key. Opening it
+               for the attributes is still possible. */
+            if (IsInodeEncrypted(Vcb, &Mcb->Inode) &&
+                (FlagOn(DesiredAccess, FILE_READ_DATA) ||
+                 (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE)))) {
+                Status = STATUS_FILE_ENCRYPTED;
+                Ext2DerefMcb(Mcb);
+                __leave;
             }
 
             // Check readonly flag

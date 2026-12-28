@@ -263,6 +263,11 @@ Ext2ClearFlag(PULONG Flags, ULONG FlagBit)
 #define IsSpecialFile(Fcb)  IsMcbSpecialFile((Fcb)->Mcb)
 #define IsSymLink(Fcb)      IsMcbSymLink((Fcb)->Mcb)
 #define IsInodeSymLink(I)   S_ISLNK((I)->i_mode)
+
+/* names and data of these inodes can't be used without the key (fscrypt) */
+#define IsInodeEncrypted(Vcb, Inode)                                        \
+    (IsFlagOn((Inode)->i_flags, EXT4_ENCRYPT_FL) &&                         \
+     EXT3_HAS_INCOMPAT_FEATURE(&(Vcb)->sb, EXT4_FEATURE_INCOMPAT_ENCRYPT))
 #define IsRoot(Fcb)         IsMcbRoot((Fcb)->Mcb)
 
 //
