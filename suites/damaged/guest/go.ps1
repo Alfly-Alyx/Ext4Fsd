@@ -92,26 +92,35 @@ $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
 foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
 foreach ($n in 'FATOK3', 'FATBAD3', 'GUIOK3', 'GUIBAD3') { Look $n default on } }
 if ($mode -eq 'gui3') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
+  # what Windows shows without another program : how often the notification comes, and if the repair works from there
   Add-Type -Name T -Namespace N -MemberDefinition '[DllImport("user32", CharSet=CharSet.Unicode)] static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string t); [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out int v, int s); [DllImport("user32")] static extern bool IsWindowVisible(System.IntPtr h);
-    public static bool Toast() { System.IntPtr h = System.IntPtr.Zero; while ((h = FindWindowEx(System.IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", "New notification")) != System.IntPtr.Zero) { int c = 0; DwmGetWindowAttribute(h, 14, out c, 4); if (c == 0 && IsWindowVisible(h)) return true; } return false; }'
-  function Attach($n, $rm) { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
-  function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; Note "$n letter '$l', $((Get-Volume $l).DriveType), $([IO.DriveInfo]::new("$l").DriveFormat), $(Dirty $l)" }
-  function Events($t) { Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" } }
-  # the notification of Windows : press it when it is on the screen
-  foreach ($d in 'FATBAD off', 'FATBAD3 on', 'GUIBAD off', 'GUIBAD3 on', 'GUI2 on') { $n, $rm = $d.Split(' '); Note "=== notification $n, removable $rm"; $t0 = Get-Date; Attach $n $rm
-    $t = 0; while ($t -lt 180 -and ![N.T]::Toast()) { Start-Sleep -Milliseconds 300; $t++ }; Letter; Events
-    if ([N.T]::Toast()) { Note "toast after $([int]((Get-Date) - $t0).TotalSeconds) s"; Shot "$n-toast"; [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); Watch "$n toast" 10; Shot "$n-pressed"; Repair "$n-pressed" } else { Note "no toast"; Shot "$n-none" }
-    Note "$n state $(Dirty $l)"; Unplug $n }
-  # the question of VolFormat
-  mkdir 'C:\Program Files\VolFormat' -Force | Out-Null; Copy-Item C:\t\VolRepair.exe 'C:\Program Files\VolFormat'; Note "task: $(schtasks /create /tn VolFormat\Repair /xml C:\t\task.xml /f)"
-  foreach ($d in 'GUIOK on', 'GUILIVE on', 'VF4 on', 'VF2 on', 'VFIX off', 'INO on') { $n, $rm = $d.Split(' '); Note "=== VolFormat $n, removable $rm"; $t0 = Get-Date; Attach $n $rm; Start-Sleep 8; Letter
-    if ($n -eq 'INO') { Watch $n 8; Events; Note 'reading f7'; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { Note "$_" } }
-    Watch "$n question" 20; Events; Shot "$n-question"; if ($n -notin 'GUIOK', 'GUILIVE') { Repair "$n-question" }; Note "$n state $(Dirty $l)"; Unplug $n }
-  # both : the question of VolFormat is on the screen, then the notification of Windows is pressed
-  function Questions { $r = foreach ($w in $ae::RootElement.FindAll('Children', $all)) { try { $k = $w.Current; $p = (Get-Process -Id $k.ProcessId -EA 0).ProcessName; if ($k.ClassName -eq '#32770' -or $p -eq 'VolRepair') { $p } } catch { } }; "[$(@($r) -join ' ')]" }
-  foreach ($n in 'VFBOTH', 'VFBOTH2') { Note "=== both $n"; $t0 = Get-Date; Attach $n on; $c = $false; $last = ''
-    while (((Get-Date) - $t0).TotalSeconds -lt 60) { $x = Questions; if ($x -ne $last) { $last = $x; Note "windows after $([int]((Get-Date) - $t0).TotalSeconds) s: $x" }
-      if (!$c -and [N.T]::Toast() -and $x -match 'VolRepair') { Note "toast after $([int]((Get-Date) - $t0).TotalSeconds) s"; Shot "$n-both"; [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); $c = $true; Note 'toast pressed' }
-      Start-Sleep -Milliseconds 250 }
-    Letter; Windows "$n both"; Shot "$n-end"; [void](Press '^(Continue without scanning|Cancel)$'); Unplug $n } }
+    [DllImport("user32")] static extern bool SystemParametersInfo(int a, int p, System.IntPtr v, int f); public static bool Duration(int s) { return SystemParametersInfo(0x2017, 0, (System.IntPtr)s, 0); }
+    public static System.IntPtr Toast() { System.IntPtr h = System.IntPtr.Zero; while ((h = FindWindowEx(System.IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", "New notification")) != System.IntPtr.Zero) { int c = 0; DwmGetWindowAttribute(h, 14, out c, 4); if (c == 0 && IsWindowVisible(h)) return h; } return System.IntPtr.Zero; }'
+  function Toast-Text { $h = [N.T]::Toast(); if ($h -eq [IntPtr]::Zero) { return '' }; try { return 'toast: ' + ((Texts ($ae::FromHandle($h)) 0) -join ' | ') } catch { return 'toast' } }
+  function Attach($n, $rm) { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); $script:t0 = Get-Date; Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
+  function Age { [int]((Get-Date) - $t0).TotalSeconds }
+  function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; "'$l' $((Get-Volume $l -EA 0).DriveType) $([IO.DriveInfo]::new("$l").DriveFormat) $(Dirty $l)" }
+  function Events { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | ? ProviderName -eq 'Ext2Fsd').Count }
+  function Others { $r = foreach ($w in $ae::RootElement.FindAll('Children', $all)) { try { $k = $w.Current; if ($k.ClassName -notin 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'WorkerW', 'CASCADIA_HOSTING_WINDOW_CLASS', 'Windows.UI.Core.CoreWindow') { "[$($k.ClassName)] $($k.Name)" } } catch { } }; @($r) -join ', ' }
+  function Wait-Toast($s) { $x = ''; while ((Age) -lt $s) { $x = Toast-Text; if ($x) { break }; Start-Sleep -Milliseconds 300 }; if ($x) { Start-Sleep 1; $y = Toast-Text; if ($y) { $x = $y } }; $x }
+  function Gone { for ($i = 0; $i -lt 60 -and [N.T]::Toast() -ne [IntPtr]::Zero; $i++) { Start-Sleep 1 } }
+  function Count($n, $rm, $times, $t) { $c = 0; for ($j = 1; $j -le $times; $j++) { Attach $n $rm; $x = Wait-Toast 45; $a = Age; $o = Others; $v = Letter; if ($x -match 'problem with this drive|Scan') { $c++ }; Note "plug $n $rm $t $j : after $a s '$x', windows '$o', $v, event 55 $(Events)"
+      if ($j -eq 1) { Shot "$n-$rm-$t" }; Unplug $n; Gone }; Note "COUNT $t $n removable=$rm : $c of $times" }
+  # 1. from the notification to a repaired volume
+  foreach ($d in 'FATBAD3 on', 'VF4 on', 'VF2 on', 'VFIX off', 'VFBOTH2 off') { $n, $rm = $d.Split(' '); Note "=== repair $n removable=$rm"; Attach $n $rm; $x = Wait-Toast 60; Note "after $(Age) s '$x', $(Letter), event 55 $(Events)"; Shot "$n-toast"
+    if ($x) { Start-Process powershell "-WindowStyle Hidden -ExecutionPolicy Bypass -File C:\t\who.ps1"
+      [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); Watch "$n pressed" 10; Shot "$n-pressed"; Repair "$n-pressed" }
+    $f = (Get-ChildItem "${l}:\" -Recurse -File -EA 0).Count; check "$n after the repair" (Dirty $l) clean; Note "$f files, used: $((Get-Content C:\t\proc.txt -EA 0 | sort -Unique) -join ', ')"; Remove-Item C:\t\proc.txt -EA 0; Unplug $n; Gone }
+  # 2. damage found while the volume is used, then at the next plug
+  Note '=== in use'; Attach INO on; $x = Wait-Toast 20; Note "INO at first '$x', $(Letter)"; Gone; $t0 = Get-Date; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { Note "f7: $($_.Exception.InnerException.Message)" }
+  $x = Wait-Toast 90; Note "in use after $(Age) s '$x', windows '$(Others)', $(Dirty $l), event 55 $(Events)"; Shot INO-use; Unplug INO; Gone; Count INO on 1 next
+  # 3. how often
+  [void][N.T]::Duration(5)
+  foreach ($d in 'GUIBAD on', 'GUI2 on', 'FATBAD on', 'GUIBAD off', 'GUI2 off', 'FATBAD off') { $n, $rm = $d.Split(' '); Count $n $rm 8 new }
+  Count GUIOK on 2 new; Count GUILIVE on 2 new
+  # 4. AutoPlay set to open the folder, then switched off
+  $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
+  foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
+  foreach ($n in 'GUIBAD', 'GUI2', 'FATBAD') { Count $n on 4 folder }
+  New-ItemProperty $h DisableAutoplay -Value 1 -PropertyType DWord -Force | Out-Null; foreach ($n in 'GUIBAD', 'GUI2', 'FATBAD') { Count $n on 4 off } }
 Note "failed: $bad"; Note ' FIN'
