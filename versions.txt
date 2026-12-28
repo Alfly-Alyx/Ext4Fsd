@@ -1,1 +1,2 @@
-study test/resize-study sys
+all     test/all-prs              sys
+bitl    feature/format-bitlocker  sys uext

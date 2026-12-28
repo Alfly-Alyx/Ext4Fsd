@@ -1,2 +1,3 @@
-# Ext2 resize study
-r1 resize resize study
+# Resizing ext with real programs and real cuts : x1 files, nearly full volumes and power cuts, x2 encrypted volumes
+x1 full rfull all
+x2 crypt rcrypt bitl
