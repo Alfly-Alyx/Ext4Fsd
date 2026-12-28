@@ -2617,8 +2617,6 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         if (NT_SUCCESS(Status)) {
             PartSize = Vcb->PartitionInformation.PartitionLength.QuadPart;
         } else {
-            GET_LENGTH_INFORMATION LengthInfo;
-
             /* always the case for GPT disks. The size from the geometry is
                rounded down to whole cylinders, so the last megabytes of the
                volume could not be accessed */
