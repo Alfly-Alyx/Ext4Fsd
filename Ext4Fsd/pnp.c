@@ -261,6 +261,9 @@ Ext2PnpRemove (
         /* Mark device removed early so concurrent I/O threads fail fast */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
         Ext2CryptForgetKeys(Vcb, NULL);
+        if (Vcb->Luks) {
+            Ext2LuksForget(Vcb->Luks);
+        }
 
         //
         // Setup the Irp. We'll send it to the lower disk driver.
@@ -341,6 +344,9 @@ Ext2PnpSurpriseRemove (
         /* Mark device removed early so concurrent I/O threads fail fast */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
         Ext2CryptForgetKeys(Vcb, NULL);
+        if (Vcb->Luks) {
+            Ext2LuksForget(Vcb->Luks);
+        }
 
         //
         // Setup the Irp. We'll send it to the lower disk driver.

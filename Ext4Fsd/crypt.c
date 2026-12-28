@@ -11,8 +11,7 @@
 
 #include "ext2fs.h"
 #include <linux/ext4_xattr.h>
-#include <bcrypt.h>
-#include "fscrypt.h"
+#include "ext2crypt.h"
 
 /* GLOBALS ***************************************************************/
 
@@ -34,13 +33,6 @@ typedef struct _EXT2_MASTER_KEY {
     ULONG               Size;
     UCHAR               Key[FSCRYPT_MAX_KEY_SIZE];
 } EXT2_MASTER_KEY, *PEXT2_MASTER_KEY;
-
-/* an AES key ready to be used, at any IRQL up to APC_LEVEL */
-typedef struct _EXT2_AES_KEY {
-    BCRYPT_KEY_HANDLE   Handle;
-    PUCHAR              Object;
-    FAST_MUTEX          Lock;
-} EXT2_AES_KEY, *PEXT2_AES_KEY;
 
 /* what is needed to read an encrypted inode, Mcb->Crypt */
 struct _EXT2_CRYPT_INFO {
@@ -73,7 +65,7 @@ Ext2CryptClose(VOID)
 }
 
 /* called when the first key is given, not at the start of the driver */
-static NTSTATUS
+NTSTATUS
 Ext2CryptOpen(VOID)
 {
     NTSTATUS    Status = STATUS_SUCCESS;
@@ -111,7 +103,7 @@ Ext2CryptOpen(VOID)
     return Status;
 }
 
-static VOID
+VOID
 Ext2CryptFreeAes(PEXT2_AES_KEY Aes)
 {
     if (Aes->Handle) {
@@ -125,7 +117,7 @@ Ext2CryptFreeAes(PEXT2_AES_KEY Aes)
     }
 }
 
-static NTSTATUS
+NTSTATUS
 Ext2CryptInitAes(PEXT2_AES_KEY Aes, PUCHAR Key, ULONG Size)
 {
     NTSTATUS Status;

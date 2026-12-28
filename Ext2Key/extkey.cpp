@@ -3,15 +3,17 @@
  * PROJECT:          Ext2 File System Driver for WinNT/2K/XP
  * FILE:             extkey.cpp
  * PURPOSE:          "Unlock" and "Lock" in the menu of a volume with encrypted
- *                   directories. The passphrase is asked with the window of Windows,
- *                   the key is made here and only given to the driver: neither is
- *                   ever written anywhere.
+ *                   directories, or that is encrypted itself (LUKS). The volumes
+ *                   without a letter are in the menu of "This PC". The passphrase is
+ *                   asked with the window of Windows, the key is made here and only
+ *                   given to the driver: neither is ever written anywhere.
  */
 
 #include <windows.h>
 #include <winioctl.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <strsafe.h>
 #include <wincred.h>
 #include <bcrypt.h>
@@ -24,6 +26,7 @@ typedef unsigned char __u8;
 #include "../Ext4Fsd/include/common.h"
 extern "C" {
 #include "keyfile.h"
+#include "luks.h"
 }
 
 /* {6E1B2C94-0F57-4D0B-9C3E-7A5D21C8B64F} */
@@ -31,7 +34,12 @@ static const GUID CLSID_ExtKey =
     { 0x6e1b2c94, 0x0f57, 0x4d0b, { 0x9c, 0x3e, 0x7a, 0x5d, 0x21, 0xc8, 0xb6, 0x4f } };
 #define CLSID_TEXT  L"{6E1B2C94-0F57-4D0B-9C3E-7A5D21C8B64F}"
 
+/* name of the driver in the menus */
+#define DRIVER_NAME     L"Ext2Fsd"
+
 #define MAX_POLICIES    64
+#define MAX_VOLUMES     256     /* highest N of \Device\HarddiskVolumeN */
+#define MAX_ITEMS       32      /* in a menu */
 #define MAX_FILE        65536
 
 /* missing in some versions of the headers */
@@ -45,7 +53,9 @@ static LONG         g_Count;        /* objects and threads that use this library
 /* texts ********************************************************************/
 
 enum { T_UNLOCK, T_LOCK, T_HELP_UNLOCK, T_HELP_LOCK, T_MESSAGE, T_CHECKING, T_REMAIN,
-       T_NO_PASSPHRASE, T_BUSY, T_FAILED, T_COUNT };
+       T_NO_PASSPHRASE, T_BUSY, T_FAILED, T_LUKS_UNLOCK, T_LUKS_LOCK, T_HELP_LUKS_UNLOCK,
+       T_HELP_LUKS_LOCK, T_LUKS_MESSAGE, T_LUKS_PLACE, T_LUKS_CONTENT, T_LUKS_UNKNOWN,
+       T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_COUNT };
 
 static const WCHAR *const g_Text[2][T_COUNT] = {
     { L"Unlock...", L"Lock",
@@ -59,7 +69,23 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"The encrypted folders of this disk can't be opened with a passphrase.",
       L"The folders are locked, but files are still open: %u. They can be read until the "
       L"programs that use them are closed.",
-      L"The operation failed (error %u). Nothing was changed on the disk." },
+      L"The operation failed (error %u). Nothing was changed on the disk.",
+      L"Unlock with " DRIVER_NAME, L"Lock",
+      L"Opens this encrypted volume (LUKS) with its passphrase",
+      L"Closes this encrypted volume (LUKS)",
+      L"Enter the passphrase of the encrypted volume (LUKS) %s. Once unlocked, all users of "
+      L"this computer can read it, until it is locked, the disk is removed or the computer "
+      L"is shut down. It can't be modified.",
+      L"disk %u, partition %u",
+      L"The passphrase is right, but this volume contains %s, and " DRIVER_NAME L" only reads "
+      L"ext2, ext3 and ext4. It stays locked, nothing was changed.",
+      L"something unknown",
+      L"This volume can't be unlocked: it isn't encrypted with AES-XTS, or its encryption was "
+      L"being changed. Nothing was changed on the disk.",
+      L"This volume can't be unlocked: its LUKS header is damaged. Nothing was changed on the "
+      L"disk.",
+      L"Files or windows of this volume are still open. Lock it now? The programs that use it "
+      L"will no longer be able to read it." },
     { L"D\x00e9verrouiller...", L"Verrouiller",
       L"Ouvre les dossiers chiffr\x00e9s de ce disque avec leur mot de passe",
       L"Referme les dossiers chiffr\x00e9s de ce disque",
@@ -73,7 +99,25 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"de passe.",
       L"Les dossiers sont verrouill\x00e9s, mais des fichiers sont encore ouverts : %u. Ils "
       L"restent lisibles jusqu'\x00e0 la fermeture des programmes qui les utilisent.",
-      L"L'op\x00e9ration a \x00e9" L"chou\x00e9 (erreur %u). Rien n'a chang\x00e9 sur le disque." }
+      L"L'op\x00e9ration a \x00e9" L"chou\x00e9 (erreur %u). Rien n'a chang\x00e9 sur le disque.",
+      L"D\x00e9verrouiller avec " DRIVER_NAME, L"Verrouiller",
+      L"Ouvre ce volume chiffr\x00e9 (LUKS) avec son mot de passe",
+      L"Referme ce volume chiffr\x00e9 (LUKS)",
+      L"Entrez le mot de passe du volume chiffr\x00e9 (LUKS) %s. Une fois "
+      L"d\x00e9verrouill\x00e9, tous les utilisateurs de cet ordinateur peuvent le lire, "
+      L"jusqu'au verrouillage, au retrait du disque ou \x00e0 l'arr\x00eat de l'ordinateur. "
+      L"Il ne peut pas \x00eatre modifi\x00e9.",
+      L"disque %u, partition %u",
+      L"Le mot de passe est bon, mais ce volume contient %s, et " DRIVER_NAME L" ne lit que "
+      L"ext2, ext3 et ext4. Il reste verrouill\x00e9, rien n'a chang\x00e9.",
+      L"un format inconnu",
+      L"Ce volume ne peut pas \x00eatre d\x00e9verrouill\x00e9 : il n'est pas chiffr\x00e9 en "
+      L"AES-XTS, ou son chiffrement \x00e9tait en cours de changement. Rien n'a chang\x00e9 sur "
+      L"le disque.",
+      L"Ce volume ne peut pas \x00eatre d\x00e9verrouill\x00e9 : son en-t\x00eate LUKS est "
+      L"ab\x00eem\x00e9. Rien n'a chang\x00e9 sur le disque.",
+      L"Des fichiers ou des fen\x00eatres de ce volume sont encore ouverts. Le verrouiller "
+      L"maintenant ? Les programmes qui l'utilisent ne pourront plus le lire." }
 };
 
 static const WCHAR *
@@ -142,6 +186,83 @@ kf_aes256_encrypt(const unsigned char *key, unsigned char *data, size_t size)
     return Status < 0;
 }
 
+static const WCHAR *
+HashName(int Hash)
+{
+    return Hash == LK_SHA1 ? BCRYPT_SHA1_ALGORITHM :
+           Hash == LK_SHA256 ? BCRYPT_SHA256_ALGORITHM : BCRYPT_SHA512_ALGORITHM;
+}
+
+extern "C" int
+lk_hash(int hash, const unsigned char *a, size_t a_size,
+        const unsigned char *b, size_t b_size, unsigned char *out)
+{
+    /* called for each stripe of a key: opened once */
+    static BCRYPT_ALG_HANDLE    Algorithms[LK_SHA512 + 1];
+    BCRYPT_ALG_HANDLE           Alg = Algorithms[hash];
+    BCRYPT_HASH_HANDLE          Hash = NULL;
+    NTSTATUS                    Status = 0;
+
+    if (!Alg) {
+        Status = BCryptOpenAlgorithmProvider(&Alg, HashName(hash), NULL, 0);
+        if (Status >= 0 && InterlockedCompareExchangePointer(&Algorithms[hash], Alg, NULL)) {
+            BCryptCloseAlgorithmProvider(Alg, 0);
+            Alg = Algorithms[hash];
+        }
+    }
+    if (Status >= 0)
+        Status = BCryptCreateHash(Alg, &Hash, NULL, 0, NULL, 0, 0);
+    if (Status >= 0)
+        Status = BCryptHashData(Hash, (PUCHAR)a, (ULONG)a_size, 0);
+    if (Status >= 0 && b_size)
+        Status = BCryptHashData(Hash, (PUCHAR)b, (ULONG)b_size, 0);
+    if (Status >= 0)
+        Status = BCryptFinishHash(Hash, out, hash == LK_SHA1 ? 20 : hash == LK_SHA256 ? 32 : 64, 0);
+    if (Hash)
+        BCryptDestroyHash(Hash);
+    return Status < 0;
+}
+
+extern "C" int
+lk_pbkdf2(int hash, const char *pass, size_t pass_size, const unsigned char *salt,
+          size_t salt_size, unsigned int iterations, unsigned char *out, size_t size)
+{
+    BCRYPT_ALG_HANDLE   Alg = NULL;
+    NTSTATUS            Status;
+
+    Status = BCryptOpenAlgorithmProvider(&Alg, HashName(hash), NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    if (Status >= 0) {
+        Status = BCryptDeriveKeyPBKDF2(Alg, (PUCHAR)pass, (ULONG)pass_size, (PUCHAR)salt,
+                                       (ULONG)salt_size, iterations, out, (ULONG)size, 0);
+        BCryptCloseAlgorithmProvider(Alg, 0);
+    }
+    return Status < 0;
+}
+
+extern "C" int
+lk_aes(const unsigned char *key, size_t key_size, unsigned char *data, size_t size, int encrypt)
+{
+    BCRYPT_ALG_HANDLE   Alg = NULL;
+    BCRYPT_KEY_HANDLE   Key = NULL;
+    ULONG               Done;
+    NTSTATUS            Status;
+
+    Status = BCryptOpenAlgorithmProvider(&Alg, BCRYPT_AES_ALGORITHM, NULL, 0);
+    if (Status >= 0)
+        Status = BCryptSetProperty(Alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_ECB,
+                                   sizeof(BCRYPT_CHAIN_MODE_ECB), 0);
+    if (Status >= 0)
+        Status = BCryptGenerateSymmetricKey(Alg, &Key, NULL, 0, (PUCHAR)key, (ULONG)key_size, 0);
+    if (Status >= 0)
+        Status = (encrypt ? BCryptEncrypt : BCryptDecrypt)
+                 (Key, data, (ULONG)size, NULL, NULL, 0, data, (ULONG)size, &Done, 0);
+    if (Key)
+        BCryptDestroyKey(Key);
+    if (Alg)
+        BCryptCloseAlgorithmProvider(Alg, 0);
+    return Status < 0;
+}
+
 /* driver ********************************************************************/
 
 static DWORD
@@ -196,6 +317,148 @@ CountKeys(WCHAR Drive)
     if (Send(Drive, &Request) != ERROR_SUCCESS)
         return -1;
     return (int)Request.Busy;
+}
+
+/* the driver itself, that knows the volumes without a letter. Extra bytes are returned
+   after the request */
+static DWORD
+SendLuks(EXT2_LUKS *Request, ULONG Extra)
+{
+    HANDLE  Driver;
+    DWORD   Done, Size = sizeof(*Request) + Extra, Error = ERROR_SUCCESS;
+
+    Request->Magic = EXT2_LUKS_MAGIC;
+    Driver = CreateFileW(L"\\\\.\\Ext2Fsd", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, 0, NULL);
+    if (Driver == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!DeviceIoControl(Driver, IOCTL_APP_LUKS, Request, sizeof(*Request), Request, Size,
+                         &Done, NULL))
+        Error = GetLastError();
+    else if (Done != Size)
+        Error = ERROR_HANDLE_EOF;
+    CloseHandle(Driver);
+    return Error;
+}
+
+/* N of \Device\HarddiskVolumeN, or 0 */
+static ULONG
+VolumeNumber(WCHAR Drive)
+{
+    static const WCHAR  Prefix[] = L"\\Device\\HarddiskVolume";
+    WCHAR               Name[] = L"X:", Target[MAX_PATH];
+
+    Name[0] = Drive;
+    if (!QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)) ||
+        _wcsnicmp(Target, Prefix, ARRAYSIZE(Prefix) - 1))
+        return 0;
+    return wcstoul(Target + ARRAYSIZE(Prefix) - 1, NULL, 10);
+}
+
+static WCHAR
+VolumeLetter(ULONG Volume)
+{
+    WCHAR Drive;
+
+    for (Drive = L'A'; Drive <= L'Z'; Drive++) {
+        if (VolumeNumber(Drive) == Volume)
+            return Drive;
+    }
+    return 0;
+}
+
+/* EXT2_LUKS_NONE, EXT2_LUKS_LOCKED or EXT2_LUKS_UNLOCKED */
+static ULONG
+LuksState(ULONG Volume, ULONGLONG *Size)
+{
+    EXT2_LUKS Request = { 0 };
+
+    if (!Volume)
+        return EXT2_LUKS_NONE;
+    Request.Command = EXT2_LUKS_QUERY;
+    Request.Volume = Volume;
+    if (SendLuks(&Request, 0) != ERROR_SUCCESS)
+        return EXT2_LUKS_NONE;
+    if (Size)
+        *Size = Request.Size;
+    return Request.State;
+}
+
+/* for lk_open_header and lk_open, Context is the number of the volume */
+static int
+ReadLuks(void *Context, unsigned long long Offset, void *Data, size_t Size)
+{
+    const ULONG     Max = 512 * 1024;
+    EXT2_LUKS      *Request;
+    ULONG           Part;
+    DWORD           Error = ERROR_SUCCESS;
+
+    Request = (EXT2_LUKS *)HeapAlloc(GetProcessHeap(), 0, sizeof(*Request) + Max);
+    if (!Request)
+        return 1;
+    while (Size && Error == ERROR_SUCCESS) {
+        Part = Size < Max ? (ULONG)Size : Max;
+        ZeroMemory(Request, sizeof(*Request));
+        Request->Command = EXT2_LUKS_READ;
+        Request->Volume = *(ULONG *)Context;
+        Request->Offset = Offset;
+        Error = SendLuks(Request, Part);
+        if (Error == ERROR_SUCCESS)
+            CopyMemory(Data, Request + 1, Part);
+        Offset += Part;
+        Data = (PUCHAR)Data + Part;
+        Size -= Part;
+    }
+    HeapFree(GetProcessHeap(), 0, Request);
+    return Error != ERROR_SUCCESS;
+}
+
+/* how the user can recognize a volume: letter, label, size and place */
+static void
+DescribeLuks(ULONG Volume, WCHAR *Out, size_t Max)
+{
+    WCHAR                   Name[64], Label[64] = L"", Bytes[32] = L"", Place[64] = L"";
+    WCHAR                   Drive = VolumeLetter(Volume);
+    struct lk_volume       *Header;
+    STORAGE_DEVICE_NUMBER   Number;
+    ULONGLONG               Size = 0;
+    HANDLE                  Device;
+    DWORD                   Done;
+
+    LuksState(Volume, &Size);
+    StrFormatByteSizeW((LONGLONG)Size, Bytes, ARRAYSIZE(Bytes));
+
+    Header = (struct lk_volume *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Header));
+    if (Header) {
+        lk_open_header(ReadLuks, &Volume, Header);
+        MultiByteToWideChar(CP_UTF8, 0, Header->label, -1, Label, ARRAYSIZE(Label));
+        Label[ARRAYSIZE(Label) - 1] = 0;
+        HeapFree(GetProcessHeap(), 0, Header);
+    }
+
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume%u", Volume);
+    Device = CreateFileW(Name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Device != INVALID_HANDLE_VALUE) {
+        if (DeviceIoControl(Device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &Number,
+                            sizeof(Number), &Done, NULL))
+            StringCchPrintfW(Place, ARRAYSIZE(Place), Text(T_LUKS_PLACE), Number.DeviceNumber,
+                             Number.PartitionNumber);
+        CloseHandle(Device);
+    }
+
+    Out[0] = 0;
+    if (Drive)
+        StringCchPrintfW(Out, Max, L"%c: ", Drive);
+    if (Label[0]) {
+        StringCchCatW(Out, Max, Label);
+        StringCchCatW(Out, Max, L", ");
+    }
+    StringCchCatW(Out, Max, Bytes);
+    if (Place[0]) {
+        StringCchCatW(Out, Max, L" (");
+        StringCchCatW(Out, Max, Place);
+        StringCchCatW(Out, Max, L")");
+    }
 }
 
 /* files of fscrypt ***********************************************************/
@@ -344,23 +607,22 @@ TryPassphrase(WCHAR Drive, struct kf_policy *Policies, PBOOL Open, ULONG Count,
 /* ask the passphrase with the window of Windows, without the box to save it. The caller
    clears Secret */
 static BOOL
-AskPassphrase(HWND Window, WCHAR Drive, DWORD Error, char *Secret, int Max)
+AskPassphrase(HWND Window, const WCHAR *Title, const WCHAR *Message, WCHAR *User, DWORD Error,
+              char *Secret, int Max)
 {
     CREDUI_INFOW    Info = { sizeof(Info) };
-    WCHAR           Message[512], User[] = L"X:", Name[CREDUI_MAX_USERNAME_LENGTH + 1];
+    WCHAR           Name[CREDUI_MAX_USERNAME_LENGTH + 1];
     WCHAR           Domain[CREDUI_MAX_DOMAIN_TARGET_LENGTH + 1], Pass[CREDUI_MAX_PASSWORD_LENGTH + 1];
-    BYTE            In[512];
+    BYTE            In[1024];
     DWORD           InSize = sizeof(In), NameSize = ARRAYSIZE(Name);
     DWORD           DomainSize = ARRAYSIZE(Domain), PassSize = ARRAYSIZE(Pass);
     ULONG           Package = 0, OutSize = 0;
     LPVOID          Out = NULL;
     BOOL            Good = FALSE;
 
-    StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_MESSAGE), Drive);
     Info.hwndParent = Window;
-    Info.pszCaptionText = Text(T_UNLOCK);
+    Info.pszCaptionText = Title;
     Info.pszMessageText = Message;
-    User[0] = Drive;
     if (!CredPackAuthenticationBufferW(CRED_PACK_GENERIC_CREDENTIALS, User, (LPWSTR)L"", In, &InSize))
         InSize = 0;
 
@@ -391,12 +653,39 @@ Refresh(WCHAR Drive)
     SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Root, NULL);
 }
 
+/* the search of the key is slow on purpose: about a second, or more on a slower
+   computer */
+static IProgressDialog *
+StartProgress(HWND Window, const WCHAR *Title)
+{
+    IProgressDialog *Progress = NULL;
+
+    if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, NULL, CLSCTX_INPROC_SERVER,
+                                   IID_IProgressDialog, (void **)&Progress))) {
+        Progress->SetTitle(Title);
+        Progress->SetLine(1, Text(T_CHECKING), FALSE, NULL);
+        Progress->StartProgressDialog(Window, NULL, PROGDLG_MARQUEEPROGRESS | PROGDLG_NOCANCEL |
+                                      PROGDLG_NOMINIMIZE, NULL);
+    }
+    return Progress;
+}
+
+static void
+StopProgress(IProgressDialog *Progress)
+{
+    if (Progress) {
+        Progress->StopProgressDialog();
+        Progress->Release();
+    }
+}
+
 static void
 Unlock(HWND Window, WCHAR Drive)
 {
     struct kf_policy   *Policies;
     BOOL                Open[MAX_POLICIES] = { 0 };
     char                Secret[4 * (CREDUI_MAX_PASSWORD_LENGTH + 1)];
+    WCHAR               Message[512], User[] = L"X:";
     ULONG               Count, Unlocked = 0, Tried;
     DWORD               Error = ERROR_SUCCESS, Failure;
     IProgressDialog    *Progress;
@@ -408,23 +697,15 @@ Unlock(HWND Window, WCHAR Drive)
     if (!Count)
         Show(Window, Drive, T_NO_PASSPHRASE, 0, MB_ICONINFORMATION);
 
-    while (Count && !Unlocked && AskPassphrase(Window, Drive, Error, Secret, sizeof(Secret))) {
+    User[0] = Drive;
+    StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_MESSAGE), Drive);
+    while (Count && !Unlocked && AskPassphrase(Window, Text(T_UNLOCK), Message, User, Error,
+                                               Secret, sizeof(Secret))) {
 
-        /* fscrypt makes it take about a second, or more on a slower computer */
-        Progress = NULL;
-        if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, NULL, CLSCTX_INPROC_SERVER,
-                                       IID_IProgressDialog, (void **)&Progress))) {
-            Progress->SetTitle(Text(T_UNLOCK));
-            Progress->SetLine(1, Text(T_CHECKING), FALSE, NULL);
-            Progress->StartProgressDialog(Window, NULL, PROGDLG_MARQUEEPROGRESS | PROGDLG_NOCANCEL |
-                                          PROGDLG_NOMINIMIZE, NULL);
-        }
+        Progress = StartProgress(Window, Text(T_UNLOCK));
         Unlocked = TryPassphrase(Drive, Policies, Open, Count, Secret, &Tried, &Failure);
         SecureZeroMemory(Secret, sizeof(Secret));
-        if (Progress) {
-            Progress->StopProgressDialog();
-            Progress->Release();
-        }
+        StopProgress(Progress);
 
         if (!Tried) {
             Show(Window, Drive, T_NO_PASSPHRASE, 0, MB_ICONINFORMATION);
@@ -461,10 +742,137 @@ Lock(HWND Window, WCHAR Drive)
         Show(Window, Drive, T_BUSY, Request.Busy, MB_ICONWARNING);
 }
 
+/* as Show, for a volume that may have no letter */
+static int
+ShowLuks(HWND Window, const WCHAR *Message, UINT Type)
+{
+    return MessageBoxW(Window, Message, Text(T_LUKS_UNLOCK), MB_SETFOREGROUND | Type);
+}
+
+static void
+ShowLuksError(HWND Window, DWORD Error)
+{
+    WCHAR Message[512];
+
+    StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_FAILED), Error);
+    ShowLuks(Window, Message, MB_OK | MB_ICONERROR);
+}
+
+static void
+RefreshDrives(WCHAR Drive, LONG Event)
+{
+    WCHAR Root[] = L"X:\\";
+
+    if (Drive) {
+        Root[0] = Drive;
+        SHChangeNotify(Event, SHCNF_PATHW, Root, NULL);
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Root, NULL);
+    }
+}
+
+static void
+UnlockLuks(HWND Window, ULONG Volume)
+{
+    static const WCHAR *const   Contents[] = { NULL, L"ext", L"XFS", L"ReiserFS", L"Btrfs",
+                                               L"NTFS", L"LVM" };
+    struct lk_volume           *Header;
+    EXT2_LUKS                   Request = { 0 };
+    WCHAR                       Name[160], Message[512];
+    char                        Secret[4 * (CREDUI_MAX_PASSWORD_LENGTH + 1)];
+    DWORD                       Error = ERROR_SUCCESS;
+    IProgressDialog            *Progress;
+    int                         rc;
+
+    Header = (struct lk_volume *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Header));
+    if (!Header)
+        return;
+    rc = lk_open_header(ReadLuks, &Volume, Header);
+    if (rc == LK_OK && !Header->slots)
+        rc = LK_UNSUPPORTED;
+    if (rc != LK_OK) {
+        ShowLuks(Window, Text(rc == LK_UNSUPPORTED ? T_LUKS_CIPHER : T_LUKS_DAMAGED),
+                 MB_OK | MB_ICONERROR);
+        HeapFree(GetProcessHeap(), 0, Header);
+        return;
+    }
+
+    DescribeLuks(Volume, Name, ARRAYSIZE(Name));
+    StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_LUKS_MESSAGE), Name);
+    while (AskPassphrase(Window, Text(T_LUKS_UNLOCK), Message, Name, Error, Secret,
+                         sizeof(Secret))) {
+
+        Progress = StartProgress(Window, Text(T_LUKS_UNLOCK));
+        rc = lk_open(ReadLuks, &Volume, Header, Secret, strlen(Secret), Request.Key);
+        SecureZeroMemory(Secret, sizeof(Secret));
+        Error = ERROR_SUCCESS;
+        if (rc == LK_OK) {
+            Request.Command = EXT2_LUKS_UNLOCK;
+            Request.Volume = Volume;
+            Request.Offset = Header->offset;
+            Request.Size = Header->size;
+            Request.Tweak = Header->tweak;
+            Request.SectorSize = Header->sector_size;
+            Request.KeySize = Header->key_size;
+            Error = SendLuks(&Request, 0);
+            SecureZeroMemory(Request.Key, sizeof(Request.Key));
+        }
+        StopProgress(Progress);
+
+        if (rc == LK_WRONG) {
+            Error = ERROR_INVALID_PASSWORD;
+            continue;
+        }
+        if (rc != LK_OK) {
+            ShowLuksError(Window, rc == LK_MEMORY ? ERROR_NOT_ENOUGH_MEMORY : ERROR_READ_FAULT);
+        } else if (Error != ERROR_SUCCESS) {
+            ShowLuksError(Window, Error);
+        } else if (Request.State != EXT2_LUKS_UNLOCKED) {
+            StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_LUKS_CONTENT),
+                             Request.Content && Request.Content < ARRAYSIZE(Contents) ?
+                             Contents[Request.Content] : Text(T_LUKS_UNKNOWN));
+            ShowLuks(Window, Message, MB_OK | MB_ICONINFORMATION);
+        } else {
+            RefreshDrives(VolumeLetter(Volume), SHCNE_DRIVEADD);
+        }
+        break;
+    }
+    SecureZeroMemory(Secret, sizeof(Secret));
+    HeapFree(GetProcessHeap(), 0, Header);
+}
+
+static void
+LockLuks(HWND Window, ULONG Volume)
+{
+    EXT2_LUKS   Request = { 0 };
+    WCHAR       Drive = VolumeLetter(Volume);
+    DWORD       Error;
+
+    Request.Command = EXT2_LUKS_LOCK;
+    Request.Volume = Volume;
+    Error = SendLuks(&Request, 0);
+    if (Error == ERROR_SHARING_VIOLATION) {
+        if (ShowLuks(Window, Text(T_LUKS_BUSY), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
+            return;
+        Request.Flags = EXT2_LUKS_FORCE;
+        Error = SendLuks(&Request, 0);
+    }
+    if (Error != ERROR_SUCCESS)
+        ShowLuksError(Window, Error);
+    else
+        RefreshDrives(Drive, VolumeLetter(Volume) ? SHCNE_UPDATEDIR : SHCNE_DRIVEREMOVED);
+}
+
+enum { C_UNLOCK, C_LOCK, C_LUKS_UNLOCK, C_LUKS_LOCK };
+
+struct ITEM {
+    int     Action;
+    ULONG   Volume;     /* of LUKS */
+};
+
 struct COMMAND {
     HWND    Window;
     WCHAR   Drive;
-    BOOL    Unlock;
+    ITEM    Item;
 };
 
 /* not in the thread of the Explorer, whose windows would stop */
@@ -475,10 +883,20 @@ CommandThread(LPVOID Context)
 
     delete (COMMAND *)Context;
     if (SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
-        if (Command.Unlock)
+        switch (Command.Item.Action) {
+        case C_UNLOCK:
             Unlock(Command.Window, Command.Drive);
-        else
+            break;
+        case C_LOCK:
             Lock(Command.Window, Command.Drive);
+            break;
+        case C_LUKS_UNLOCK:
+            UnlockLuks(Command.Window, Command.Item.Volume);
+            break;
+        case C_LUKS_LOCK:
+            LockLuks(Command.Window, Command.Item.Volume);
+            break;
+        }
         CoUninitialize();
     }
     InterlockedDecrement(&g_Count);
@@ -487,14 +905,55 @@ CommandThread(LPVOID Context)
 
 /* menu ***********************************************************************/
 
+static const char *const g_Verb[] = { "extunlock", "extlock", "extluksunlock", "extlukslock" };
+
 class ExtKeyMenu : public IShellExtInit, public IContextMenu
 {
     LONG    m_References;
-    WCHAR   m_Drive;
-    int     m_First;        /* what the first command does: 1 unlock, 0 lock */
+    WCHAR   m_Drive;        /* 0 for "This PC" */
+    ITEM    m_Item[MAX_ITEMS];
+    UINT    m_Count;
+
+    /* the text is the one of the action, or more precise */
+    BOOL Add(HMENU Menu, UINT Index, UINT First, UINT Last, int Action, ULONG Volume,
+             const WCHAR *Name)
+    {
+        if (m_Count == MAX_ITEMS || First + m_Count > Last ||
+            !InsertMenuW(Menu, Index, MF_BYPOSITION | MF_STRING, First + m_Count, Name))
+            return FALSE;
+        m_Item[m_Count].Action = Action;
+        m_Item[m_Count++].Volume = Volume;
+        return TRUE;
+    }
+
+    /* the LUKS volumes of all disks, with or without a letter */
+    void AddComputer(HMENU Menu, UINT Index, UINT First, UINT Last)
+    {
+        HMENU   List = CreatePopupMenu();
+        WCHAR   Name[200], Volume[160];
+        ULONG   i, State;
+
+        if (!List)
+            return;
+        for (i = 1; i <= MAX_VOLUMES; i++) {
+            State = LuksState(i, NULL);
+            if (State == EXT2_LUKS_NONE)
+                continue;
+            DescribeLuks(i, Volume, ARRAYSIZE(Volume));
+            if (State == EXT2_LUKS_LOCKED)
+                StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s...", Volume);
+            else
+                StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s %s", Text(T_LUKS_LOCK), Volume);
+            Add(List, (UINT)-1, First, Last,
+                State == EXT2_LUKS_LOCKED ? C_LUKS_UNLOCK : C_LUKS_LOCK, i, Name);
+        }
+        if (!m_Count || !InsertMenuW(Menu, Index, MF_BYPOSITION | MF_POPUP, (UINT_PTR)List,
+                                     Text(T_LUKS_UNLOCK)))
+            DestroyMenu(List);
+    }
 
 public:
-    ExtKeyMenu() : m_References(1), m_Drive(0), m_First(0) { InterlockedIncrement(&g_Count); }
+    ExtKeyMenu() : m_References(1), m_Drive(0), m_Count(0) { InterlockedIncrement(&g_Count); }
     virtual ~ExtKeyMenu() { InterlockedDecrement(&g_Count); }
 
     STDMETHODIMP QueryInterface(REFIID Id, void **Object)
@@ -526,8 +985,10 @@ public:
         WCHAR       Path[MAX_PATH];
 
         m_Drive = 0;
-        if (!Data || FAILED(Data->GetData(&Format, &Medium)))
+        if (!Data)
             return E_INVALIDARG;
+        if (FAILED(Data->GetData(&Format, &Medium)))
+            return S_OK;            /* "This PC" isn't a file */
         if (DragQueryFileW((HDROP)Medium.hGlobal, 0xffffffff, NULL, 0) == 1 &&
             DragQueryFileW((HDROP)Medium.hGlobal, 0, Path, ARRAYSIZE(Path)) == 3 &&
             Path[1] == L':' && Path[2] == L'\\')
@@ -538,27 +999,38 @@ public:
 
     STDMETHODIMP QueryContextMenu(HMENU Menu, UINT Index, UINT First, UINT Last, UINT Flags)
     {
-        BOOL    CanUnlock;
+        WCHAR   Name[64];
+        ULONG   Volume, State;
         int     Keys;
-        UINT    Used = 0;
 
-        if ((Flags & CMF_DEFAULTONLY) || !m_Drive || Last < First + 1)
+        m_Count = 0;
+        if ((Flags & CMF_DEFAULTONLY) || Last < First + 1)
             return S_OK;
 
-        /* nothing in the menu of other disks, or without encrypted directories */
-        Keys = CountKeys(m_Drive);
-        if (Keys < 0)
-            return S_OK;
-        CanUnlock = ListLocked(m_Drive, NULL, 1) != 0;
-
-        m_First = CanUnlock;
-        if (CanUnlock && InsertMenuW(Menu, Index, MF_BYPOSITION | MF_STRING, First + Used, Text(T_UNLOCK))) {
-            Used++;
-            Index++;
+        if (!m_Drive) {
+            AddComputer(Menu, Index, First, Last);
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_Count);
         }
-        if (Keys && InsertMenuW(Menu, Index, MF_BYPOSITION | MF_STRING, First + Used, Text(T_LOCK)))
-            Used++;
-        return MAKE_HRESULT(SEVERITY_SUCCESS, 0, Used);
+
+        Volume = VolumeNumber(m_Drive);
+        State = LuksState(Volume, NULL);
+        if (State == EXT2_LUKS_LOCKED) {
+            StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s...", Text(T_LUKS_UNLOCK));
+            Add(Menu, Index, First, Last, C_LUKS_UNLOCK, Volume, Name);
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_Count);
+        }
+
+        /* nothing in the menu of other disks, or without encrypted directories. There can
+           be some in a LUKS volume, that is then locked with them */
+        Keys = CountKeys(m_Drive);
+        if (Keys >= 0 && ListLocked(m_Drive, NULL, 1) &&
+            Add(Menu, Index, First, Last, C_UNLOCK, 0, Text(T_UNLOCK)))
+            Index++;
+        if (State == EXT2_LUKS_UNLOCKED)
+            Add(Menu, Index, First, Last, C_LUKS_LOCK, Volume, Text(T_LUKS_LOCK));
+        else if (Keys > 0)
+            Add(Menu, Index, First, Last, C_LOCK, 0, Text(T_LOCK));
+        return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_Count);
     }
 
     STDMETHODIMP InvokeCommand(CMINVOKECOMMANDINFO *Info)
@@ -569,16 +1041,14 @@ public:
         UINT        Id;
 
         if (!IS_INTRESOURCE(Info->lpVerb)) {
-            if (!lstrcmpiA(Info->lpVerb, "extunlock"))
-                Id = !m_First;
-            else if (!lstrcmpiA(Info->lpVerb, "extlock"))
-                Id = m_First;
-            else
+            for (Id = 0; Id < m_Count && lstrcmpiA(Info->lpVerb, g_Verb[m_Item[Id].Action]); Id++)
+                ;
+            if (Id == m_Count)
                 return E_FAIL;
         } else {
             Id = LOWORD(Info->lpVerb);
         }
-        if (Id > 1)
+        if (Id >= m_Count)
             return E_INVALIDARG;
 
         Command = new (std::nothrow) COMMAND;
@@ -586,7 +1056,7 @@ public:
             return E_OUTOFMEMORY;
         Command->Window = Info->hwnd;
         Command->Drive = m_Drive;
-        Command->Unlock = Id == 0 && m_First;
+        Command->Item = m_Item[Id];
 
         /* the library stays loaded until the end of the thread */
         InterlockedIncrement(&g_Count);
@@ -605,17 +1075,17 @@ public:
 
     STDMETHODIMP GetCommandString(UINT_PTR Id, UINT Type, UINT *, CHAR *Name, UINT Max)
     {
-        BOOL IsUnlock = Id == 0 && m_First;
+        static const int Help[] = { T_HELP_UNLOCK, T_HELP_LOCK, T_HELP_LUKS_UNLOCK, T_HELP_LUKS_LOCK };
 
-        if (Id > 1)
+        if (Id >= m_Count)
             return E_INVALIDARG;
         switch (Type) {
         case GCS_VERBW:
-            return StringCchCopyW((WCHAR *)Name, Max, IsUnlock ? L"extunlock" : L"extlock");
+            return StringCchPrintfW((WCHAR *)Name, Max, L"%S", g_Verb[m_Item[Id].Action]);
         case GCS_VERBA:
-            return StringCchCopyA(Name, Max, IsUnlock ? "extunlock" : "extlock");
+            return StringCchCopyA(Name, Max, g_Verb[m_Item[Id].Action]);
         case GCS_HELPTEXTW:
-            return StringCchCopyW((WCHAR *)Name, Max, Text(IsUnlock ? T_HELP_UNLOCK : T_HELP_LOCK));
+            return StringCchCopyW((WCHAR *)Name, Max, Text(Help[m_Item[Id].Action]));
         }
         return E_NOTIMPL;
     }
@@ -676,6 +1146,10 @@ DllCanUnloadNow(void)
 #define KEY_CLASS       L"Software\\Classes\\CLSID\\" CLSID_TEXT
 #define KEY_MENU        L"Software\\Classes\\Drive\\shellex\\ContextMenuHandlers\\Ext2Fsd"
 
+/* "This PC" */
+#define KEY_COMPUTER    L"Software\\Classes\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\shellex\\" \
+                        L"ContextMenuHandlers\\Ext2Fsd"
+
 static LSTATUS
 SetText(const WCHAR *Key, const WCHAR *Value, const WCHAR *Data)
 {
@@ -692,13 +1166,15 @@ DllRegisterServer(void)
 
     if (!Length || Length >= ARRAYSIZE(Path))
         return E_FAIL;
-    Error = SetText(KEY_CLASS, NULL, L"Ext2Fsd encrypted folders");
+    Error = SetText(KEY_CLASS, NULL, L"Ext2Fsd encrypted folders and volumes");
     if (!Error)
         Error = SetText(KEY_CLASS L"\\InprocServer32", NULL, Path);
     if (!Error)
         Error = SetText(KEY_CLASS L"\\InprocServer32", L"ThreadingModel", L"Apartment");
     if (!Error)
         Error = SetText(KEY_MENU, NULL, CLSID_TEXT);
+    if (!Error)
+        Error = SetText(KEY_COMPUTER, NULL, CLSID_TEXT);
     return HRESULT_FROM_WIN32(Error);
 }
 
@@ -706,6 +1182,7 @@ STDAPI
 DllUnregisterServer(void)
 {
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_MENU);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_COMPUTER);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_CLASS);
     return S_OK;
 }
