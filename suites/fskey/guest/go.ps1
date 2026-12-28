@@ -1,6 +1,6 @@
 . C:\t\note.ps1; . C:\t\driver.ps1
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
-Add-Type @'
+Add-Type -ReferencedAssemblies System.Core @'
 using System; using System.IO; using System.Runtime.InteropServices; using System.Security.Cryptography; using System.ComponentModel; using Microsoft.Win32.SafeHandles; using System.Threading; using System.Collections.Generic;
 public static class K {
   [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr sec, uint d, uint f, IntPtr t);
@@ -19,7 +19,7 @@ public static class K {
   // without the cache, chunk is a multiple of 512 and not always of the block
   public static string Raw(string p, int chunk) { IntPtr b = VirtualAlloc(IntPtr.Zero, (IntPtr)chunk, 0x3000, 4); var m = new byte[chunk]; int r;
     using (var s = SHA256.Create()) using (var h = Open(p, 0x80000000, 0x20000000)) { while (true) { if (!ReadFile(h, b, chunk, out r, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); if (e == 38) break; throw new Win32Exception(e); } if (r == 0) break; Marshal.Copy(b, m, 0, r); s.TransformBlock(m, 0, r, m, 0); if (r < chunk) break; } return Hex(s); } }
-  public static string Map(string p) { long n = new FileInfo(p).Length; using (var s = SHA256.Create()) using (var f = new FileStream(p, FileMode.Open, FileAccess.Read)) using (var m = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(f, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read, null, HandleInheritability.None, false)) using (var v = m.CreateViewStream(0, n, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read)) { var b = new byte[70001]; int r; while ((r = v.Read(b, 0, b.Length)) > 0) s.TransformBlock(b, 0, r, b, 0); return Hex(s); } }
+  public static string Map(string p) { long n = new FileInfo(p).Length; using (var s = SHA256.Create()) using (var f = new FileStream(p, FileMode.Open, FileAccess.Read)) using (var m = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(f, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read, HandleInheritability.None, false)) using (var v = m.CreateViewStream(0, n, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read)) { var b = new byte[70001]; int r; while ((r = v.Read(b, 0, b.Length)) > 0) s.TransformBlock(b, 0, r, b, 0); return Hex(s); } }
   // threads that read the same files at random places, cached or not, compared with good
   public static string Storm(string[] files, int threads, int seconds) { var good = new Dictionary<string, byte[]>(); foreach (var f in files) good[f] = File.ReadAllBytes(f); long bad = 0, done = 0; string err = ""; var end = DateTime.Now.AddSeconds(seconds); var ts = new List<Thread>();
     for (int t = 0; t < threads; t++) { int id = t; var th = new Thread(() => { try { var r = new Random(id); IntPtr b = VirtualAlloc(IntPtr.Zero, (IntPtr)131072, 0x3000, 4); var m = new byte[131072];
