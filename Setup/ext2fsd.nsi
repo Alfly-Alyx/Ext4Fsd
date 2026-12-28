@@ -47,10 +47,14 @@ LoadLanguageFile "${NSISDIR}\Contrib\Language files\${NAME}.nlf"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
-; VolFormat is downloaded when the installation program runs, if it is missing.
+; VolFormat is downloaded when the installation program runs, if it is missing or
+; older than this version. Don't use a version before 1.1 here, its installation
+; program replaces a newer one.
 ; Update both lines for a new version, the hash is in VolFormat-setup.exe.sha256.
-!define VOLFORMAT_URL "https://github.com/Alfly-Alyx/VolFormat/releases/download/v1.0/VolFormat-setup.exe"
-!define VOLFORMAT_SHA256 "69f4bf2d9d78a44d8373d0176cd59d85a88006e93077f7fef39a2a2bcd84d0ea"
+!include "WordFunc.nsh"
+!define VOLFORMAT_VERSION "1.1"
+!define VOLFORMAT_URL "https://github.com/Alfly-Alyx/VolFormat/releases/download/v${VOLFORMAT_VERSION}/VolFormat-setup.exe"
+!define VOLFORMAT_SHA256 "cd63ab86bc045abc18fac3c3b4c89a22dec5d07de55866503b1b6a923e92e166"
 !define FMTPATH_X86 "..\Ext2Fmt\Release\x86"
 !define FMTPATH_X64 "..\Ext2Fmt\Release\x64"
 !define FCKPATH_X86 "..\Ext2Fsck\Release\x86"
@@ -315,8 +319,12 @@ view32:
 ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat" \
                    "DisplayVersion"
 SetRegView 32
-StrCmp $0 "" 0 register
+StrCpy $1 $0 ; the installed version, empty if there is none
+StrCmp $1 "" download
+${VersionCompare} $1 "${VOLFORMAT_VERSION}" $0
+StrCmp $0 2 0 register ; 2: older
 
+download:
 DetailPrint "$(VOLFORMAT_DOWNLOAD)"
 SetOutPath $INSTDIR
 File "volformat.ps1"
@@ -329,7 +337,8 @@ Delete "$INSTDIR\volformat.ps1"
 Delete "$INSTDIR\VolFormat-setup.exe"
 StrCmp $0 "0" register
     DetailPrint "$(VOLFORMAT_FAILED)"
-    Goto done
+    ; an older version can use our filesystems too.
+    StrCmp $1 "" done
 
 register:
 ; add the filesystems to the list of VolFormat, see Ext2Fmt\volfmt.h.

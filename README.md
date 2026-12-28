@@ -103,7 +103,7 @@ Changes to the source code in git after latest release
     - The installation program adds the filesystems to VolFormat, a
       separate program that formats volumes with any installed
       filesystem, see Ext2Fmt/volfmt.h. VolFormat is downloaded and
-      installed first if it is missing.
+      installed first if it is missing or older than 1.1.
 
     - An installation program that contains e2fsck.exe must be offered
       together with the source code of e2fsck.exe. Ext2Fsck/source.sh
