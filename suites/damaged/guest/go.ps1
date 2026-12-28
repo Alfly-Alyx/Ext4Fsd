@@ -8,7 +8,8 @@ function Mon($c) { Note "MON $c"; Start-Sleep 3 }
 function Dirty($l) { $o = (fsutil dirty query "${l}:") -join ' '; if ($o -match 'is NOT Dirty') { 'clean' } elseif ($o -match 'is Dirty') { 'DIRTY' } else { $o } }
 function Go($exe, $a) { $o = & $sys\cmd.exe /c "`"$sys\$exe`" $a < C:\t\yes.txt 2>&1"; $script:rc = $LASTEXITCODE; $o | ? { $_ } | Select-Object -Last 6 | % { Note "   | $_" } }
 "`r`nY`r`n" | Set-Content C:\t\yes.txt
-if ((Get-Content C:\t\mode.txt).Trim() -ne 'gui') {
+$mode = (Get-Content C:\t\mode.txt).Trim()
+if ($mode -notlike 'gui*') {
   foreach ($e in 'CLEAN2 clean', 'CLEAN3 clean', 'CLEAN4 clean', 'LIVE4 clean', 'LIVE3 clean', 'LIVE2 DIRTY', 'LIVENOJ DIRTY', 'LIVEERR DIRTY', 'ERR DIRTY', 'SBSUM DIRTY', 'JNL DIRTY') {
     $n, $x = $e.Split(' '); On $n; Note "$n file system $([IO.DriveInfo]::new('X').DriveFormat), $((Get-ChildItem X:\ -Recurse -File -EA 0).Count) files"; check "$n state" (Dirty X) $x; Off }
   # damage that is found while the volume is used, and the event that is sent then
@@ -66,6 +67,7 @@ function Unplug($n) { Get-Process | ? { $_.MainWindowTitle -match 'Properties|Er
 Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("user32")] public static extern bool ShowWindow(System.IntPtr h, int n);'
 [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 6)
 Windows start; $sh = New-Object -ComObject Shell.Application
+if ($mode -eq 'gui') {
 foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'GUIBAD', 'GUI2', 'GD') { Plug $n
   # 1. the notification
   Watch "$n toast" 6; Shot "$n-toast"; if ($n -in 'FATBAD', 'GUIBAD', 'GUI2') { Repair "$n-toast" }
@@ -77,4 +79,12 @@ foreach ($n in 'FATBAD2', 'GUIPROP', 'GD') { Plug $n; Mon 'sendkey esc'
   # 4. Check, in the Tools page of the properties
   Start-Process powershell "-WindowStyle Hidden -c `$s = New-Object -ComObject Shell.Application; `$s.NameSpace(17).ParseName('${l}:\').InvokeVerb('properties'); Start-Sleep 90"; Watch "$n props" 6
   [void](Press '^File system:$' 5); Mon 'sendkey ctrl-tab'; Start-Sleep 2; Shot "$n-tools"; Mon 'sendkey alt-c'; Watch "$n check" 6; Shot "$n-check"; Repair "$n-check"; Note "$n state $(Dirty $l)"; Unplug $n }
+}
+function Look($n, $t, $rm) { Note "=== plug $n, $t"; Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; $v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm"
+  Watch "$n $t" 25; $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; Note "$n letter '$l', $((Get-Volume $l).DriveType), $(Dirty $l)"; Shot "$n-$t"; if ($n -notmatch 'OK') { Repair "$n-$t" }; Unplug $n }
+if ($mode -eq 'gui2') { foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'GUIBAD', 'GUI2') { Look $n fixed off }
+# as on a PC that was used before: what happens with removable drives was already chosen (open the folder)
+$h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
+foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
+foreach ($n in 'FATOK3', 'FATBAD3', 'GUIOK3', 'GUIBAD3') { Look $n default on } }
 Note "failed: $bad"; Note ' FIN'

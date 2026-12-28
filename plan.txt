@@ -1,4 +1,1 @@
-a control-master damaged master nogd
-a damaged damaged dirty nogd
-a all-damaged damaged all nogui
-b all-windows damaged all gui
+a all-windows damaged all gui2
