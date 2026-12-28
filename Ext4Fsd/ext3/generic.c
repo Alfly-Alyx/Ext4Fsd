@@ -135,7 +135,9 @@ Ext2ReportDamage(
     IN PEXT2_VCB            Vcb
 )
 {
-    if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+    /* one disk of a mirror must not be repaired alone */
+    if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR) ||
+        IsFlagOn(Vcb->Flags, VCB_RAID_MIRROR)) {
         return;
     }
 

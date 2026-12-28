@@ -2984,8 +2984,9 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* Linux and e2fsck clear EXT4_VALID_FS while they modify a volume that
            has no journal. With a journal it stays set, so a volume that only
            needed the recovery of its journal is not reported. */
-        if (!IsFlagOn(sb->s_state, EXT4_VALID_FS) ||
-            IsFlagOn(sb->s_state, EXT4_ERROR_FS)) {
+        if (!IsFlagOn(Vcb->Flags, VCB_RAID_MIRROR) &&
+            (!IsFlagOn(sb->s_state, EXT4_VALID_FS) ||
+             IsFlagOn(sb->s_state, EXT4_ERROR_FS))) {
             SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
         }
 

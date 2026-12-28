@@ -4,6 +4,7 @@
 #include "stdafx.h"
 #include "ext2mgr.h"
 #include "CheckVolume.h"
+#include "..\Ext2Fmt\extcheck.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -20,13 +21,15 @@ static char THIS_FILE[] = __FILE__;
  * filesystem. So only volumes that have the superblock in the normal place are
  * accepted, like in chkdsk (see Ext2Fmt\uext.c).
  */
-static DWORD Ext2FindSuperblock(LPCTSTR Device, PBOOL Found)
+static DWORD Ext2FindSuperblock(LPCTSTR Device, PBOOL Found,
+                                const char **Problem)
 {
     HANDLE  Handle;
     PUCHAR  Buffer;
     DWORD   Bytes = 0, rc = ERROR_SUCCESS;
 
     *Found = FALSE;
+    *Problem = NULL;
 
     Buffer = (PUCHAR)VirtualAlloc(NULL, SUPERBLOCK_READ, MEM_COMMIT,
                                   PAGE_READWRITE);
@@ -41,13 +44,14 @@ static DWORD Ext2FindSuperblock(LPCTSTR Device, PBOOL Found)
     } else {
         if (!ReadFile(Handle, Buffer, SUPERBLOCK_READ, &Bytes, NULL)) {
             rc = GetLastError();
+        } else if (Bytes == SUPERBLOCK_READ) {
+            *Found = Buffer[SUPERBLOCK_MAGIC] == 0x53 &&
+                     Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF;
+        }
+        if (*Found) {
+            *Problem = ExtRepairProblem(Handle);
         }
         CloseHandle(Handle);
-    }
-    if (rc == ERROR_SUCCESS && Bytes == SUPERBLOCK_READ) {
-        *Found = Buffer[SUPERBLOCK_MAGIC] == 0x53 &&
-                 Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF &&
-                 memcmp(Buffer, "LUKS\xba\xbe", 6) != 0;
     }
     VirtualFree(Buffer, 0, MEM_RELEASE);
 
@@ -62,6 +66,7 @@ void Ext2CheckVolume(CWnd *pParent, const CString &sDevice,
     CHAR                System[MAX_PATH] = {0};
     CString             text, device, command;
     HWND                hWnd = pParent ? pParent->GetSafeHwnd() : NULL;
+    const char          *problem;
     BOOL                found;
     DWORD               error;
     int                 rc;
@@ -84,7 +89,7 @@ void Ext2CheckVolume(CWnd *pParent, const CString &sDevice,
         device = "\\\\.\\GLOBALROOT" + sDevice;
     }
 
-    error = Ext2FindSuperblock(device, &found);
+    error = Ext2FindSuperblock(device, &found, &problem);
     if (error) {
         text.Format("%s\n\nThe volume could not be read, error %u.",
                     (LPCTSTR)sTitle, error);
@@ -96,6 +101,12 @@ void Ext2CheckVolume(CWnd *pParent, const CString &sDevice,
                "No ext2, ext3 or ext4 filesystem was found. If there was one "
                "and its superblock is damaged, use e2fsck.exe in a command "
                "prompt.";
+        MessageBox(hWnd, text, "Check volume", MB_OK | MB_ICONSTOP);
+        return;
+    }
+
+    if (problem) {
+        text = sTitle + "\n\n" + problem;
         MessageBox(hWnd, text, "Check volume", MB_OK | MB_ICONSTOP);
         return;
     }
