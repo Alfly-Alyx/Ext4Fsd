@@ -372,7 +372,7 @@ Ext2MarkInUse(IN PEXT2_VCB Vcb)
     /* It must be on the disk before the other blocks. The cache can't be flushed
        here, because blocks are pinned. */
     Delta = SUPER_BLOCK_OFFSET & (SECTOR_SIZE - 1);
-    Length = (Delta + sizeof(EXT2_SUPER_BLOCK) + SECTOR_SIZE - 1) &
+    Length = (Delta + (ULONG)sizeof(EXT2_SUPER_BLOCK) + SECTOR_SIZE - 1) &
              ~((ULONG)SECTOR_SIZE - 1);
     Offset.QuadPart = SUPER_BLOCK_OFFSET - Delta;
 
