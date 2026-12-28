@@ -1,5 +1,5 @@
 name: windows 10 and 11
-on: { push: { branches: [ 'ci/unlock-test' ] } }
+on: { push: { branches: [ 'ci/luks-test' ] } }
 # The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
 # the public part, the build job encrypts its files for these keys, and the last job deletes them.
 permissions: { contents: read, actions: read }
