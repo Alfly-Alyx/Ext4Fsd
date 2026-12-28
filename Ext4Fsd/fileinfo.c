@@ -1561,6 +1561,16 @@ Ext2SetRenameInfo(
         goto errorout;
     }
 
+    /* before anything is changed */
+    if (bMove) {
+        Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    } else {
+        Status = Ext2CryptCheckDirectory(IrpContext, Vcb, TargetMcb);
+    }
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     DEBUG(DL_RES, ("Ext2SetRenameInfo: rename %wZ to %wZ\\%wZ\n",
                    &Mcb->FullName, &TargetMcb->FullName, &FileName));
 
@@ -1901,6 +1911,11 @@ Ext2SetLinkInfo(
 
     if (!TargetDcb || !ParentDcb) {
         Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto errorout;
+    }
+
+    Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    if (!NT_SUCCESS(Status)) {
         goto errorout;
     }
 

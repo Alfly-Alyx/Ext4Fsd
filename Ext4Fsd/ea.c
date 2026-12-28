@@ -515,7 +515,7 @@ Ext2SetEa (
 		//
 		// Remove all existing EA entries.
 		//
-		ext4_xattr_purge_items(&xattr_ref);
+		ext4_xattr_remove_user_items(&xattr_ref);
 		xattr_ref.dirty = TRUE;
 		Status = STATUS_SUCCESS;
 

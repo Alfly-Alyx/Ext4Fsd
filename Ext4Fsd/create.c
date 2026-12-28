@@ -637,7 +637,15 @@ Ext2ScanDir (
              * does not. Keep the name as it is on disk, otherwise the entry
              * can't be found later when it is to be deleted or renamed.
              */
-            if (de->d_name.len == dir_entry->name_len) {
+            if (Parent->Crypt) {
+                UCHAR Name[EXT3_NAME_LEN + 1];
+                ULONG Length;
+
+                if (Ext2CryptDecryptName(Parent, dir_entry->name, dir_entry->name_len,
+                                         Name, &Length) && Length == de->d_name.len) {
+                    RtlCopyMemory(de->d_name.name, Name, Length);
+                }
+            } else if (de->d_name.len == dir_entry->name_len) {
                 RtlCopyMemory(de->d_name.name, dir_entry->name,
                               dir_entry->name_len);
             }
@@ -781,7 +789,7 @@ Ext2OverwriteEa(
         //
         // Remove all existing EA entries.
         //
-        ext4_xattr_purge_items(&xattr_ref);
+        ext4_xattr_remove_user_items(&xattr_ref);
         xattr_ref.dirty = TRUE;
         Status = STATUS_SUCCESS;
 
@@ -1377,9 +1385,12 @@ Openit:
                 }
             }
 
-            /* The names and the data can't be read without the key. Opening it
+            /* The names and the data can't be used without the key. Opening it
                for the attributes is still possible. */
-            if (FlagOn(DesiredAccess, FILE_READ_DATA) ||
+            if (FlagOn(DesiredAccess, FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA) ||
+                CreateDisposition == FILE_SUPERSEDE ||
+                CreateDisposition == FILE_OVERWRITE ||
+                CreateDisposition == FILE_OVERWRITE_IF ||
                 (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE))) {
                 Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
                 if (!NT_SUCCESS(Status)) {
@@ -2114,6 +2125,11 @@ Ext2CreateInode(
                    Parent->Mcb->ShortName.Buffer,
                    Parent->Inode->i_ino));
 
+    Status = Ext2CryptCheckDirectory(IrpContext, Vcb, Parent->Mcb);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     Status = Ext2NewInode(IrpContext, Vcb, iGrp, Type, &iNo);
     if (!NT_SUCCESS(Status)) {
         goto errorout;
@@ -2159,6 +2175,14 @@ Ext2CreateInode(
     } else {
         /* save inode body to cache */
         Ext2SaveInode(IrpContext, Vcb, &Inode);
+    }
+
+    if (IsInodeEncrypted(Vcb, &Parent->Mcb->Inode)) {
+        Status = Ext2CryptNewInode(IrpContext, Vcb, Parent->Mcb, &Inode);
+        if (!NT_SUCCESS(Status)) {
+            Ext2FreeInode(IrpContext, Vcb, iNo, Type);
+            goto errorout;
+        }
     }
 
     /* add new entry to its parent */
