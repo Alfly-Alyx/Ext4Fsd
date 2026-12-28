@@ -2651,7 +2651,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
 
         /* load all gorup desc */
         if (!Ext2LoadGroup(Vcb)) {
-            Status = STATUS_UNSUCCESSFUL;
+            Status = STATUS_DISK_CORRUPT_ERROR;
             __leave;
         }
         GroupLoaded = TRUE;
