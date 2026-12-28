@@ -41,7 +41,9 @@ public class Ev : NativeWindow { public static string Got = "";
   if (Test-Path C:\t\uext.dll) { Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'SET4 after chkdsk' (Dirty X) clean; Off
     On ERR; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'ERR after chkdsk' (Dirty X) clean }
   Off
-  if (Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq 'GD' }) { On GD; Note "GD file system $([IO.DriveInfo]::new('X').DriveFormat)"; Note "GD state $(Dirty X)"; try { Get-ChildItem X:\ -EA Stop | Out-Null; Note 'GD readable' } catch { Note "GD: $_" }; Off }
+  # volumes that can't be mounted
+  if (Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq 'GD' }) { foreach ($n in 'GDE4 EXT4', 'GDE2 EXT2', 'GD EXT4') { $n, $f = $n.Split(' '); On $n; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; Note "$n before: file system '$g', state $(Dirty X)"
+    cmd /c 'dir X:\ 2>&1' | select -Last 1 | % { Note "   $_" }; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; Start-Sleep 2; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n after chkdsk" "$g $(Dirty X) $(@(Get-ChildItem X:\ -File -EA 0).Count) files" "$f clean 40 files"; Off } }
   Note "failed: $bad"; Note ' FIN'; exit }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes

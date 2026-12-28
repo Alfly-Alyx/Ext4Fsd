@@ -1,2 +1,1 @@
-a all-windows damaged all gui3
-b all-tools damaged all gui
+a all-damaged damaged all nogui
