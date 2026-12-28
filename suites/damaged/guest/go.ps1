@@ -104,5 +104,12 @@ if ($mode -eq 'gui3') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
   mkdir 'C:\Program Files\VolFormat' -Force | Out-Null; Copy-Item C:\t\VolRepair.exe 'C:\Program Files\VolFormat'; Note "task: $(schtasks /create /tn VolFormat\Repair /xml C:\t\task.xml /f)"
   foreach ($d in 'GUIOK on', 'GUILIVE on', 'VF4 on', 'VF2 on', 'VFIX off', 'INO on') { $n, $rm = $d.Split(' '); Note "=== VolFormat $n, removable $rm"; $t0 = Get-Date; Attach $n $rm; Start-Sleep 8; Letter
     if ($n -eq 'INO') { Watch $n 8; Events; Note 'reading f7'; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { Note "$_" } }
-    Watch "$n question" 20; Events; Shot "$n-question"; if ($n -notin 'GUIOK', 'GUILIVE') { Repair "$n-question" }; Note "$n state $(Dirty $l)"; Unplug $n } }
+    Watch "$n question" 20; Events; Shot "$n-question"; if ($n -notin 'GUIOK', 'GUILIVE') { Repair "$n-question" }; Note "$n state $(Dirty $l)"; Unplug $n }
+  # both : the question of VolFormat is on the screen, then the notification of Windows is pressed
+  function Questions { $r = foreach ($w in $ae::RootElement.FindAll('Children', $all)) { try { $k = $w.Current; $p = (Get-Process -Id $k.ProcessId -EA 0).ProcessName; if ($k.ClassName -eq '#32770' -or $p -eq 'VolRepair') { $p } } catch { } }; "[$(@($r) -join ' ')]" }
+  foreach ($n in 'VFBOTH', 'VFBOTH2') { Note "=== both $n"; $t0 = Get-Date; Attach $n on; $c = $false; $last = ''
+    while (((Get-Date) - $t0).TotalSeconds -lt 60) { $x = Questions; if ($x -ne $last) { $last = $x; Note "windows after $([int]((Get-Date) - $t0).TotalSeconds) s: $x" }
+      if (!$c -and [N.T]::Toast() -and $x -match 'VolRepair') { Note "toast after $([int]((Get-Date) - $t0).TotalSeconds) s"; Shot "$n-both"; [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); $c = $true; Note 'toast pressed' }
+      Start-Sleep -Milliseconds 250 }
+    Letter; Windows "$n both"; Shot "$n-end"; [void](Press '^(Continue without scanning|Cancel)$'); Unplug $n } }
 Note "failed: $bad"; Note ' FIN'
