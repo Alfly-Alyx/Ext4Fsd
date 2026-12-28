@@ -2756,7 +2756,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         /* If the media was taken out, it could have been changed elsewhere
            before it came back. The cached metadata must not be used or written
            then, so it's mounted again like another volume. */
-        if (NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
+        /* After a failed commit, the volume can only be used again when a new Vcb
+           has recovered the journal. */
+        if (!(JournalLocked && Vcb->Journal.State == EXT2_JOURNAL_ABORTED) &&
+                NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
                 (ext2_sb->s_magic == EXT2_SUPER_MAGIC) &&
                 (memcmp(ext2_sb->s_uuid, SUPER_BLOCK->s_uuid, 16) == 0) &&
                 (memcmp(ext2_sb->s_volume_name, SUPER_BLOCK->s_volume_name, 16) ==0)) {
