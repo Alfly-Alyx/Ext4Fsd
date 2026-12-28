@@ -97,7 +97,7 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
     [DllImport("user32")] static extern bool SystemParametersInfo(int a, int p, System.IntPtr v, int f); public static bool Duration(int s) { return SystemParametersInfo(0x2017, 0, (System.IntPtr)s, 0); }
     public static System.IntPtr Toast() { System.IntPtr h = System.IntPtr.Zero; while ((h = FindWindowEx(System.IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", "New notification")) != System.IntPtr.Zero) { int c = 0; DwmGetWindowAttribute(h, 14, out c, 4); if (c == 0 && IsWindowVisible(h)) return h; } return System.IntPtr.Zero; }'
   function Toast-Text { $h = [N.T]::Toast(); if ($h -eq [IntPtr]::Zero) { return '' }; try { return 'toast: ' + ((Texts ($ae::FromHandle($h)) 0) -join ' | ') } catch { return 'toast' } }
-  function Attach($n, $rm) { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); $script:t0 = Get-Date; Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
+  function Attach($n, $rm, $snap = 'off') { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); $script:t0 = Get-Date; Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw,snapshot=$snap"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
   function Age { [int]((Get-Date) - $t0).TotalSeconds }
   function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; "'$l' $((Get-Volume $l -EA 0).DriveType) $([IO.DriveInfo]::new("$l").DriveFormat) $(Dirty $l)" }
   function Events { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | ? ProviderName -eq 'Ext2Fsd').Count }
@@ -136,6 +136,12 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
       Unplug $n; Gone }
     Attach GUIOK on; Start-Sleep 8; [void](Letter); foreach ($i in 1..3) { Signal 1000; Note "healthy, signal ${i}: $(Alert 8)"; Close-Alert }; Unplug GUIOK; Gone
     # 2. the driver sends the signal by itself when damage is found in use, and it is still known at the next plug
+    function Folders { @($sh.Windows() | % LocationURL) -join ', ' }
+    # several times with the same healthy looking disk (snapshot=on), the 3rd to 5th time with an open folder
+    foreach ($i in 1..5) { Attach INO on on; Start-Sleep 10; $v = Letter; Gone; if ($i -ge 3) { Start-Process explorer.exe "${l}:\"; Start-Sleep 5 }; $b1 = Folders; $t0 = Get-Date; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; $x = Alert 40
+      Note "COUNT in use ${i}: $x, was $v, is $(Dirty $l), event 55 $(Events), folder before '$b1', after '$(Folders)'"; if ($i -in 1, 3) { Shot "INO-use$i" }; Close-Alert; $sh.Windows() | % { try { $_.Quit() } catch { } }; Unplug INO; Gone }
+    # is the folder closed by the removal ? the arrival alone
+    Attach GUIBAD on on; Start-Sleep 12; $v = Letter; Gone; foreach ($i in 1..4) { Start-Process explorer.exe "${l}:\"; Start-Sleep 5; $b1 = Folders; Send 0x92404; $x = Alert 20; Note "COUNT arrival alone ${i}: $x, $v, folder before '$b1', after '$(Folders)'"; Close-Alert; $sh.Windows() | % { try { $_.Quit() } catch { } } }; Unplug GUIBAD; Gone
     Note '=== in use'; Attach INO on; Start-Sleep 10; Note "INO at first: $(Alert 10), $(Letter)"; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "after reading the damaged file: $(Alert 30), $(Dirty $l)"; Shot INO-auto; Close-Alert; Unplug INO; Gone; foreach ($i in 1..3) { Attach INO on; $x = Alert 30; Note "INO plugged again ${i}: $x, $(Letter)"; Close-Alert; Unplug INO; Gone }
     # 3. restart with a damaged disk
     sc.exe config Ext2Fsd start= auto | Out-Null; Attach GUI2 on; Start-Sleep 12; [void](Letter); Close-Alert; Set-Content $sm $l; Note 'restart'; Restart-Computer -Force; Start-Sleep 300 }
