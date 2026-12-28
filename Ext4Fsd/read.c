@@ -227,6 +227,14 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
+            /* If the metadata can't be read because the volume must be verified,
+               an exception stops the request that needs it, maybe when half of
+               its changes are done. The next request verifies the volume, and
+               nothing is written to the disk before. */
+            if (PagingIo) {
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+            }
+
             BlockArray.Irp = NULL;
             BlockArray.Lba = ByteOffset.QuadPart;
             BlockArray.Offset = 0;

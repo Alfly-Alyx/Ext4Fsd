@@ -231,12 +231,17 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
 
                         if (Irp) {
 
+                            /* nothing would catch an exception raised here */
                             if (!NT_SUCCESS(Status)) {
-                                IoSetHardErrorOrVerifyDevice(Irp, RealDevice);
-                                ASSERT (STATUS_VERIFY_REQUIRED != Status);
-                                Ext2NormalizeAndRaiseStatus(IrpContext, Status);
+                                Status = FsRtlNormalizeNtstatus(Status,
+                                                                STATUS_UNEXPECTED_IO_ERROR);
+                                Ext2CompleteIrpContext(IrpContext, Status);
+                                Irp = NULL;
+                                goto errorout;
                             }
 
+                            /* otherwise the request would never be completed */
+                            IrpContext->ExceptionInProgress = FALSE;
                             Status = Ext2QueueRequest(IrpContext);
                         }
 
