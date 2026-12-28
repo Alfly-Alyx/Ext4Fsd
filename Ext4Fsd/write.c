@@ -242,6 +242,17 @@ Ext2ZeroDiskRange (
     ULONG           Size, Done, Part;
     NTSTATUS        Status = STATUS_SUCCESS;
 
+    /* zeros on the disk would not be zeros in the file */
+    if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+        while (Start < End && NT_SUCCESS(Status)) {
+            Size = (ULONG)min(End - Start, 0x4000000);
+            Status = Ext2CryptWriteFile(IrpContext, Vcb, Mcb, (ULONGLONG)Start,
+                                        NULL, Size);
+            Start += Size;
+        }
+        return Status;
+    }
+
     if (Start >= End) {
         return STATUS_SUCCESS;
     }
@@ -318,6 +329,11 @@ Ext2ZeroNewBlocks (
     LONGLONG        Block[2];
     ULONG           i, Count = 0;
     NTSTATUS        Status = STATUS_SUCCESS;
+
+    /* the encrypted writes take care of it */
+    if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+        return STATUS_SUCCESS;
+    }
 
     if (Offset & (BLOCK_SIZE - 1)) {
         Block[Count++] = Offset - (Offset & (BLOCK_SIZE - 1));
@@ -911,6 +927,16 @@ Ext2WriteInode (
             *BytesWritten = 0;
         }
 
+        if (bDirectIo && IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Buffer = Ext2GetUserBuffer(IrpContext->Irp);
+            if (Buffer) {
+                Status = Ext2CryptWriteFile(IrpContext, Vcb, Mcb, Offset, Buffer, Size);
+            } else {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            }
+            __leave;
+        }
+
         Status = Ext2BuildExtents (
                      IrpContext,
                      Vcb,
@@ -1064,6 +1090,13 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
         if (IsFileDeleted(Fcb->Mcb) ||
             (IsSymLink(Fcb) && IsFileDeleted(Fcb->Mcb->Target)) ) {
             Status = STATUS_FILE_DELETED;
+            __leave;
+        }
+
+        /* the key was loaded when the file was opened */
+        if (IsInodeEncrypted(Vcb, Fcb->Inode) && !IsDirectory(Fcb) &&
+            !Fcb->Mcb->Crypt) {
+            Status = STATUS_FILE_ENCRYPTED;
             __leave;
         }
 
