@@ -338,21 +338,28 @@ Ext2SetupService(BOOL bInstall)
 
             DWORD error = GetLastError();
             if (error == ERROR_SERVICE_EXISTS) {
-                MessageBox(NULL, _T("Ext2Srv is already registered."), NULL,
-                           MB_OK | MB_ICONERROR);
-            } else {
+                // an update, the file could be in another directory now
+                hService = OpenService(hManager, _T("Ext2Srv"),
+                                       SERVICE_CHANGE_CONFIG);
+                if (hService != NULL) {
+                    if (ChangeServiceConfig(hService,
+                                            SERVICE_WIN32_OWN_PROCESS |
+                                            SERVICE_INTERACTIVE_PROCESS,
+                                            SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+                                            Target, NULL, NULL, NULL, NULL,
+                                            NULL, NULL)) {
+                        error = ERROR_SUCCESS;
+                    }
+                    CloseServiceHandle(hService);
+                }
+            }
+            if (error != ERROR_SUCCESS) {
                 MessageBox(NULL, _T("Ext2Srv couldn't be registered."), NULL,
                            MB_OK | MB_ICONERROR);
             }
         } else {
 
             CloseServiceHandle(hService);
-
-			// got Ext2Mgr installed as a service
-            MessageBox(NULL, _T("Ext2Srv service was successfully registered. \n\n"
-				"You can modify the default settings and start/stop it from Control Panel.\n"
-				"The service will automatically run the next time when system is restarted.\n"),
-                NULL, MB_OK | MB_ICONINFORMATION);
         }
 
     } else {
@@ -382,10 +389,7 @@ Ext2SetupService(BOOL bInstall)
             }
 
             // remove the service from the SCM
-            if (DeleteService(hService)) {
-                MessageBox(NULL, _T("Ext2Srv: service has been unregistered."),
-                           NULL, MB_OK | MB_ICONINFORMATION);
-            } else {
+            if (!DeleteService(hService)) {
                 DWORD error = GetLastError();
                 if (error == ERROR_SERVICE_MARKED_FOR_DELETE) {
                     MessageBox(NULL, _T("Ext2Srv: service is already unregistered"),
