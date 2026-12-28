@@ -6,9 +6,11 @@ disk B1 gpt 300; D="B1"
 if [ "$1" = control ]; then touch guest/control.txt; else
   disk B2 mbr 420; disk B3 gpt 1500; disk B4 gpt 700; disk B5 mbr 600; D="B1 B2 B3 B4 B5"
   truncate -s 402M $W/K4.raw; L=$(losetup -fP --show -b 4096 $W/K4.raw); sgdisk -n1:256:+400M -t1:0700 $L >/dev/null; losetup -d $L
+  for s in T1 T2; do disk $s mbr 400; done
   EXTRA="-device usb-ehci,id=ehci -drive if=none,id=dk,format=raw,file=$W/K4.raw,cache=writeback -device usb-storage,bus=ehci.0,drive=dk,serial=K4,logical_block_size=4096,physical_block_size=4096"
+  for s in T1 T2; do EXTRA="$EXTRA -drive if=none,id=d$s,format=raw,file=$W/$s.raw,cache=writeback -device usb-storage,bus=ehci.0,drive=d$s,serial=$s,removable=on"; done
 fi
-vm 45 $D; R=$?; [ "$1" = control ] || D="$D K4"
+vm 45 $D; R=$?; [ "$1" = control ] || D="$D K4 T1 T2"
 for s in $D; do S=512; [ $s = K4 ] && S=4096; z=$(sfdisk -J $W/$s.raw 2>/dev/null | grep -c start); L=$(losetup -fP --show -b $S $W/$s.raw); udevadm settle; sleep 1
   if printf 'Test-1234-abcd' | cryptsetup open --type bitlk --key-file - ${L}p1 bl; then
     e2fsck -fn /dev/mapper/bl >$W/f 2>&1; echo "LINUX $s e2fsck $? $(tail -1 $W/f)"; debugfs -R 'stat <1>' /dev/mapper/bl 2>/dev/null | sed -n '/BLOCKS/,$p' | cut -c1-300
