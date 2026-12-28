@@ -14,7 +14,7 @@ $bin = (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\
 & "$bin\link.exe" /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OUT:pkg\nofo.sys nofo.obj "$kit\Lib\$v\km\x64\ntoskrnl.lib"; if ($LASTEXITCODE) { throw 'nofo' }
 $null = Set-AuthenticodeSignature pkg\nofo.sys -Certificate $c -HashAlgorithm SHA256
 # VolRepair.exe : asks for the repair when the driver has written event 55
-git clone -q -b repair-window https://github.com/Alfly-Alyx/VolFormat vf; git -C vf checkout -q 1ac65d1; if ($LASTEXITCODE) { throw "1ac65d1" }; git -C vf log -1 --format='VolFormat %h'; msbuild vf\repair\repair.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$top\vf\" /v:q /nologo; if ($LASTEXITCODE) { throw 'VolRepair' }
+git clone -q -b repair-window https://github.com/Alfly-Alyx/VolFormat vf; git -C vf checkout -q 10ab7c3; if ($LASTEXITCODE) { throw "10ab7c3" }; git -C vf log -1 --format='VolFormat %h'; msbuild vf\repair\repair.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$top\vf\" /v:q /nologo; if ($LASTEXITCODE) { throw 'VolRepair' }
 Copy-Item vf\build\Release\x64\VolRepair.exe, vf\repair\task.xml pkg
 # v071 : the published version of Bo, for comparison
 mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile pkg\v071\Ext2Fsd-setup.exe

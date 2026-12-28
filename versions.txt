@@ -2,3 +2,4 @@
 master  master                      sys
 dirty   fix/report-damaged-volumes  sys
 all     test/report-damaged-all     setup
+raid    fix/refuse-raid-members     sys
