@@ -1,2 +1,3 @@
 a unlock unlock uk
+a key fskey uk
 a key-all fskey all
