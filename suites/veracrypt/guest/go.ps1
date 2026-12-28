@@ -13,7 +13,7 @@ Get-Process VeraCrypt -EA 0 | Stop-Process -Force
 function VcDriver($f) { sc.exe stop veracrypt | Out-Null; Start-Sleep 2; New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\veracrypt VeraCryptConfig -Value $f -PropertyType DWord -Force | Out-Null; Note "VeraCrypt driver, options $('{0:x}' -f $f): $(sc.exe start veracrypt | Select-String STATE, FAILED)" }
 Start-Ext2Fsd
 function Vm($dev, $l, $o = '') { $p = Start-Process $vc "/q /s /v `"$dev`" /l $l /p $pw /pim 1 /hash sha512 $o" -PassThru; $null = $p.Handle; if (!$p.WaitForExit(120000)) { Note "TIMEOUT mount $dev"; Note 'SHOT mount'; Start-Sleep 5; $p.Kill(); return }; Start-Sleep 2
-  if ($p.ExitCode -or !(Test-Path "\\.\${l}:")) { Note "mount $dev : exit $($p.ExitCode)" } }
+  $script:mounted = !$p.ExitCode; if ($p.ExitCode -or !(Test-Path "\\.\${l}:")) { Note "mount $dev : exit $($p.ExitCode)" } }
 function Vd($l) { $t = Get-Date; $p = Start-Process $vc "/q /s /d $l" -PassThru; $null = $p.Handle; if (!$p.WaitForExit(120000)) { Note "TIMEOUT dismount $l"; Note 'SHOT dismount'; Start-Sleep 5; $p.Kill(); return }; check "dismount $l" $p.ExitCode 0; Note "   $([int]((Get-Date) - $t).TotalSeconds) s" }
 function Fs($l) { try { [IO.DriveInfo]::new($l).DriveFormat } catch { "$_" } }
 # files that are not as expected
@@ -39,7 +39,7 @@ if (!$two) {
 foreach ($n in 'C4 EXT4', 'C3 EXT3', 'C2 EXT2') { $n, $f = $n.Split(' '); Cycle $n "${hl}:\$n.hc" $f }
 foreach ($n in 'HDD EXT4', 'P3 EXT3', 'P2 EXT2') { $n, $f = $n.Split(' '); Cycle $n (Dev $n) $f }
 Cycle 'C4 removable' "${hl}:\C4.hc" EXT4 '/m rm'
-Note '=== read-only, journal not recovered'; Vm "${hl}:\RO.hc" V '/m ro'; check 'RO file system' (Fs V) EXT4; Note "RO files that differ: $(Differ V sums.txt)"; try { [IO.File]::WriteAllText('V:\x.txt', 'x'); check 'RO write' 'possible' 'refused' } catch { Note "RO write: $_" }; Vd V
+Note '=== read-only, journal not recovered'; Vm "${hl}:\RO.hc" V '/m ro'; check 'RO mounted by VeraCrypt' $mounted True; check 'RO file system' (Fs V) EXT4; Note "RO files that differ: $(Differ V sums.txt)"; try { [IO.File]::WriteAllText('V:\x.txt', 'x'); check 'RO write' 'possible' 'refused' } catch { Note "RO write: $_" }; Vd V
 if ($mode -eq 'full') {
   foreach ($n in 'CBAD', 'PBAD') { Note "=== repair $n"; $d = if ($n -eq 'CBAD') { "${hl}:\CBAD.hc" } else { Dev PBAD }; Vm $d V; check "$n file system" (Fs V) EXT4; Go $sys\chkdsk.exe 'V:'; check "$n chkdsk" $rc 3; Go $sys\chkdsk.exe 'V: /f'; check "$n chkdsk /f" $rc 1; Go $sys\chkdsk.exe 'V:'; check "$n chkdsk again" $rc 0
     check "$n files of Linux that differ" (Differ V sums.txt) 0; Work V; Vd V }
@@ -60,5 +60,14 @@ if (Test-Path $df) { Note '=== hard disk, automatic, with more requests allowed 
 # still locked: nothing may be written there
 foreach ($n in 'LOCK', 'LUKS') { Note "=== $n, locked"; [void](Dev $n); $l = (Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter; if (!$l -or $l -eq [char]0) { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter L; $l = 'L' }
   Note "$n letter $l, file system '$(Fs $l)'"; cmd /c "dir ${l}:\ 2>&1" | select -Last 1 | % { Note "   $_" }; if ($mode -eq 'full') { Go $sys\chkdsk.exe "${l}: /f"; if (Test-Path $df) { Go $df "${l}: /D"; Go $df "${l}: /L" } } }
+# pulled out while files are written: SERIAL, then volume, letter and name of each one that is on it
+function Pull($serial, $list) { Note "=== $serial pulled out while files are written"; Remove-Item C:\t\pulled, C:\t\ready-* -EA 0; $ps = foreach ($x in $list) { Vm $x[0] $x[1]; check "$($x[2]) mounted" $mounted True; Note "$($x[2]) file system $(Fs $x[1])"; $q = Start-Process powershell "-ExecutionPolicy Bypass -File C:\t\writer.ps1 $($x[1]) $($x[2])" -PassThru -WindowStyle Hidden; $null = $q.Handle; $q }
+  for ($i = 0; $i -lt 60 -and @(dir C:\t\ready-* -EA 0).Count -lt $list.Count; $i++) { Start-Sleep 1 }; Start-Sleep 3; Note "PULL $serial"; Start-Sleep 5; 'x' > C:\t\pulled
+  foreach ($q in $ps) { if (!$q.WaitForExit(120000)) { Note "TIMEOUT writer on $serial"; Note 'SHOT writer' } }; foreach ($x in $list) { if (Test-Path "C:\t\ack-$($x[2]).txt") { Get-Content "C:\t\ack-$($x[2]).txt" -Encoding UTF8 | % { Note $_ } }
+    $q = Start-Process $vc "/q /s /f /d $($x[1])" -PassThru; $null = $q.Handle; if ($q.WaitForExit(60000)) { Note "$($x[2]) forced dismount: exit $($q.ExitCode)" } else { Note "TIMEOUT forced dismount $($x[2])"; Note 'SHOT dismount'; Start-Sleep 5; $q.Kill() } }
+  Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-4) } -EA 0 | ? { $_.Id -in 50, 55, 57, 140, 157 } | group ProviderName, Id | % { Note "   event $($_.Name): $($_.Count)" } }
+Pull UEXT @(, @((Dev UEXT), 'V', 'UEXT')); Pull UNTFS @(, @((Dev UNTFS), 'V', 'UNTFS'))
+[void](Dev UHOST); $ul = (Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter; if (!$ul -or $ul -eq [char]0) { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter U; $ul = 'U' }
+Pull UHOST @(@("${ul}:\VE.hc", 'V', 'VE'), @("${ul}:\VN.hc", 'W', 'VN'))
 Note 'SHOT end'; Start-Sleep 3
 Get-Disk | ? { $_.Number } | % { Set-Disk $_.Number -IsOffline $true }; Start-Sleep 3; Note "failed: $bad"; Note ' FIN'

@@ -1,3 +1,2 @@
-a veracrypt-071 veracrypt v071 rw
 a veracrypt-all veracrypt all full
 a veracrypt-defrag veracrypt defrag full
