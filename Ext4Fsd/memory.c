@@ -1580,6 +1580,11 @@ Ext2FreeMcb (IN PEXT2_VCB Vcb, IN PEXT2_MCB Mcb)
         Ext2FreeEntry(Mcb->de);
     }
 
+    if (Mcb->Crypt) {
+        Ext2CryptFreeInfo(Mcb->Crypt);
+        Mcb->Crypt = NULL;
+    }
+
     Mcb->Identifier.Type = 0;
     Mcb->Identifier.Size = 0;
 
@@ -2457,9 +2462,15 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
 
         /* Reject mounting volume if we encounter unsupported incompat features */
-        if (FlagOn(sb->s_feature_incompat, ~EXT4_FEATURE_INCOMPAT_SUPP)) {
+        if (FlagOn(sb->s_feature_incompat, ~(EXT4_FEATURE_INCOMPAT_SUPP |
+                                             EXT4_FEATURE_INCOMPAT_SUPP_RO))) {
             Status = STATUS_UNRECOGNIZED_VOLUME;
             __leave;
+        }
+
+        /* Mount the volume RO if it can have encrypted directories */
+        if (FlagOn(sb->s_feature_incompat, EXT4_FEATURE_INCOMPAT_SUPP_RO)) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
         }
 
         /* Mount the volume RO if we encounter unsupported ro_compat features */
@@ -2517,6 +2528,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         ExInitializeResourceLite(&Vcb->McbLock);
         ExInitializeResourceLite(&Vcb->FcbLock);
         ExInitializeResourceLite(&Vcb->sbi.s_gd_lock);
+        Ext2CryptInitVcb(Vcb);
 #ifndef _WIN2K_TARGET_
         ExInitializeFastMutex(&Vcb->Mutex);
         FsRtlSetupAdvancedHeader(&Vcb->Header,  &Vcb->Mutex);
@@ -2804,7 +2816,9 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
          * previously didn't change the revision level when setting the flags,
          * so there is a chance incompat flags are set on a rev 0 filesystem.
          */
-        features = EXT3_HAS_INCOMPAT_FEATURE(&Vcb->sb, ~EXT4_FEATURE_INCOMPAT_SUPP);
+        features = EXT3_HAS_INCOMPAT_FEATURE(&Vcb->sb,
+                                             ~(EXT4_FEATURE_INCOMPAT_SUPP |
+                                               EXT4_FEATURE_INCOMPAT_SUPP_RO));
         if (features & EXT4_FEATURE_INCOMPAT_DIRDATA) {
             SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
             ClearFlag(features, EXT4_FEATURE_INCOMPAT_DIRDATA);
@@ -2975,6 +2989,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             }
 
             if (VcbResourceInitialized) {
+                Ext2CryptDestroyVcb(Vcb);
                 ExDeleteResourceLite(&Vcb->FcbLock);
                 ExDeleteResourceLite(&Vcb->McbLock);
                 ExDeleteResourceLite(&Vcb->MetaInode);
@@ -3044,6 +3059,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
     FsRtlUninitializeLargeMcb(&(Vcb->Extents));
 
     Ext2CleanupAllMcbs(Vcb);
+    Ext2CryptDestroyVcb(Vcb);
 
     Ext2DropBH(Vcb);
 

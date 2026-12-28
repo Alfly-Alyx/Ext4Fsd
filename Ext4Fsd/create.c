@@ -118,6 +118,16 @@ Ext2FollowLink (
             __leave;
         }
 
+        /* read the symlink target path */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            bOemBuffer = TRUE;
+            goto converted;
+        }
+
         /* the path can't be longer than one block, the inode is corrupted
            otherwise */
         if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
@@ -149,6 +159,8 @@ Ext2FollowLink (
         if (!NT_SUCCESS(Status)) {
             __leave;
         }
+
+converted:
 
         /* convert Linux slash to Windows backslash */
         for (i=0; i < OemName.Length; i++) {
@@ -665,6 +677,13 @@ Ext2ScanDir (
                 __leave;
             }
         }
+
+        /* the names on the disk can't be compared without the key */
+        Status = Ext2CryptPrepare(IrpContext, Vcb, Parent);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
+        Status = STATUS_NO_SUCH_FILE;
 
         de = Ext2BuildEntry(Vcb, Parent, FileName);
         if (!de) {
@@ -1432,6 +1451,17 @@ Openit:
                     Mcb = Mcb->Target;
                     Ext2ReferMcb(Mcb);
                     ASSERT (!IsMcbSymLink(Mcb));
+                }
+            }
+
+            /* The names and the data can't be read without the key. Opening it
+               for the attributes is still possible. */
+            if (FlagOn(DesiredAccess, FILE_READ_DATA) ||
+                (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE))) {
+                Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2DerefMcb(Mcb);
+                    __leave;
                 }
             }
 
