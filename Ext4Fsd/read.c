@@ -408,7 +408,7 @@ Ext2ReadInode (
         //
 
         if (bDirectIo) {
-            RealSize = CEILING_ALIGNED(ULONG, Size, SECTOR_SIZE - 1);
+            RealSize = CEILING_ALIGNED(ULONG, Size, SECTOR_SIZE);
         } else {
             RealSize = Size;
         }

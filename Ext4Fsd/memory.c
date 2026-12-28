@@ -1263,6 +1263,9 @@ Ext2BuildExtents(
         /* try to BlockMap in case failed to access Extents cache */
         if (!IsZoneInited(Mcb) || (bAlloc && Block == 0)) {
 
+            /* how many blocks are to be written */
+            Mapped = bAlloc ? End - Start : 0;
+
             Status = Ext2BlockMap(
                              IrpContext,
                              Vcb,
