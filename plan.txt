@@ -1,1 +1,2 @@
-a all-windows damaged all gui
+a all-damaged damaged all nogui
+b all-windows damaged all gui3

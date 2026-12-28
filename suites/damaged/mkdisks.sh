@@ -23,3 +23,4 @@ r=$(od -An -tu2 -j14 -N2 FATBAD.img | tr -d ' '); f=$(od -An -tu4 -j36 -N4 FATBA
 for n in *.img; do n=${n%.img}; truncate -s 62M $D/$n.raw; echo '2048,122880,7' | sfdisk -q $D/$n.raw; dd if=$n.img of=$D/$n.raw bs=1M seek=1 conv=notrunc status=none
   case $n in FAT*) ;; *) echo "$n: $(dumpe2fs -h $n.img 2>/dev/null | grep '^Filesystem state\|^FS Error count' | tr -s ' ' | paste -sd' ') $(dumpe2fs -h $n.img 2>/dev/null | grep -o needs_recovery || true)";; esac; done
 for n in FATOK FATBAD GUIOK GUIBAD; do cp $D/$n.raw $D/${n}3.raw; done
+cp $D/GUIBAD.raw $D/VF4.raw; cp $D/GUIBAD.raw $D/VFIX.raw; cp $D/GUI2.raw $D/VF2.raw

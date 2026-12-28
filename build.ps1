@@ -13,6 +13,9 @@ $bin = (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\
 & "$bin\cl.exe" /nologo /c /kernel /GS- /W3 /O2 /D_AMD64_ /DAMD64 /D_WIN64 /D_WIN32_WINNT=0x0A00 "/I$kit\Include\$v\km" "/I$kit\Include\$v\shared" "/I$kit\Include\$v\km\crt" nofo\nofo.c; if ($LASTEXITCODE) { throw 'nofo' }
 & "$bin\link.exe" /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OUT:pkg\nofo.sys nofo.obj "$kit\Lib\$v\km\x64\ntoskrnl.lib"; if ($LASTEXITCODE) { throw 'nofo' }
 $null = Set-AuthenticodeSignature pkg\nofo.sys -Certificate $c -HashAlgorithm SHA256
+# VolRepair.exe : asks for the repair when the driver has written event 55
+git clone -q --depth 1 -b repair-window https://github.com/Alfly-Alyx/VolFormat vf; git -C vf log -1 --format='VolFormat %h'; msbuild vf\repair\repair.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$top\vf\" /v:q /nologo; if ($LASTEXITCODE) { throw 'VolRepair' }
+Copy-Item vf\build\Release\x64\VolRepair.exe, vf\repair\task.xml pkg
 # v071 : the published version of Bo, for comparison
 mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile pkg\v071\Ext2Fsd-setup.exe
 7z x -aou -ox071 pkg\v071\Ext2Fsd-setup.exe | Out-Null; 'v0.71 published by Bo' > pkg\v071\commit.txt

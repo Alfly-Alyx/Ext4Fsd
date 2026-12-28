@@ -32,6 +32,7 @@ public class Ev : NativeWindow { public static string Got = "";
     On $n; check "$n state, mounted again" (Dirty X) DIRTY; Off }
   On GSUM; check 'GSUM state' (Dirty X) DIRTY; Off
   On LIVE4; check 'LIVE4 file' ([IO.File]::ReadAllText('X:\hello.txt').Trim()) 'bonjour ext'; check 'LIVE4 second mount' (Dirty X) clean; Off
+  Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" }
   On SET4; check 'SET4 before' (Dirty X) clean; Note "fsutil: $((fsutil dirty set X:) -join ' ')"; check 'SET4 marked' (Dirty X) DIRTY; Off
   On SET4; check 'SET4 marked, mounted again' (Dirty X) DIRTY
   if (Test-Path C:\t\uext.dll) { Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'SET4 after chkdsk' (Dirty X) clean; Off
@@ -83,4 +84,20 @@ if ($mode -eq 'gui2') { foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'G
 $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
 foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
 foreach ($n in 'FATOK3', 'FATBAD3', 'GUIOK3', 'GUIBAD3') { Look $n default on } }
+if ($mode -eq 'gui3') {
+  Add-Type -Name T -Namespace N -MemberDefinition '[DllImport("user32", CharSet=CharSet.Unicode)] static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string t); [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out int v, int s); [DllImport("user32")] static extern bool IsWindowVisible(System.IntPtr h);
+    public static bool Toast() { System.IntPtr h = System.IntPtr.Zero; while ((h = FindWindowEx(System.IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", "New notification")) != System.IntPtr.Zero) { int c = 0; DwmGetWindowAttribute(h, 14, out c, 4); if (c == 0 && IsWindowVisible(h)) return true; } return false; }'
+  function Attach($n, $rm) { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
+  function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; Note "$n letter '$l', $((Get-Volume $l).DriveType), $([IO.DriveInfo]::new("$l").DriveFormat), $(Dirty $l)" }
+  function Events($t) { Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" } }
+  # the notification of Windows : press it when it is on the screen
+  foreach ($d in 'FATBAD off', 'FATBAD3 on', 'GUIBAD off', 'GUIBAD3 on', 'GUI2 on') { $n, $rm = $d.Split(' '); Note "=== notification $n, removable $rm"; $t0 = Get-Date; Attach $n $rm
+    $t = 0; while ($t -lt 180 -and ![N.T]::Toast()) { Start-Sleep -Milliseconds 300; $t++ }; Letter; Events
+    if ([N.T]::Toast()) { Note "toast after $([int]((Get-Date) - $t0).TotalSeconds) s"; Shot "$n-toast"; [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); Watch "$n toast" 10; Shot "$n-pressed"; Repair "$n-pressed" } else { Note "no toast"; Shot "$n-none" }
+    Note "$n state $(Dirty $l)"; Unplug $n }
+  # the question of VolFormat
+  mkdir 'C:\Program Files\VolFormat' -Force | Out-Null; Copy-Item C:\t\VolRepair.exe 'C:\Program Files\VolFormat'; Note "task: $(schtasks /create /tn VolFormat\Repair /xml C:\t\task.xml /f)"
+  foreach ($d in 'GUIOK on', 'GUILIVE on', 'VF4 on', 'VF2 on', 'VFIX off', 'INO on') { $n, $rm = $d.Split(' '); Note "=== VolFormat $n, removable $rm"; $t0 = Get-Date; Attach $n $rm; Start-Sleep 8; Letter
+    if ($n -eq 'INO') { Watch $n 8; Events; Note 'reading f7'; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { Note "$_" } }
+    Watch "$n question" 20; Events; Shot "$n-question"; if ($n -notin 'GUIOK', 'GUILIVE') { Repair "$n-question" }; Note "$n state $(Dirty $l)"; Unplug $n } }
 Note "failed: $bad"; Note ' FIN'
