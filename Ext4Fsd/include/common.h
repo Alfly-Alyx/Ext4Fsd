@@ -11,6 +11,10 @@ CTL_CODE(FILE_DEVICE_UNKNOWN, 2001, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_APP_MOUNT_POINT \
 CTL_CODE(FILE_DEVICE_UNKNOWN, 2002, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+/* volumes encrypted by Linux (LUKS), with EXT2_LUKS in and out */
+#define IOCTL_APP_LUKS \
+CTL_CODE(FILE_DEVICE_UNKNOWN, 2003, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 /* key of encrypted directories (fscrypt), with EXT2_ENCRYPTION_KEY in and out.
    Sent to the root directory of the volume, or to an encrypted directory, which then
    must be of this key: STATUS_WRONG_PASSWORD if it isn't. "\\.\X:" needs to be opened
@@ -283,6 +287,49 @@ typedef struct _EXT2_ENCRYPTION_KEY {
     ULONG                   Busy;           /* returned by REMOVE: still open,
                                                by QUERY: number of keys */
 } EXT2_ENCRYPTION_KEY, *PEXT2_ENCRYPTION_KEY;
+
+
+/* LUKS volumes: the caller reads the header, asks for the passphrase and finds the key
+   of the volume, always in AES-XTS */
+#define EXT2_LUKS_MAGIC             'LUKS'
+#define EXT2_LUKS_QUERY             0x00000001  /* State and Size of the volume */
+#define EXT2_LUKS_READ              0x00000002  /* the header, from Offset, is returned
+                                                   after the structure */
+#define EXT2_LUKS_UNLOCK            0x00000003  /* only kept if Content is ext: State
+                                                   tells if it is unlocked */
+#define EXT2_LUKS_LOCK              0x00000004  /* ERROR_SHARING_VIOLATION if files are
+                                                   open */
+
+#define EXT2_LUKS_FORCE             0x00000001  /* Flags: lock even if files are open */
+
+#define EXT2_LUKS_NONE              0           /* State: not a LUKS volume */
+#define EXT2_LUKS_LOCKED            1
+#define EXT2_LUKS_UNLOCKED          2
+
+#define EXT2_LUKS_CONTENT_UNKNOWN   0
+#define EXT2_LUKS_CONTENT_EXT       1
+#define EXT2_LUKS_CONTENT_XFS       2
+#define EXT2_LUKS_CONTENT_REISERFS  3
+#define EXT2_LUKS_CONTENT_BTRFS     4
+#define EXT2_LUKS_CONTENT_NTFS      5
+#define EXT2_LUKS_CONTENT_LVM       6
+
+typedef struct _EXT2_LUKS {
+    ULONG                   Magic;
+    ULONG                   Command;
+    ULONG                   Volume;         /* N of \Device\HarddiskVolumeN */
+    ULONG                   Flags;
+    ULONG                   State;          /* returned */
+    ULONG                   Content;        /* returned by UNLOCK */
+    ULONGLONG               Offset;         /* READ: in the volume, UNLOCK: of the data */
+    ULONGLONG               Size;           /* UNLOCK: of the data, 0 to the end of the
+                                               volume. Returned by QUERY */
+    ULONGLONG               Tweak;          /* number of the first sector for XTS, in
+                                               units of 512 bytes */
+    ULONG                   SectorSize;     /* of the encryption, 512 to 4096 */
+    ULONG                   KeySize;        /* 32 or 64 */
+    UCHAR                   Key[64];        /* never returned */
+} EXT2_LUKS, *PEXT2_LUKS;
 
 
 #endif /* _EXT2_COMMON_INCLUDE_ */

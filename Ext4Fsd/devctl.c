@@ -799,6 +799,10 @@ Ext2DeviceControl (IN PEXT2_IRP_CONTEXT IrpContext)
                  );
         break;
 
+    case IOCTL_APP_LUKS:
+        Status = Ext2LuksControl(IrpContext);
+        break;
+
 #if EXT2_UNLOAD
     case IOCTL_PREPARE_TO_UNLOAD:
         Status = Ext2PrepareToUnload(IrpContext);

@@ -441,7 +441,8 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = ':BCC',
     EXT2ICX  = ':XCI',
     EXT2FSD  = ':DSF',
-    EXT2MCB  = ':BCM'
+    EXT2MCB  = ':BCM',
+    EXT2LUK  = ':KUL'
 #else
     EXT2FGD  = 0xE2FD0001,
     EXT2VCB  = 0xE2FD0002,
@@ -449,7 +450,8 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = 0xE2FD0004,
     EXT2ICX  = 0xE2FD0005,
     EXT2FSD  = 0xE2FD0006,
-    EXT2MCB  = 0xE2FD0007
+    EXT2MCB  = 0xE2FD0007,
+    EXT2LUK  = 0xE2FD0008
 #endif
 } EXT2_IDENTIFIER_TYPE;
 
@@ -468,6 +470,7 @@ typedef struct _EXT2_IDENTIFIER {
 
 typedef struct _EXT2_MCB  EXT2_MCB, *PEXT2_MCB;
 typedef struct _EXT2_CRYPT_INFO EXT2_CRYPT_INFO, *PEXT2_CRYPT_INFO;
+typedef struct _EXT2_LUKS_DEVICE EXT2_LUKS_DEVICE, *PEXT2_LUKS_DEVICE;
 
 
 typedef PVOID   PBCB;
@@ -764,6 +767,9 @@ typedef struct _EXT2_VCB {
     ERESOURCE                   CryptLock;
     LIST_ENTRY                  CryptKeys;
     ULONG                       CryptKeyCount;
+
+    /* if TargetDeviceObject is the one of an unlocked LUKS volume */
+    PEXT2_LUKS_DEVICE           Luks;
 } EXT2_VCB, *PEXT2_VCB;
 
 //
@@ -3045,6 +3051,37 @@ Ext2CryptReadFile(
 
 NTSTATUS
 Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// luks.c
+//
+
+VOID
+Ext2LuksInitialize(VOID);
+
+VOID
+Ext2LuksUnload(VOID);
+
+BOOLEAN
+Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+
+PEXT2_LUKS_DEVICE
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice);
+
+VOID
+Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksForget(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksDereference(PEXT2_LUKS_DEVICE Luks);
+
+NTSTATUS
+Ext2LuksControl(IN PEXT2_IRP_CONTEXT IrpContext);
 
 //
 // ext3\recover.c

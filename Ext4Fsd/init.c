@@ -75,6 +75,8 @@ DriverUnload (IN PDRIVER_OBJECT DriverObject)
 
     Ext2UnloadAllNls();
 
+    Ext2LuksUnload();
+
     ExDeleteResourceLite(&Ext2Global->Resource);
 
     ExDeleteNPagedLookasideList(&(Ext2Global->Ext2DentryLookasideList));
@@ -499,6 +501,7 @@ DriverEntry (
 
     InitializeListHead(&(Ext2Global->VcbList));
     ExInitializeResourceLite(&(Ext2Global->Resource));
+    Ext2LuksInitialize();
 
     /* query registry settings */
     Ext2QueryRegistrySettings(RegistryPath);
