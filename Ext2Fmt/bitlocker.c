@@ -3,8 +3,10 @@
  *
  * An unlocked volume has the size of the partition, but some parts of it are
  * used by BitLocker: three copies of its metadata, and the place where it
- * stores the encrypted first sectors of the volume. These parts read as
- * zeroes, and nothing but zeroes can be written to them. A filesystem that
+ * stores the encrypted first sectors of the volume. These are 16 sectors, but
+ * several megabytes with BitLocker To Go, because a small FAT filesystem with
+ * a program to read the data is in front of the volume then. These parts read
+ * as zeroes, and nothing but zeroes can be written to them. A filesystem that
  * doesn't know about them loses data there.
  *
  * Windows only tells NTFS, FAT and exFAT about these parts, so they are read
@@ -20,6 +22,7 @@
 #define FVE_SIGNATURE       "-FVE-FS-"
 #define FVE_METADATA_SIZE   65536
 #define FVE_COPIES          3
+#define FVE_MAX_START       (64 * 1024 * 1024)
 
 /* volume header, the first sector of the partition */
 #define FVE_HEADER_OFFSETS      176     /* after the identifier */
@@ -83,7 +86,7 @@ static BOOL AddRange(MKEXT_RANGE *Ranges, uint32_t *Count, ULONGLONG Offset,
                      ULONGLONG Length, ULONGLONG VolumeSize, DWORD SectorSize)
 {
     if (Offset == 0 || Offset % SectorSize || Length == 0 ||
-        Length > FVE_METADATA_SIZE || Offset > VolumeSize ||
+        Length > FVE_MAX_START || Offset > VolumeSize ||
         Length > VolumeSize - Offset) {
         return FALSE;
     }
@@ -147,7 +150,7 @@ static DWORD ReadRanges(HANDLE Volume, HANDLE Disk, ULONGLONG Start,
         }
 
         memcpy(&Sectors, Buffer + FVE_BLOCK_START_SECTORS, sizeof(Sectors));
-        if (Sectors == 0 || Sectors > FVE_METADATA_SIZE / SectorSize) {
+        if (Sectors == 0 || Sectors > FVE_MAX_START / SectorSize) {
             return ERROR_NOT_SUPPORTED;
         }
         if (i == 0) {
@@ -166,12 +169,20 @@ static DWORD ReadRanges(HANDLE Volume, HANDLE Disk, ULONGLONG Start,
 
     /* if this isn't true then the layout is something unknown */
     for (i = 0; i < *Count; i++) {
-        rc = ReadAt(Volume, Ranges[i].Offset, Buffer, (DWORD)Ranges[i].Length);
-        if (rc) {
-            return rc;
-        }
-        if (!IsZero(Buffer, (DWORD)Ranges[i].Length)) {
-            return ERROR_NOT_SUPPORTED;
+        DWORD Done, Size;
+
+        for (Done = 0; Done < (DWORD)Ranges[i].Length; Done += Size) {
+            Size = (DWORD)Ranges[i].Length - Done;
+            if (Size > BITLOCKER_BUFFER_SIZE) {
+                Size = BITLOCKER_BUFFER_SIZE;
+            }
+            rc = ReadAt(Volume, Ranges[i].Offset + Done, Buffer, Size);
+            if (rc) {
+                return rc;
+            }
+            if (!IsZero(Buffer, Size)) {
+                return ERROR_NOT_SUPPORTED;
+            }
         }
     }
 
