@@ -2278,6 +2278,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
     USHORT                      Buffer[2];
     ULONG                       ChangeCount = 0, features;
     CC_FILE_SIZES               FileSizes;
+    GET_LENGTH_INFORMATION      LengthInfo;
     int                         i, has_huge_files;
 
     BOOLEAN                     VcbResourceInitialized = FALSE;
@@ -2439,6 +2440,23 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             Vcb->PartitionInformation.PartitionLength.QuadPart = DiskSize;
             PartSize = DiskSize;
             Status = STATUS_SUCCESS;
+        }
+
+        /* Mount the volume RO if the partition is smaller than the filesystem,
+           since the blocks after its end can't be written. The size above is
+           not used, it can be rounded down to whole cylinders */
+        IoctlSize = sizeof(GET_LENGTH_INFORMATION);
+        if (NT_SUCCESS(Ext2DiskIoControl(
+                           TargetDevice,
+                           IOCTL_DISK_GET_LENGTH_INFO,
+                           NULL,
+                           0,
+                           &LengthInfo,
+                           &IoctlSize )) &&
+            LengthInfo.Length.QuadPart > 0 &&
+            ext3_blocks_count(sb) > (ULONGLONG)LengthInfo.Length.QuadPart / Vcb->BlockSize) {
+            DEBUG(DL_ERR, ( "Ext2InitializeVcb: the partition is smaller than the filesystem.\n"));
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
         }
         Vcb->Header.AllocationSize.QuadPart =
             Vcb->Header.FileSize.QuadPart = PartSize;
