@@ -66,6 +66,11 @@ int fscrypt_decrypt_block(void *data_key, void *tweak_key, unsigned __int64 bloc
                           unsigned char *data, unsigned int size);
 int fscrypt_decrypt_name(void *name_key, const unsigned char *in, unsigned int size,
                          unsigned char *out, unsigned int *out_size);
+int fscrypt_encrypt_block(void *data_key, void *tweak_key, unsigned __int64 block,
+                          unsigned char *data, unsigned int size);
+int fscrypt_encrypt_name(void *name_key, const unsigned char *in, unsigned int size,
+                         unsigned char *out, unsigned int out_size);
+unsigned int fscrypt_padded_size(unsigned int size, unsigned int padding, unsigned int max);
 unsigned int fscrypt_name_size(unsigned int size, unsigned int padding);
 
 #endif /* _FSCRYPT_HEADER_ */

@@ -2,7 +2,7 @@
  * COPYRIGHT:        See COPYRIGHT.TXT
  * PROJECT:          Ext2 File System Driver for WinNT/2K/XP
  * FILE:             crypt.c
- * PURPOSE:          Reading of the encrypted directories of Linux (fscrypt).
+ * PURPOSE:          Encrypted directories of Linux (fscrypt).
  *                   The keys are only kept in nonpaged memory, they are never
  *                   written on a disk, in the registry or in the debug output.
  */
@@ -21,10 +21,13 @@ extern PEXT2_GLOBAL Ext2Global;
 /* limit of what is kept in nonpaged memory for one volume */
 #define EXT2_MAX_MASTER_KEYS        64
 
-/* read and decrypted at once */
+/* read or written at once */
 #define EXT2_CRYPT_CHUNK            (64 * 1024)
 
 #define EXT2_CRYPT_MAGIC            'RC2E'
+
+/* more than the size of the extended attribute of an encrypted inode */
+#define EXT2_CRYPT_CONTEXT          64
 
 /* a key given by the user, linked to Vcb->CryptKeys */
 typedef struct _EXT2_MASTER_KEY {
@@ -42,11 +45,12 @@ typedef struct _EXT2_AES_KEY {
     FAST_MUTEX          Lock;
 } EXT2_AES_KEY, *PEXT2_AES_KEY;
 
-/* what is needed to read an encrypted inode, Mcb->Crypt */
+/* what is needed to use an encrypted inode, Mcb->Crypt */
 struct _EXT2_CRYPT_INFO {
     struct fscrypt_policy   Policy;
     EXT2_AES_KEY            Data;       /* data of a file, or names */
     EXT2_AES_KEY            Tweak;      /* only for the data of a file */
+    KEVENT                  Writer;     /* signaled if nobody writes the data */
 };
 
 static BCRYPT_ALG_HANDLE    Ext2CryptAes;
@@ -279,7 +283,36 @@ Ext2CryptFreeInfo(PEXT2_CRYPT_INFO Info)
     Ext2FreePool(Info, EXT2_CRYPT_MAGIC);
 }
 
-/* the policy and the nonce of an inode */
+/* the policy and the nonce of an inode, as they are on the disk */
+static NTSTATUS
+Ext2CryptReadContext(
+    IN PEXT2_IRP_CONTEXT        IrpContext,
+    IN PEXT2_VCB                Vcb,
+    IN PEXT2_MCB                Mcb,
+    OUT PUCHAR                  Context,
+    OUT size_t                 *Size
+)
+{
+    struct ext4_xattr_ref   Ref;
+    int                     rc;
+
+    *Size = 0;
+    RtlZeroMemory(&Ref, sizeof(Ref));
+
+    rc = ext4_fs_get_xattr_ref(IrpContext, Vcb, Mcb, &Ref);
+    if (rc)
+        return Ext2WinntError(rc);
+    rc = ext4_fs_get_xattr(&Ref, EXT4_XATTR_INDEX_ENCRYPTION, FSCRYPT_XATTR_NAME,
+                           sizeof(FSCRYPT_XATTR_NAME) - 1, Context, EXT2_CRYPT_CONTEXT, Size);
+    Ref.dirty = FALSE;
+    ext4_fs_put_xattr_ref(&Ref);
+
+    if (rc || *Size > EXT2_CRYPT_CONTEXT)
+        return STATUS_FILE_CORRUPT_ERROR;
+
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 Ext2CryptReadPolicy(
     IN PEXT2_IRP_CONTEXT        IrpContext,
@@ -288,24 +321,15 @@ Ext2CryptReadPolicy(
     OUT struct fscrypt_policy  *Policy
 )
 {
-    struct ext4_xattr_ref   Ref;
-    UCHAR                   Context[64];
-    size_t                  Size = 0;
-    int                     rc;
+    UCHAR       Context[EXT2_CRYPT_CONTEXT];
+    size_t      Size;
+    NTSTATUS    Status;
 
     RtlZeroMemory(Policy, sizeof(*Policy));
-    RtlZeroMemory(&Ref, sizeof(Ref));
 
-    rc = ext4_fs_get_xattr_ref(IrpContext, Vcb, Mcb, &Ref);
-    if (rc)
-        return Ext2WinntError(rc);
-    rc = ext4_fs_get_xattr(&Ref, EXT4_XATTR_INDEX_ENCRYPTION, FSCRYPT_XATTR_NAME,
-                           sizeof(FSCRYPT_XATTR_NAME) - 1, Context, sizeof(Context), &Size);
-    Ref.dirty = FALSE;
-    ext4_fs_put_xattr_ref(&Ref);
-
-    if (rc || Size > sizeof(Context))
-        return STATUS_FILE_CORRUPT_ERROR;
+    Status = Ext2CryptReadContext(IrpContext, Vcb, Mcb, Context, &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     switch (fscrypt_parse_context(Context, (unsigned int)Size, Policy)) {
     case FSCRYPT_OK:
@@ -333,7 +357,9 @@ Ext2CryptPrepare(
     PEXT2_MASTER_KEY        Master;
     PEXT2_CRYPT_INFO        Info = NULL;
     UCHAR                   Key[FSCRYPT_MAX_KEY_SIZE];
-    BOOLEAN                 IsFile = S_ISREG(Mcb->Inode.i_mode);
+    /* a file becomes a link when a reparse point is set, their keys start with
+       the same bytes */
+    BOOLEAN                 IsFile = !S_ISDIR(Mcb->Inode.i_mode);
     NTSTATUS                Status;
 
     if (!IsInodeEncrypted(Vcb, &Mcb->Inode))
@@ -371,6 +397,7 @@ Ext2CryptPrepare(
     }
     RtlZeroMemory(Info, sizeof(EXT2_CRYPT_INFO));
     Info->Policy = Policy;
+    KeInitializeEvent(&Info->Writer, SynchronizationEvent, TRUE);
 
     if (fscrypt_derive_key(&Policy, Master->Key, Master->Size, Key,
                            IsFile ? FSCRYPT_XTS_KEY_SIZE : FSCRYPT_CTS_KEY_SIZE)) {
@@ -496,7 +523,7 @@ errorout:
 }
 
 static NTSTATUS
-Ext2CryptReadCompletion(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+Ext2CryptDiskCompletion(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Irp);
@@ -505,12 +532,13 @@ Ext2CryptReadCompletion(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-/* read from the disk to nonpaged memory. Ext2ReadSync can't be used, it needs
-   PASSIVE_LEVEL and paging reads can be at APC_LEVEL */
+/* read or write nonpaged memory. Ext2ReadSync can't be used, it needs
+   PASSIVE_LEVEL and paging I/O can be at APC_LEVEL */
 static NTSTATUS
-Ext2CryptReadDisk(
+Ext2CryptDiskIo(
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb,
+    IN UCHAR                MajorFunction,
     IN LONGLONG             Lba,
     IN ULONG                Length,
     IN PUCHAR               Buffer
@@ -539,13 +567,21 @@ Ext2CryptReadDisk(
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
 
     IrpSp = IoGetNextIrpStackLocation(Irp);
-    IrpSp->MajorFunction = IRP_MJ_READ;
-    IrpSp->Parameters.Read.Length = Length;
-    IrpSp->Parameters.Read.ByteOffset.QuadPart = Lba;
+    IrpSp->MajorFunction = MajorFunction;
+    if (MajorFunction == IRP_MJ_WRITE) {
+        IrpSp->Parameters.Write.Length = Length;
+        IrpSp->Parameters.Write.ByteOffset.QuadPart = Lba;
+        if (IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH)) {
+            SetFlag(IrpSp->Flags, SL_WRITE_THROUGH);
+        }
+    } else {
+        IrpSp->Parameters.Read.Length = Length;
+        IrpSp->Parameters.Read.ByteOffset.QuadPart = Lba;
+    }
     if (IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ)) {
         SetFlag(IrpSp->Flags, SL_OVERRIDE_VERIFY_VOLUME);
     }
-    IoSetCompletionRoutine(Irp, Ext2CryptReadCompletion, &Event, TRUE, TRUE, TRUE);
+    IoSetCompletionRoutine(Irp, Ext2CryptDiskCompletion, &Event, TRUE, TRUE, TRUE);
 
     IoCallDriver(Vcb->TargetDeviceObject, Irp);
     KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
@@ -556,6 +592,44 @@ Ext2CryptReadDisk(
 
     IoFreeMdl(Mdl);
     IoFreeIrp(Irp);
+
+    return Status;
+}
+
+/* read and decrypt whole blocks of a file to nonpaged memory */
+static NTSTATUS
+Ext2CryptReadBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Start,
+    IN PUCHAR               Data,
+    IN ULONG                Length
+)
+{
+    PEXT2_CRYPT_INFO    Info = Mcb->Crypt;
+    PEXT2_EXTENT        Chain = NULL, Extent;
+    ULONG               i;
+    NTSTATUS            Status;
+
+    /* holes and blocks that were never written are zeros, not encrypted */
+    RtlZeroMemory(Data, Length);
+
+    Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, Start, Length, FALSE, &Chain);
+
+    for (Extent = Chain; Extent && NT_SUCCESS(Status); Extent = Extent->Next) {
+        Status = Ext2CryptDiskIo(IrpContext, Vcb, IRP_MJ_READ, Extent->Lba,
+                                 Extent->Length, Data + Extent->Offset);
+        for (i = 0; i < Extent->Length && NT_SUCCESS(Status); i += BLOCK_SIZE) {
+            if (fscrypt_decrypt_block(&Info->Data, &Info->Tweak,
+                                      (Start + Extent->Offset + i) >> BLOCK_BITS,
+                                      Data + Extent->Offset + i, BLOCK_SIZE))
+                Status = STATUS_UNSUCCESSFUL;
+        }
+    }
+
+    if (Chain)
+        Ext2DestroyExtentChain(Chain);
 
     return Status;
 }
@@ -576,10 +650,9 @@ Ext2CryptReadFile(
 )
 {
     PEXT2_CRYPT_INFO    Info = Mcb->Crypt;
-    PEXT2_EXTENT        Chain = NULL, Extent;
     PUCHAR              Data;
     ULONG               Chunk = max(EXT2_CRYPT_CHUNK, BLOCK_SIZE);
-    ULONG               Length, Skip, Copy, i;
+    ULONG               Length, Skip, Copy;
     ULONGLONG           Start;
     NTSTATUS            Status = STATUS_SUCCESS;
 
@@ -605,26 +678,7 @@ Ext2CryptReadFile(
         if ((ULONGLONG)Skip + Size < Length)
             Length = (Skip + Size + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
 
-        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, Start, Length, FALSE, &Chain);
-        if (!NT_SUCCESS(Status))
-            break;
-
-        /* holes and blocks that were never written are zeros, not encrypted */
-        RtlZeroMemory(Data, Length);
-        for (Extent = Chain; Extent && NT_SUCCESS(Status); Extent = Extent->Next) {
-            Status = Ext2CryptReadDisk(IrpContext, Vcb, Extent->Lba, Extent->Length,
-                                       Data + Extent->Offset);
-            for (i = 0; i < Extent->Length && NT_SUCCESS(Status); i += BLOCK_SIZE) {
-                if (fscrypt_decrypt_block(&Info->Data, &Info->Tweak,
-                                          (Start + Extent->Offset + i) >> BLOCK_BITS,
-                                          Data + Extent->Offset + i, BLOCK_SIZE))
-                    Status = STATUS_UNSUCCESSFUL;
-            }
-        }
-        if (Chain) {
-            Ext2DestroyExtentChain(Chain);
-            Chain = NULL;
-        }
+        Status = Ext2CryptReadBlocks(IrpContext, Vcb, Mcb, Start, Data, Length);
         if (!NT_SUCCESS(Status))
             break;
 
@@ -636,12 +690,285 @@ Ext2CryptReadFile(
         Skip = 0;
     }
 
-    if (Chain)
-        Ext2DestroyExtentChain(Chain);
     RtlSecureZeroMemory(Data, Chunk);
     Ext2FreePool(Data, EXT2_CRYPT_MAGIC);
 
     return Status;
+}
+
+/*
+ * Noncached write of an encrypted file, for the cache manager and for the user.
+ * The data is encrypted in our own memory. A block can only be encrypted as a
+ * whole: what isn't written now is read from the disk first. Without Buffer the
+ * range is zeroed, but its holes stay as they are.
+ */
+NTSTATUS
+Ext2CryptWriteFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer OPTIONAL,
+    IN ULONG                Size
+)
+{
+    PEXT2_CRYPT_INFO    Info = Mcb->Crypt;
+    PEXT2_EXTENT        Chain = NULL, Extent;
+    PUCHAR              Data;
+    ULONG               Chunk = max(EXT2_CRYPT_CHUNK, BLOCK_SIZE);
+    ULONG               Length, Skip, Copy, Last, Done, i;
+    ULONGLONG           Start;
+    NTSTATUS            Status = STATUS_SUCCESS;
+
+    if (!Info || !Info->Tweak.Handle)
+        return STATUS_FILE_ENCRYPTED;
+    if (!Size)
+        return STATUS_SUCCESS;
+
+    Skip = (ULONG)(Offset & (BLOCK_SIZE - 1));
+    Start = Offset - Skip;
+    if ((ULONGLONG)Skip + Size < Chunk)
+        Chunk = (Skip + Size + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
+
+    Data = Ext2AllocatePool(NonPagedPool, Chunk, EXT2_CRYPT_MAGIC);
+    if (!Data)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* two writes to different parts of a block must not overlap */
+    KeWaitForSingleObject(&Info->Writer, Executive, KernelMode, FALSE, NULL);
+
+    while (Size) {
+
+        Length = Chunk;
+        if ((ULONGLONG)Skip + Size < Length)
+            Length = (Skip + Size + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
+        Copy = min(Length - Skip, Size);
+
+        /* the rest of the first and of the last block */
+        Last = Length - BLOCK_SIZE;
+        if (Skip || (Last == 0 && Copy < BLOCK_SIZE))
+            Status = Ext2CryptReadBlocks(IrpContext, Vcb, Mcb, Start, Data, BLOCK_SIZE);
+        if (NT_SUCCESS(Status) && Last && Skip + Copy < Length)
+            Status = Ext2CryptReadBlocks(IrpContext, Vcb, Mcb, Start + Last,
+                                         Data + Last, BLOCK_SIZE);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        if (Buffer) {
+            RtlCopyMemory(Data + Skip, Buffer, Copy);
+            Buffer += Copy;
+        } else {
+            RtlZeroMemory(Data + Skip, Copy);
+        }
+
+        for (i = 0; i < Length && NT_SUCCESS(Status); i += BLOCK_SIZE) {
+            if (fscrypt_encrypt_block(&Info->Data, &Info->Tweak, (Start + i) >> BLOCK_BITS,
+                                      Data + i, BLOCK_SIZE))
+                Status = STATUS_UNSUCCESSFUL;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, Start, Length,
+                                  Buffer != NULL, &Chain);
+        Done = 0;
+        for (Extent = Chain; Extent && NT_SUCCESS(Status); Extent = Extent->Next) {
+            Status = Ext2CryptDiskIo(IrpContext, Vcb, IRP_MJ_WRITE, Extent->Lba,
+                                     Extent->Length, Data + Extent->Offset);
+            Done += Extent->Length;
+        }
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+            Chain = NULL;
+        }
+        if (NT_SUCCESS(Status) && Buffer && Done != Length)
+            Status = STATUS_UNSUCCESSFUL;
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Size -= Copy;
+        Start += Length;
+        Skip = 0;
+    }
+
+    KeSetEvent(&Info->Writer, IO_NO_INCREMENT, FALSE);
+
+    RtlSecureZeroMemory(Data, Chunk);
+    Ext2FreePool(Data, EXT2_CRYPT_MAGIC);
+
+    return Status;
+}
+
+/* can new names be added to this directory? */
+NTSTATUS
+Ext2CryptCheckDirectory(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir
+)
+{
+    if (!IsInodeEncrypted(Vcb, &Dir->Inode))
+        return STATUS_SUCCESS;
+
+    /* its entries have another format, with a hash made with the key */
+    if (ext4_is_casefolded(&Dir->Inode))
+        return STATUS_NOT_SUPPORTED;
+
+    return Ext2CryptPrepare(IrpContext, Vcb, Dir);
+}
+
+/* Everything in an encrypted directory has the policy of the directory. What
+   comes from elsewhere has to be copied, Windows does it after this error. */
+NTSTATUS
+Ext2CryptCheckMove(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN PEXT2_MCB            Mcb
+)
+{
+    struct fscrypt_policy   Old, New;
+    NTSTATUS                Status;
+
+    if (!IsInodeEncrypted(Vcb, &Dir->Inode))
+        return STATUS_SUCCESS;
+
+    Status = Ext2CryptCheckDirectory(IrpContext, Vcb, Dir);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!IsInodeEncrypted(Vcb, &Mcb->Inode))
+        return STATUS_NOT_SAME_DEVICE;
+
+    Status = Ext2CryptReadPolicy(IrpContext, Vcb, Dir, &New);
+    if (NT_SUCCESS(Status))
+        Status = Ext2CryptReadPolicy(IrpContext, Vcb, Mcb, &Old);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Old.version != New.version || Old.padding != New.padding ||
+        memcmp(Old.key_id, New.key_id, sizeof(Old.key_id)))
+        return STATUS_NOT_SAME_DEVICE;
+
+    return STATUS_SUCCESS;
+}
+
+/* a new inode of an encrypted directory: same policy, with a nonce of its own */
+NTSTATUS
+Ext2CryptNewInode(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN OUT struct inode    *Inode
+)
+{
+    struct ext4_xattr_ref   Ref;
+    UCHAR                   Context[EXT2_CRYPT_CONTEXT];
+    size_t                  Size;
+    PEXT2_MCB               Mcb;
+    NTSTATUS                Status;
+    int                     rc;
+
+    Status = Ext2CryptReadContext(IrpContext, Vcb, Dir, Context, &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Size < FSCRYPT_NONCE_SIZE)
+        return STATUS_FILE_CORRUPT_ERROR;
+
+    Status = BCryptGenRandom(NULL, Context + Size - FSCRYPT_NONCE_SIZE, FSCRYPT_NONCE_SIZE,
+                             BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* the functions for extended attributes only use the inode of the Mcb */
+    Mcb = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_MCB), EXT2_CRYPT_MAGIC);
+    if (!Mcb)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Mcb, sizeof(EXT2_MCB));
+    RtlZeroMemory(&Ref, sizeof(Ref));
+    Mcb->Inode = *Inode;
+    Mcb->Inode.i_flags |= EXT4_ENCRYPT_FL;
+
+    rc = ext4_fs_get_xattr_ref(IrpContext, Vcb, Mcb, &Ref);
+    if (!rc) {
+        rc = ext4_fs_set_xattr(&Ref, EXT4_XATTR_INDEX_ENCRYPTION, FSCRYPT_XATTR_NAME,
+                               sizeof(FSCRYPT_XATTR_NAME) - 1, Context, Size, FALSE);
+        if (rc) {
+            Ref.dirty = FALSE;
+            ext4_fs_put_xattr_ref(&Ref);
+        } else {
+            rc = ext4_fs_put_xattr_ref(&Ref);
+        }
+    }
+    if (!rc)
+        *Inode = Mcb->Inode;
+    Ext2FreePool(Mcb, EXT2_CRYPT_MAGIC);
+
+    return Ext2WinntError(rc);
+}
+
+/* replace the name of an entry that is going to be added to the directory Dir */
+NTSTATUS
+Ext2CryptEncryptEntry(PEXT2_MCB Dir, struct dentry *de)
+{
+    PUCHAR      Name;
+    ULONG       Size;
+
+    if (!de->d_name.len || de->d_name.len > FSCRYPT_NAME_MAX)
+        return STATUS_OBJECT_NAME_INVALID;
+
+    Size = fscrypt_name_size(de->d_name.len, Dir->Crypt->Policy.padding);
+    Name = Ext2AllocatePool(PagedPool, Size, 'EB2E');
+    if (!Name)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    if (fscrypt_encrypt_name(&Dir->Crypt->Data, (const unsigned char *)de->d_name.name,
+                             de->d_name.len, Name, Size)) {
+        Ext2FreePool(Name, 'EB2E');
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    Ext2FreePool((PVOID)de->d_name.name, 'EB2E');
+    de->d_name.name = (PVOID)Name;
+    de->d_name.len = Size;
+    return STATUS_SUCCESS;
+}
+
+/* what is written on the disk for the target of a link, see Ext2CryptReadLink */
+NTSTATUS
+Ext2CryptEncryptLink(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN PCHAR        Target,
+    IN ULONG        Length,
+    OUT PCHAR      *Data,
+    OUT PULONG      Size
+)
+{
+    PUCHAR  Raw;
+    ULONG   Max = BLOCK_SIZE - 2 - 1;
+
+    if (!Mcb->Crypt)
+        return STATUS_FILE_ENCRYPTED;
+    if (!Length || Length > Max)
+        return STATUS_INVALID_PARAMETER;
+
+    Length = fscrypt_padded_size(Length, Mcb->Crypt->Policy.padding, Max);
+    Raw = Ext2AllocatePool(PagedPool, Length + 2, 'NL2E');
+    if (!Raw)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Raw[0] = (UCHAR)Length;
+    Raw[1] = (UCHAR)(Length >> 8);
+    if (fscrypt_encrypt_name(&Mcb->Crypt->Data, (const unsigned char *)Target,
+                             (ULONG)strlen(Target), Raw + 2, Length)) {
+        Ext2FreePool(Raw, 'NL2E');
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    *Data = (PCHAR)Raw;
+    *Size = Length + 2;
+    return STATUS_SUCCESS;
 }
 
 /* forget what is known about files that are not in use */

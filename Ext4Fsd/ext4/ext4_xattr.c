@@ -734,6 +734,21 @@ void ext4_xattr_purge_items(struct ext4_xattr_ref *xattr_ref)
 		sizeof(struct ext4_xattr_header);
 }
 
+/* the attributes that Windows knows, the others (access rights, encryption) stay */
+void ext4_xattr_remove_user_items(struct ext4_xattr_ref *xattr_ref)
+{
+	struct rb_node *node = rb_first(&xattr_ref->root);
+	struct ext4_xattr_item *item;
+
+	while (node) {
+		item = container_of(node, struct ext4_xattr_item, node);
+		node = rb_next(node);
+		if (item->name_index == EXT4_XATTR_INDEX_USER)
+			ext4_xattr_remove_item(xattr_ref, item->name_index,
+					       item->name, item->name_len);
+	}
+}
+
 static int ext4_xattr_try_alloc_block(struct ext4_xattr_ref *xattr_ref)
 {
 	int ret = 0;

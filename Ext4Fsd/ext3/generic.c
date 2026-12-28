@@ -2015,8 +2015,29 @@ Ext2AddEntry (
                 Inode->i_nlink = disk.i_nlink;
         }
 
-        rc = ext3_add_entry(IrpContext, de, Inode);
-        status = Ext2WinntError(rc);
+        if (IsInodeEncrypted(Vcb, &Dcb->Mcb->Inode)) {
+            /* the caller gets the name, the directory its encrypted form */
+            struct dentry *raw;
+
+            status = Ext2CryptCheckDirectory(IrpContext, Vcb, Dcb->Mcb);
+            if (!NT_SUCCESS(status))
+                __leave;
+            raw = Ext2BuildEntry(Vcb, Dcb->Mcb, FileName);
+            if (!raw) {
+                status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
+            status = Ext2CryptEncryptEntry(Dcb->Mcb, raw);
+            if (NT_SUCCESS(status)) {
+                raw->d_inode = Inode;
+                rc = ext3_add_entry(IrpContext, raw, Inode);
+                status = Ext2WinntError(rc);
+            }
+            Ext2FreeEntry(raw);
+        } else {
+            rc = ext3_add_entry(IrpContext, de, Inode);
+            status = Ext2WinntError(rc);
+        }
         if (NT_SUCCESS(status)) {
 
             /* increase dir inode's nlink for .. */

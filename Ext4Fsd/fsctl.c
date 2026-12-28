@@ -1867,6 +1867,23 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* the target of a link is encrypted too */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            PCHAR Raw = NULL;
+
+            Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+            if (NT_SUCCESS(Status)) {
+                Status = Ext2CryptEncryptLink(Vcb, Mcb, OemNameBuffer,
+                                              (ULONG)OemNameLength, &Raw,
+                                              (PULONG)&OemNameLength);
+            }
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            Ext2FreePool(OemNameBuffer, 'NL2E');
+            OemNameBuffer = Raw;
+        }
+
         /* free all data blocks of the inode (to be set as symlink) */
         {
             LARGE_INTEGER zero = {0};

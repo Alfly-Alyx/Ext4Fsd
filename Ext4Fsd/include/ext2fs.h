@@ -3360,6 +3360,52 @@ Ext2CryptReadFile(
 );
 
 NTSTATUS
+Ext2CryptWriteFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer OPTIONAL,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptCheckDirectory(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir
+);
+
+NTSTATUS
+Ext2CryptCheckMove(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN PEXT2_MCB            Mcb
+);
+
+NTSTATUS
+Ext2CryptNewInode(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN OUT struct inode    *Inode
+);
+
+NTSTATUS
+Ext2CryptEncryptEntry(PEXT2_MCB Dir, struct dentry *de);
+
+NTSTATUS
+Ext2CryptEncryptLink(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN PCHAR        Target,
+    IN ULONG        Length,
+    OUT PCHAR      *Data,
+    OUT PULONG      Size
+);
+
+NTSTATUS
 Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext);
 
 //

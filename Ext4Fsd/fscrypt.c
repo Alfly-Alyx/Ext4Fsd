@@ -169,9 +169,9 @@ fscrypt_xts_xor(const unsigned char *first, unsigned char *data, unsigned int si
 }
 
 /* AES-256-XTS of one block of the volume, block is its number in the file */
-int
-fscrypt_decrypt_block(void *data_key, void *tweak_key, unsigned __int64 block,
-                      unsigned char *data, unsigned int size)
+static int
+fscrypt_xts(void *data_key, void *tweak_key, unsigned __int64 block,
+            unsigned char *data, unsigned int size, int encrypt)
 {
     unsigned char   tweak[FSCRYPT_BLOCK] = { 0 };
     int             i;
@@ -185,20 +185,40 @@ fscrypt_decrypt_block(void *data_key, void *tweak_key, unsigned __int64 block,
         return FSCRYPT_INVALID;
 
     fscrypt_xts_xor(tweak, data, size);
-    if (fscrypt_aes_ecb(data_key, data, size, 0))
+    if (fscrypt_aes_ecb(data_key, data, size, encrypt))
         return FSCRYPT_INVALID;
     fscrypt_xts_xor(tweak, data, size);
     return FSCRYPT_OK;
 }
 
-/* size on the disk of a name */
+int
+fscrypt_decrypt_block(void *data_key, void *tweak_key, unsigned __int64 block,
+                      unsigned char *data, unsigned int size)
+{
+    return fscrypt_xts(data_key, tweak_key, block, data, size, 0);
+}
+
+int
+fscrypt_encrypt_block(void *data_key, void *tweak_key, unsigned __int64 block,
+                      unsigned char *data, unsigned int size)
+{
+    return fscrypt_xts(data_key, tweak_key, block, data, size, 1);
+}
+
+/* size on the disk of a name or of the target of a link, max is the largest one */
 unsigned int
-fscrypt_name_size(unsigned int size, unsigned int padding)
+fscrypt_padded_size(unsigned int size, unsigned int padding, unsigned int max)
 {
     if (size < FSCRYPT_BLOCK)
         size = FSCRYPT_BLOCK;
     size = (size + padding - 1) / padding * padding;
-    return size > FSCRYPT_NAME_MAX ? FSCRYPT_NAME_MAX : size;
+    return size > max ? max : size;
+}
+
+unsigned int
+fscrypt_name_size(unsigned int size, unsigned int padding)
+{
+    return fscrypt_padded_size(size, padding, FSCRYPT_NAME_MAX);
 }
 
 /*
@@ -248,4 +268,39 @@ fscrypt_decrypt_name(void *name_key, const unsigned char *in, unsigned int size,
         ;
     *out_size = i;
     return i ? FSCRYPT_OK : FSCRYPT_INVALID;
+}
+
+/*
+ * The opposite of fscrypt_decrypt_name: out_size is the size on the disk, zeros
+ * are added to the name. out has room for out_size bytes and isn't in.
+ */
+int
+fscrypt_encrypt_name(void *name_key, const unsigned char *in, unsigned int size,
+                     unsigned char *out, unsigned int out_size)
+{
+    unsigned char   block[FSCRYPT_BLOCK] = { 0 };
+    unsigned int    pos, i, tail;
+
+    if (!size || size > out_size || out_size < FSCRYPT_BLOCK)
+        return FSCRYPT_INVALID;
+
+    tail = (out_size - 1) % FSCRYPT_BLOCK + 1;
+    for (pos = 0; pos < out_size; pos += FSCRYPT_BLOCK) {
+
+        /* block has the ciphertext of the one before */
+        if (pos && pos + tail == out_size)
+            memcpy(out + pos, block, tail);
+        else if (pos)
+            memcpy(out + pos - FSCRYPT_BLOCK, block, FSCRYPT_BLOCK);
+
+        for (i = 0; i < FSCRYPT_BLOCK && pos + i < size; i++)
+            block[i] ^= in[pos + i];
+        if (fscrypt_aes_ecb(name_key, block, FSCRYPT_BLOCK, 1))
+            return FSCRYPT_INVALID;
+    }
+
+    /* the last block is before the one that was cut */
+    pos -= FSCRYPT_BLOCK;
+    memcpy(out + (pos ? pos - FSCRYPT_BLOCK : 0), block, FSCRYPT_BLOCK);
+    return FSCRYPT_OK;
 }

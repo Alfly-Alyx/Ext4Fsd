@@ -199,6 +199,8 @@ const char *ext4_get_xattr_name_prefix(__u8 name_index,
 
 void ext4_xattr_purge_items(struct ext4_xattr_ref *xattr_ref);
 
+void ext4_xattr_remove_user_items(struct ext4_xattr_ref *xattr_ref);
+
 #endif
 /**
  * @}
