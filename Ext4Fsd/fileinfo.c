@@ -1440,6 +1440,13 @@ Ext2SetRenameInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1571,6 +1578,11 @@ Ext2SetRenameInfo(
             goto errorout;
 
         } else {
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
+                goto errorout;
+            }
 
             if ( (ExistingFcb = ExistingMcb->Fcb) && !IsMcbSymLink(ExistingMcb) ) {
 
@@ -1778,6 +1790,13 @@ Ext2SetLinkInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1895,6 +1914,11 @@ Ext2SetLinkInfo(
             goto errorout;
 
         } else {
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
+                goto errorout;
+            }
 
             if ( (ExistingFcb = ExistingMcb->Fcb) && !IsMcbSymLink(ExistingMcb) ) {
                 Status = Ext2IsFileRemovable(IrpContext, Vcb, ExistingFcb, Ccb);
