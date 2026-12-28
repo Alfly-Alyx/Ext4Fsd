@@ -91,7 +91,7 @@ if ($mode -eq 'gui2') { foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'G
 $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
 foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
 foreach ($n in 'FATOK3', 'FATBAD3', 'GUIOK3', 'GUIBAD3') { Look $n default on } }
-if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
+if ($mode -in 'gui3', 'gui4', 'gui5') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
   # what Windows shows without another program : how often the notification comes, and if the repair works from there
   Add-Type -Name T -Namespace N -MemberDefinition '[DllImport("user32", CharSet=CharSet.Unicode)] static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string t); [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out int v, int s); [DllImport("user32")] static extern bool IsWindowVisible(System.IntPtr h);
     [DllImport("user32")] static extern bool SystemParametersInfo(int a, int p, System.IntPtr v, int f); public static bool Duration(int s) { return SystemParametersInfo(0x2017, 0, (System.IntPtr)s, 0); }
@@ -110,7 +110,7 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
   $label = @{ GUIBAD = 'GUIBAD'; VF4 = 'GUIBAD'; VFIX = 'GUIBAD'; GUI2 = 'GUI2'; VF2 = 'GUI2'; VFBOTH2 = 'GUI2'; INO = 'INO'; FATBAD = 'FATBAD'; FATBAD3 = 'FATBAD' }
   function Count($n, $rm, $times, $t) { $c = 0; Gone; for ($j = 1; $j -le $times; $j++) { Attach $n $rm; $x = Wait-Toast 45; $a = Age; $o = Others; $v = Letter; if ($x -match 'problem with this drive|Scan' -and $x -match $label[$n]) { $c++ }; Note "plug $n $rm $t $j : after $a s '$x', windows '$o', $v, event 55 $(Events)"
       if ($j -eq 1) { Shot "$n-$rm-$t" }; Unplug $n; Gone }; Note "COUNT $t $n removable=$rm : $c of $times" }
-  if ($mode -eq 'gui4') {
+  if ($mode -in 'gui4', 'gui5') {
     Add-Type -Name F -Namespace N -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint c, uint f, IntPtr t); [DllImport("kernel32", SetLastError=true)] public static extern bool DeviceIoControl(IntPtr h, uint c, byte[] i, int il, byte[] o, int ol, out int n, IntPtr p); [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);'
     function Send($c) { $h = [N.F]::CreateFileW("\\.\${l}:", 0x1000A0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero); $n = 0; $r = [N.F]::DeviceIoControl($h, $c, $null, 0, $null, 0, [ref]$n, [IntPtr]::Zero); if (!$r) { Note ("FAIL send {0:X} {1}" -f $c, [Runtime.InteropServices.Marshal]::GetLastWin32Error()) }; [void][N.F]::CloseHandle($h) }
     # waits for the window or the notification, returns what came first and when
@@ -122,6 +122,13 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
     if (Test-Path $sm) { # after a restart with the damaged disk plugged in
       $t0 = Get-Date; $l = (Get-Content $sm).Trim(); Note "=== logon with the damaged disk plugged in: $(Alert 90), $(Dirty $l), others '$(Others)'"; Shot logon; Close-Alert
       foreach ($i in 1..3) { Signal 1000; Note "after logon, signal ${i}: $(Alert 15)"; Close-Alert }; Remove-Item $sm; Note "failed: $bad"; Note ' FIN'; exit }
+    if ($mode -eq 'gui5') { function Folders { @($sh.Windows() | % LocationURL) -join ', ' }
+      # damage found in use, then the same but the disk is unplugged before or while the signal is sent
+      foreach ($i in 1..4) { Attach INO on on; Start-Sleep 10; $v = Letter; Gone; if ($i -ge 3) { Start-Process explorer.exe "${l}:\"; Start-Sleep 5 }; $b1 = Folders; $t0 = Get-Date; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; $x = Alert 40
+        Note "COUNT in use ${i}: $x, was $v, is $(Dirty $l), event 55 $(Events), folder before '$b1', after '$(Folders)'"; if ($i -in 1, 3) { Shot "INO-use$i" }; Close-Alert; $sh.Windows() | % { try { $_.Quit() } catch { } }; Unplug INO; Gone }
+      foreach ($i in 0..11) { Attach INO on on; Start-Sleep 8; $v = Letter; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Start-Sleep -Milliseconds ($i * 450); Note 'MON device_del uINO'; Start-Sleep 9; Note "COUNT unplugged ${i}: was $v, volumes left $(@(Get-Volume | ? DriveLetter).Count)"; Gone }
+      Attach INO on; Start-Sleep 10; $v = Letter; Gone; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "INO saved: $(Alert 40)"; Close-Alert; Unplug INO; Gone; foreach ($i in 1..3) { Attach INO on; $x = Alert 30; Note "COUNT INO plugged again ${i}: $x, $(Letter)"; Close-Alert; Unplug INO; Gone }
+      Note "failed: $bad"; Note ' FIN'; exit }
     # 1. the signal sent by hand. The first volume also turns the automatic signal off
     foreach ($d in 'VF4 on 10', 'VF2 on 10', 'VFIX off 5') { $n, $rm, $k = $d.Split(' '); Note "=== signal $n removable=$rm"; Attach $n $rm; for ($i = 0; $i -lt 40 -and ((Letter) -notmatch "'\w'"); $i++) { Start-Sleep -Milliseconds 500 }; $v = Letter; Note "at plug in: $(Alert 30), $v"; Shot "$n-plug"; Close-Alert
       $e = Mounts; $c = 0; foreach ($i in 1..$k) { Signal $(if ($i % 2) { 1000 } else { 0 }); $x = Alert 15; if ($x -ne 'nothing') { $c++ }; Note "signal ${i}: $x"; if ($i -eq 1) { Shot "$n-signal" }; Close-Alert }
