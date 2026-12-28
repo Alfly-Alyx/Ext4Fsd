@@ -442,7 +442,8 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2ICX  = ':XCI',
     EXT2FSD  = ':DSF',
     EXT2MCB  = ':BCM',
-    EXT2LUK  = ':KUL'
+    EXT2LUK  = ':KUL',
+    EXT2LVD  = ':DVL'
 #else
     EXT2FGD  = 0xE2FD0001,
     EXT2VCB  = 0xE2FD0002,
@@ -451,7 +452,8 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2ICX  = 0xE2FD0005,
     EXT2FSD  = 0xE2FD0006,
     EXT2MCB  = 0xE2FD0007,
-    EXT2LUK  = 0xE2FD0008
+    EXT2LUK  = 0xE2FD0008,
+    EXT2LVD  = 0xE2FD0009
 #endif
 } EXT2_IDENTIFIER_TYPE;
 

@@ -78,6 +78,7 @@
     <ClCompile Include="extkey.cpp" />
     <ClCompile Include="keyfile.c" />
     <ClCompile Include="luks.c" />
+    <ClCompile Include="lvm.c" />
     <ClCompile Include="argon2\argon2.c" />
     <ClCompile Include="argon2\core.c" />
     <ClCompile Include="argon2\encoding.c" />
@@ -88,7 +89,7 @@
   <ItemGroup>
     <ClInclude Include="keyfile.h" />
     <ClInclude Include="luks.h" />
-    <ClInclude Include="lukspriv.h" />
+    <ClInclude Include="lvm.h" />
     <None Include="extkey.def" />
   </ItemGroup>
   <ItemGroup>
