@@ -1,2 +1,3 @@
 a all-damaged damaged all nogui
-b all-windows damaged all gui3
+a damaged damaged dirty nogd
+b control-master damaged master nogd

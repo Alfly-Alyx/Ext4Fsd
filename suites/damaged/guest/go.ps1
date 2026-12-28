@@ -32,6 +32,9 @@ public class Ev : NativeWindow { public static string Got = "";
     On $n; check "$n state, mounted again" (Dirty X) DIRTY; Off }
   On GSUM; check 'GSUM state' (Dirty X) DIRTY; Off
   On LIVE4; check 'LIVE4 file' ([IO.File]::ReadAllText('X:\hello.txt').Trim()) 'bonjour ext'; check 'LIVE4 second mount' (Dirty X) clean; Off
+  # the repair of Windows needs the name of the filesystem also if the root directory is damaged
+  foreach ($n in 'RI4 EXT4', 'RI3 EXT3', 'RI2 EXT2', 'RD4 EXT4', 'RD3 EXT3', 'RD2 EXT2') { $n, $f = $n.Split(' '); On $n; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n GetVolumeInformation" $g $f
+    try { Note "$n $(@(Get-ChildItem X:\ -EA Stop).Count) entries" } catch { Note "${n}: $_" }; check "$n state" (Dirty X) DIRTY; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n after chkdsk" "$g $(Dirty X)" "$f clean"; Off }
   Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" }
   On SET4; check 'SET4 before' (Dirty X) clean; Note "fsutil: $((fsutil dirty set X:) -join ' ')"; check 'SET4 marked' (Dirty X) DIRTY; Off
   On SET4; check 'SET4 marked, mounted again' (Dirty X) DIRTY

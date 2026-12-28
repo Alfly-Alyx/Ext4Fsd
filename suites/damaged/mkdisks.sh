@@ -15,7 +15,11 @@ for n in INO DIRB GSUM; do fs $n ext4 $X; done
 read b o <<< $(debugfs -R 'imap /f7' INO.img 2>/dev/null | sed -n 's/.*located at block \([0-9]*\), offset \(0x[0-9a-f]*\).*/\1 \2/p'); echo "INO: inode at $b $o"; printf '\x12\x34' | dd of=INO.img bs=1 seek=$((b*4096+o+124)) conv=notrunc status=none
 debugfs -w -R 'mkdir /d' DIRB.img 2>/dev/null; b=$(debugfs -R 'bmap /d 0' DIRB.img 2>/dev/null); echo "DIRB: directory at $b"; printf '\x03\x00' | dd of=DIRB.img bs=1 seek=$((b*4096+16)) conv=notrunc status=none
 printf '\x12\x34' | dd of=GSUM.img bs=1 seek=$((4096+30)) conv=notrunc status=none
-for n in INO DIRB GSUM; do e2fsck -fn $n.img >/dev/null 2>&1 && echo "$n IS NOT DAMAGED" || echo "$n: e2fsck $?"; done
+# damaged root directory: RI = the inode, RD = the content
+fs RI4 ext4 $X; fs RI3 ext3; fs RI2 ext2; cp RI4.img RD4.img; cp RI3.img RD3.img; cp RI2.img RD2.img
+for n in RI4 RI3 RI2; do S=$(dumpe2fs -h $n.img 2>/dev/null | sed -n 's/^Block size: *//p'); read b o <<< $(debugfs -R 'imap <2>' $n.img 2>/dev/null | sed -n 's/.*located at block \([0-9]*\), offset \(0x[0-9a-f]*\).*/\1 \2/p'); dd if=/dev/zero of=$n.img bs=1 count=128 seek=$((b*S+o)) conv=notrunc status=none; done
+for n in RD4 RD3 RD2; do S=$(dumpe2fs -h $n.img 2>/dev/null | sed -n 's/^Block size: *//p'); b=$(debugfs -R 'bmap <2> 0' $n.img 2>/dev/null); dd if=/dev/zero of=$n.img bs=$S count=1 seek=$b conv=notrunc status=none; done
+for n in INO DIRB GSUM RI4 RI3 RI2 RD4 RD3 RD2; do e2fsck -fn $n.img >/dev/null 2>&1 && echo "$n IS NOT DAMAGED" || echo "$n: e2fsck $?"; done
 debugfs -w -R 'feature needs_recovery' JNL.img 2>/dev/null; B=$(debugfs -R 'bmap <8> 0' JNL.img 2>/dev/null); S=$(dumpe2fs -h JNL.img 2>/dev/null | sed -n 's/^Block size: *//p'); dd if=/dev/zero of=JNL.img bs=$S seek=$B count=1 conv=notrunc status=none
 for n in FATOK FATBAD; do truncate -s 60M $n.img; mkfs.vfat -F 32 -s 1 -n $n $n.img >/dev/null; done
 # FAT32: bit 27 of the second entry is clear when the volume was not dismounted, byte 65 of the boot sector is used by Windows and Linux too
