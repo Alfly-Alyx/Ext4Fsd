@@ -3,7 +3,10 @@
 W=${W:-/mnt/w}; mkdir -p $W out
 vm() { local min=$1; shift; local D= i=0 Q n=0 l t NIC=none
   cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || return 1; bash $TOP/windows/inject.sh $W/win.raw guest/* $FILES || return 1
-  for s in "$@"; do [ $((i%6)) = 0 ] && D="$D -device ich9-ahci,id=ahci$((i/6))"; D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device ide-hd,bus=ahci$((i/6)).$((i%6)),drive=d$i,serial=$s"; i=$((i+1)); done
+  for s in "$@"; do local O= P=; case $s in SSD*) O=,discard=unmap P=,rotation_rate=1;; esac
+    # U... : USB disk, that the suite can pull out with the message "PULL serial"
+    case $s in U*) case $D in *qemu-xhci*) ;; *) D="$D -device qemu-xhci,id=xhci,p2=8,p3=8";; esac; D="$D -drive if=none,id=d$s,format=raw,file=$W/$s.raw,cache=writeback -device usb-storage,bus=xhci.0,id=$s,drive=d$s,serial=$s,removable=on"; continue;; esac
+    [ $((i%6)) = 0 ] && D="$D -device ich9-ahci,id=ahci$((i/6))"; D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O -device ide-hd,bus=ahci$((i/6)).$((i%6)),drive=d$i,serial=$s$P"; i=$((i+1)); done
   [ "${NET:-}" ] && NIC=user,model=e1000e; rm -f out/serial.log
   qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe $D \
     -nic $NIC -vga std -display none -serial file:out/serial.log -monitor unix:$W/mon,server,nowait -rtc base=localtime & Q=$!
@@ -11,7 +14,7 @@ vm() { local min=$1; shift; local D= i=0 Q n=0 l t NIC=none
   img() { mon "screendump $W/s.ppm"; sleep 1; convert $W/s.ppm -resize 800x -colorspace Gray -quality 35 $W/s.jpg && echo "IMG $1 $(base64 -w0 $W/s.jpg)"; }
   for t in $(seq 1 $((min*30))); do sleep 2; kill -0 $Q 2>/dev/null || break
     while [ $n -lt $(wc -l < out/serial.log 2>/dev/null || echo 0) ]; do n=$((n+1)); l=$(sed -n ${n}p out/serial.log | tr -d '\r'); echo "$l"
-      case "$l" in *" SHOT "*) img ${l##* SHOT };; *" KEY "*) mon "sendkey ${l##* KEY }";; esac; done
+      case "$l" in *" SHOT "*) img ${l##* SHOT };; *" PULL "*) mon "device_del ${l##* PULL }"; echo "PULLED ${l##* PULL }";; *" KEY "*) mon "sendkey ${l##* KEY }";; esac; done
     grep -q ' FIN' out/serial.log 2>/dev/null && break; done
   sleep 3; grep -q ' FIN' out/serial.log 2>/dev/null; local r=$?; [ $r = 0 ] || { echo "NOT FINISHED"; img notfinished; }
   mon quit; sleep 3; kill -9 $Q 2>/dev/null; wait $Q 2>/dev/null; [ $r = 0 ] && rm -f $W/win.raw; return $r; }
