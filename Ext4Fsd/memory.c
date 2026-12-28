@@ -2927,6 +2927,15 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             __leave;
         }
 
+        /* Linux doesn't mount a volume with a damaged root directory. Here it
+           stays mounted, because the tools of Windows need the name of the
+           filesystem to repair it, but nothing is written */
+        if (!S_ISDIR(Vcb->McbTree->Inode.i_mode) ||
+            Vcb->McbTree->Inode.i_nlink == 0) {
+            Ext2ReportDamage(Vcb);
+            SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
+        }
+
         /* initializeroot node */
         Vcb->McbTree->LastAccessTime = Ext2GetInodeTime(Vcb->McbTree->Inode.i_atime, Vcb->McbTree->Inode.i_atime_extra);
         Vcb->McbTree->LastWriteTime = Ext2GetInodeTime(Vcb->McbTree->Inode.i_mtime, Vcb->McbTree->Inode.i_mtime_extra);
