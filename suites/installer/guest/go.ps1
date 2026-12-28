@@ -7,6 +7,11 @@ function Setup($f = 'Ext2Fsd-setup.exe') { $p = Start-Process C:\t\$f $(if ($for
 function Chkr { ('Registry64', 'Registry32' | % { $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $_).OpenSubKey('Software\VolFormat\Checkers\ext2/ext3/ext4'); if ($k) { $k.GetValue('Library') } }) -join ' ' }
 function Vf { Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat' }
 function Reg { ('ext2', 'ext3', 'ext4' | ? { (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\VolFormat\FileSystems\$_" -EA 0).Library -eq "$sys\u$_.dll" }) -join ' ' }
+# reinstall.txt : installs again after the restart that follows the uninstallation, step by step
+function Next($n) { Set-Content C:\t\step.txt $n; Note "restart, then step $n"; Restart-Computer -Force; Start-Sleep 600 }
+$step = [int](Get-Content C:\t\step.txt -EA 0)
+if ($step -eq 2) { check 'driver removed by the restart' (Get-Service Ext2Fsd -EA 0).Status ''; check 'exit code after the restart' (Setup) 0; check 'driver installed again' (Get-Service Ext2Fsd).Status Running; Get-Process Ext2Mgr -EA 0 | Stop-Process; Next 3 }
+if ($step -eq 3) { Start-Sleep 20; check 'driver after the last restart' (Get-Service Ext2Fsd -EA 0).Status Running; check 'driver file' (Test-Path $sys\drivers\Ext2Fsd.sys) True; check 'uext4.dll after the last restart' (Test-Path $sys\uext4.dll) True; check 'service Ext2Srv' ([bool](Get-Service Ext2Srv -EA 0)) True; Note ' FIN'; exit }
 $foreign = Test-Path C:\t\foreign.txt; $vol = Test-Path C:\t\volformat.txt
 if ($foreign) { Set-Content $sys\uraw.dll 'another program' }
 if ($vol) { $hosts = "$sys\drivers\etc\hosts"; $old = Get-Content $hosts -Raw; Add-Content $hosts "`r`n127.0.0.1 github.com"; ipconfig /flushdns | Out-Null
@@ -31,4 +36,5 @@ if ($vol) { check 'entries removed' (Reg) ''; check 'VolFormat kept' (Vf) True }
 if ($foreign) { check 'foreign uraw.dll kept after uninstall' "$(Get-Content $sys\uraw.dll)" 'another program' }
 check 'left after uninstall' "$(Test-Path $dir) $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ' ')".Trim() $(if ($vol) { 'True mine.txt' } else { 'False' })
 Note "left in $dir : $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ', ')"
+if (Test-Path C:\t\reinstall.txt) { check 'refused before the restart' (Setup) 350; check 'nothing installed' (Test-Path $sys\uext4.dll) False; Next 2 }
 Note "failed: $bad"; Note ' FIN'

@@ -187,3 +187,7 @@ g2 all-churn-read-size churn size
 g2 all-churn-stale-data churn stale
 g2 all-repair repair all
 g2 all-repair-limited repair all limited
+h1 all-reinstall installer all reinstall
+h1 all-journaling journal all
+h2 all-reinstall installer all reinstall
+h2 all-journaling journal all
