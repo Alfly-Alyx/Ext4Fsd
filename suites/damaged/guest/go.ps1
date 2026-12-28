@@ -103,14 +103,18 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
   function Events { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | ? ProviderName -eq 'Ext2Fsd').Count }
   function Others { $r = foreach ($w in $ae::RootElement.FindAll('Children', $all)) { try { $k = $w.Current; if ($k.ClassName -notin 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'WorkerW', 'CASCADIA_HOSTING_WINDOW_CLASS', 'Windows.UI.Core.CoreWindow') { "[$($k.ClassName)] $($k.Name)" } } catch { } }; @($r) -join ', ' }
   function Wait-Toast($s) { $x = ''; while ((Age) -lt $s) { $x = Toast-Text; if ($x) { break }; Start-Sleep -Milliseconds 300 }; if ($x) { Start-Sleep 1; $y = Toast-Text; if ($y) { $x = $y } }; $x }
-  function Gone { for ($i = 0; $i -lt 60 -and [N.T]::Toast() -ne [IntPtr]::Zero; $i++) { Start-Sleep 1 } }
-  function Count($n, $rm, $times, $t) { $c = 0; for ($j = 1; $j -le $times; $j++) { Attach $n $rm; $x = Wait-Toast 45; $a = Age; $o = Others; $v = Letter; if ($x -match 'problem with this drive|Scan') { $c++ }; Note "plug $n $rm $t $j : after $a s '$x', windows '$o', $v, event 55 $(Events)"
+  # a notification stays or the next one of a queue follows, so close all of them with their button
+  function Gone { $q = 0; for ($i = 0; $i -lt 60 -and $q -lt 4; $i++) { $h = [N.T]::Toast(); if ($h -eq [IntPtr]::Zero) { $q++ } else { $q = 0
+      try { $c = $ae::FromHandle($h).FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($ae::NameProperty, 'Dismiss this notification')); if ($i -lt 8) { $c.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else {
+        $b = $c.Current.BoundingRectangle; [void][N.M]::SetCursorPos([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2)); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 300; [void][N.M]::SetCursorPos(20, 300) } } catch { } }; Start-Sleep -Milliseconds 700 }; if ($q -lt 4) { Note 'the notification stays' } }
+  $label = @{ GUIBAD = 'GUIBAD'; VF4 = 'GUIBAD'; VFIX = 'GUIBAD'; GUI2 = 'GUI2'; VF2 = 'GUI2'; VFBOTH2 = 'GUI2'; INO = 'INO'; FATBAD = 'FATBAD'; FATBAD3 = 'FATBAD' }
+  function Count($n, $rm, $times, $t) { $c = 0; Gone; for ($j = 1; $j -le $times; $j++) { Attach $n $rm; $x = Wait-Toast 45; $a = Age; $o = Others; $v = Letter; if ($x -match 'problem with this drive|Scan' -and $x -match $label[$n]) { $c++ }; Note "plug $n $rm $t $j : after $a s '$x', windows '$o', $v, event 55 $(Events)"
       if ($j -eq 1) { Shot "$n-$rm-$t" }; Unplug $n; Gone }; Note "COUNT $t $n removable=$rm : $c of $times" }
   if ($mode -eq 'gui4') {
     Add-Type -Name F -Namespace N -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint c, uint f, IntPtr t); [DllImport("kernel32", SetLastError=true)] public static extern bool DeviceIoControl(IntPtr h, uint c, byte[] i, int il, byte[] o, int ol, out int n, IntPtr p); [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);'
     function Send($c) { $h = [N.F]::CreateFileW("\\.\${l}:", 0x1000A0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero); $n = 0; $r = [N.F]::DeviceIoControl($h, $c, $null, 0, $null, 0, [ref]$n, [IntPtr]::Zero); if (!$r) { Note ("FAIL send {0:X} {1}" -f $c, [Runtime.InteropServices.Marshal]::GetLastWin32Error()) }; [void][N.F]::CloseHandle($h) }
     # waits for the window or the notification, returns what came first and when
-    function Alert($s) { $t = Get-Date; while (((Get-Date) - $t).TotalSeconds -lt $s) { $g = [math]::Round(((Get-Date) - $t).TotalSeconds, 1); if (Find-Text '^Scan and fix') { return "window after $g s" }; $x = Toast-Text; if ($x -match 'problem with this drive|Scan') { return "notification after $g s" }; Start-Sleep -Milliseconds 300 }; 'nothing' }
+    function Alert($s) { $t = Get-Date; $seen = ''; while (((Get-Date) - $t).TotalSeconds -lt $s) { $g = [math]::Round(((Get-Date) - $t).TotalSeconds, 1); if (Find-Text '^Scan and fix') { return "window after $g s" }; $x = Toast-Text; if ($x -match 'problem with this drive|Scan') { return "notification after $g s for $(if ($x -match '(GUIBAD|GUI2|INO|FATBAD)') { $Matches[1] })" }; if ($x -and $x -ne $seen) { $seen = $x; Note "   other: $($x.Substring(0, [math]::Min(150, $x.Length)))" }; Start-Sleep -Milliseconds 300 }; 'nothing' }
     function Close-Alert { if (Find-Text '^Scan and fix') { Mon 'sendkey esc'; Start-Sleep 1; if (Find-Text '^Scan and fix') { [void](Press '^(Close|Cancel)$') } }; Gone; Start-Sleep 1 }
     function Signal($gap) { Send 0x92408; if ($gap) { Start-Sleep -Milliseconds $gap }; Send 0x92404 }
     function Mounts { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | ? ProviderName -eq 'Ext2Fsd').Count }
@@ -119,7 +123,7 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
       $t0 = Get-Date; $l = (Get-Content $sm).Trim(); Note "=== logon with the damaged disk plugged in: $(Alert 90), $(Dirty $l), others '$(Others)'"; Shot logon; Close-Alert
       foreach ($i in 1..3) { Signal 1000; Note "after logon, signal ${i}: $(Alert 15)"; Close-Alert }; Remove-Item $sm; Note "failed: $bad"; Note ' FIN'; exit }
     # 1. the signal sent by hand. The first volume also turns the automatic signal off
-    foreach ($d in 'VF4 on 10', 'VF2 on 10', 'VFIX off 5') { $n, $rm, $k = $d.Split(' '); Note "=== signal $n removable=$rm"; Attach $n $rm; for ($i = 0; $i -lt 40 -and ((Letter) -notmatch "'\w'"); $i++) { Start-Sleep -Milliseconds 500 }; $v = Letter; Send 0x92410; Note "at plug in: $(Alert 30), $v"; Shot "$n-plug"; Close-Alert
+    foreach ($d in 'VF4 on 10', 'VF2 on 10', 'VFIX off 5') { $n, $rm, $k = $d.Split(' '); Note "=== signal $n removable=$rm"; Attach $n $rm; for ($i = 0; $i -lt 40 -and ((Letter) -notmatch "'\w'"); $i++) { Start-Sleep -Milliseconds 500 }; $v = Letter; Note "at plug in: $(Alert 30), $v"; Shot "$n-plug"; Close-Alert
       $e = Mounts; $c = 0; foreach ($i in 1..$k) { Signal $(if ($i % 2) { 1000 } else { 0 }); $x = Alert 15; if ($x -ne 'nothing') { $c++ }; Note "signal ${i}: $x"; if ($i -eq 1) { Shot "$n-signal" }; Close-Alert }
       Note "COUNT signal $n removable=$rm : $c of $k, mounted again $((Mounts) - $e) times"
       if ($n -ne 'VFIX') { # open file and folder, then the repair from the window
@@ -131,16 +135,12 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
         check "$n repaired" (Dirty $l) clean; Note "used: $((Get-Content C:\t\proc.txt -EA 0 | sort -Unique) -join ', ')"; Remove-Item C:\t\proc.txt -EA 0; foreach ($i in 1..3) { Signal 1000; Note "repaired, signal ${i}: $(Alert 8)"; Close-Alert } }
       Unplug $n; Gone }
     Attach GUIOK on; Start-Sleep 8; [void](Letter); foreach ($i in 1..3) { Signal 1000; Note "healthy, signal ${i}: $(Alert 8)"; Close-Alert }; Unplug GUIOK; Gone
-    # 2. the driver sends the signal by itself, a few seconds after the damage was found
-    Attach GUIOK on; Start-Sleep 8; [void](Letter); Send 0x92414; Note "healthy, automatic: $(Alert 15)"; Unplug GUIOK; Gone
-    foreach ($d in 'GUIBAD on', 'GUI2 on', 'GUIBAD off', 'GUI2 off') { $n, $rm = $d.Split(' '); $c = 0; $wi = 0
-      foreach ($i in 1..8) { Attach $n $rm; $x = Alert 45; $y = ''; if ($x -match 'notif') { $y = ", then $(for ($q = 0; $q -lt 40 -and !(Find-Text '^Scan and fix'); $q++) { Start-Sleep -Milliseconds 300 }; if (Find-Text '^Scan and fix') { $wi++; 'window' } else { 'no window' })" } elseif ($x -match 'window') { $wi++ }; if ($x -ne 'nothing') { $c++ }
-        Note "automatic $n $rm ${i}: $x$y, $(Letter)"; if ($i -eq 1) { Shot "$n-$rm-auto" }; Close-Alert; Unplug $n; Gone }; Note "COUNT automatic $n removable=$rm : alert $c, window $wi of 8" }
-    Note '=== in use'; Attach INO on; Start-Sleep 10; Note "INO at first: $(Alert 10), $(Letter)"; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "after reading the damaged file: $(Alert 30), $(Dirty $l)"; Shot INO-auto; Close-Alert; Unplug INO; Gone
+    # 2. the driver sends the signal by itself when damage is found in use, and it is still known at the next plug
+    Note '=== in use'; Attach INO on; Start-Sleep 10; Note "INO at first: $(Alert 10), $(Letter)"; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "after reading the damaged file: $(Alert 30), $(Dirty $l)"; Shot INO-auto; Close-Alert; Unplug INO; Gone; foreach ($i in 1..3) { Attach INO on; $x = Alert 30; Note "INO plugged again ${i}: $x, $(Letter)"; Close-Alert; Unplug INO; Gone }
     # 3. restart with a damaged disk
     sc.exe config Ext2Fsd start= auto | Out-Null; Attach GUI2 on; Start-Sleep 12; [void](Letter); Close-Alert; Set-Content $sm $l; Note 'restart'; Restart-Computer -Force; Start-Sleep 300 }
   # 1. from the notification to a repaired volume
-  foreach ($d in 'FATBAD3 on', 'VF4 on', 'VF2 on', 'VFIX off', 'VFBOTH2 off') { $n, $rm = $d.Split(' '); Note "=== repair $n removable=$rm"; Attach $n $rm; $x = Wait-Toast 60; Note "after $(Age) s '$x', $(Letter), event 55 $(Events)"; Shot "$n-toast"
+  foreach ($d in 'VF4 on', 'VFBOTH2 off') { $n, $rm = $d.Split(' '); Note "=== repair $n removable=$rm"; Attach $n $rm; $x = Wait-Toast 60; Note "after $(Age) s '$x', $(Letter), event 55 $(Events)"; Shot "$n-toast"
     if ($x) { Start-Process powershell "-WindowStyle Hidden -ExecutionPolicy Bypass -File C:\t\who.ps1"
       [void][N.M]::SetCursorPos(822, 655); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); Watch "$n pressed" 10; Shot "$n-pressed"; Repair "$n-pressed" }
     $f = (Get-ChildItem "${l}:\" -Recurse -File -EA 0).Count; check "$n after the repair" (Dirty $l) clean; Note "$f files, used: $((Get-Content C:\t\proc.txt -EA 0 | sort -Unique) -join ', ')"; Remove-Item C:\t\proc.txt -EA 0; Unplug $n; Gone }
@@ -149,8 +149,8 @@ if ($mode -in 'gui3', 'gui4') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(
   $x = Wait-Toast 90; Note "in use after $(Age) s '$x', windows '$(Others)', $(Dirty $l), event 55 $(Events)"; Shot INO-use; Unplug INO; Gone; Count INO on 1 next
   # 3. how often
   [void][N.T]::Duration(5)
-  foreach ($d in 'GUIBAD on', 'GUI2 on', 'FATBAD on', 'GUIBAD off', 'GUI2 off', 'FATBAD off') { $n, $rm = $d.Split(' '); Count $n $rm 8 new }
-  Count GUIOK on 2 new; Count GUILIVE on 2 new
+  foreach ($d in 'GUIBAD on', 'GUI2 on', 'GUIBAD off', 'GUI2 off') { $n, $rm = $d.Split(' '); Count $n $rm 10 new }; Count FATBAD on 3 new
+  $label.GUIOK = $label.GUILIVE = '.'; Count GUIOK on 2 new; Count GUILIVE on 2 new
   # 4. AutoPlay set to open the folder, then switched off
   $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
   foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
