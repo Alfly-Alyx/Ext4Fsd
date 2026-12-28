@@ -2262,6 +2262,97 @@ static inline BOOLEAN Ext2IsNullUuid (__u8 * uuid)
 
 #define is_power_of_2(x)        ((x) != 0 && (((x) & ((x) - 1)) == 0))
 
+#define RAID_MAGIC              0xa92b4efc
+#define RAID_LEVEL_MIRROR       1
+
+/* a superblock of Linux RAID, version 1.0, 1.1 or 1.2 */
+static BOOLEAN
+Ext2IsRaidSuper(PULONG Super, ULONGLONG Offset)
+{
+    return Super[0] == RAID_MAGIC && Super[1] == 1 &&
+           *(PULONGLONG)&Super[36] == Offset / 512;
+}
+
+/*
+ * A member of a RAID, an LVM volume or an encrypted volume can still have the
+ * superblock of an older ext filesystem, "mdadm --metadata=1.2" doesn't touch
+ * the first 4 KB. Returns STATUS_UNRECOGNIZED_VOLUME for these.
+ *
+ * A mirror that has the RAID superblock at the end contains a normal ext
+ * filesystem. It can be read, but if something was written to only one of the
+ * disks they would be different, so it sets VCB_RAID_MIRROR.
+ */
+static NTSTATUS
+Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
+                IN LONGLONG PartSize)
+{
+    GET_LENGTH_INFORMATION  Length;
+    ULONG                   Size = sizeof(Length), Level = 0;
+    ULONGLONG               Offset;
+    PUCHAR                  Buffer;
+    PULONG                  Super;
+    NTSTATUS                Status = STATUS_SUCCESS;
+
+    Buffer = Ext2AllocatePool(PagedPool, PAGE_SIZE, EXT2_SB_MAGIC);
+    if (!Buffer) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Super = (PULONG)Buffer;
+
+    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 0, 1024, Buffer, FALSE)) &&
+        (RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6) ||
+         Ext2IsRaidSuper(Super, 0) ||
+         (RtlEqualMemory(Buffer, "LABELONE", 8) &&
+          RtlEqualMemory(Buffer + 24, "LVM2 001", 8)) ||
+         (RtlEqualMemory(Buffer + 512, "LABELONE", 8) &&
+          RtlEqualMemory(Buffer + 512 + 24, "LVM2 001", 8)))) {
+        Status = STATUS_UNRECOGNIZED_VOLUME;
+        goto errorout;
+    }
+
+    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 4096, 512, Buffer, FALSE)) &&
+        Ext2IsRaidSuper(Super, 4096)) {
+        Status = STATUS_UNRECOGNIZED_VOLUME;
+        goto errorout;
+    }
+
+    /* the size from the geometry is not exact, and it is that of the whole disk
+       for a GPT partition */
+    if (NT_SUCCESS(Ext2DiskIoControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO,
+                                     NULL, 0, &Length, &Size))) {
+        PartSize = Length.Length.QuadPart;
+    }
+    if (PartSize < 0x20000) {
+        goto errorout;
+    }
+
+    /* version 1.0, 8 to 12 KB before the end */
+    Offset = ((ULONGLONG)PartSize - 0x2000) & ~0xfffULL;
+    if (NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) &&
+        Ext2IsRaidSuper(Super, Offset)) {
+        Level = Super[18];
+    } else {
+        /* version 0.90, 64 to 128 KB before the end */
+        Offset = ((ULONGLONG)PartSize & ~0xffffULL) - 0x10000;
+        if (!NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) ||
+            Super[0] != RAID_MAGIC || Super[1] != 0) {
+            goto errorout;
+        }
+        Level = Super[7];
+    }
+
+    if (Level == RAID_LEVEL_MIRROR) {
+        SetLongFlag(Vcb->Flags, VCB_RAID_MIRROR);
+    } else {
+        Status = STATUS_UNRECOGNIZED_VOLUME;
+    }
+
+errorout:
+
+    Ext2FreePool(Buffer, EXT2_SB_MAGIC);
+    return Status;
+}
+
 NTSTATUS
 Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
                    IN PEXT2_VCB         Vcb,
@@ -2461,6 +2552,11 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
 
         Vcb->Header.ValidDataLength.QuadPart =
             Vcb->Header.FileSize.QuadPart;
+
+        Status = Ext2CheckMember(Vcb, TargetDevice, PartSize);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         /* verify count */
         IoctlSize = sizeof(ULONG);
