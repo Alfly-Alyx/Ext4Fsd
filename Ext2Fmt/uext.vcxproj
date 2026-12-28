@@ -300,11 +300,13 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="bitlocker.c" />
     <ClCompile Include="mkext.c" />
     <ClCompile Include="uext.c" />
     <ClCompile Include="volume.c" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="bitlocker.h" />
     <ClInclude Include="mkext.h" />
     <ClInclude Include="volume.h" />
   </ItemGroup>
