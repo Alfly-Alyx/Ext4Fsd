@@ -29,7 +29,7 @@ def check(p):
 def photo(serial, tag, files=()):
     """Copies the partition as it is on the disk now, and checks it with e2fsck and debugfs."""
     p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p); r, res = check(p); res = [res]
-    if r.returncode: open('%s/%s.%s.fsck' % (OUT, serial, tag), 'w').write(r.stdout + r.stderr)
+    if r.returncode: open('%s/%s.%s.fsck' % (OUT, serial, tag), 'w').write(r.stdout + r.stderr); print(r.stdout[-3000:], r.stderr[-500:])
     for path, seed, n in files:
         if os.path.exists(W + '/x'): os.remove(W + '/x')
         sh('debugfs', '-R', 'dump /%s %s/x' % (path, W), p); got = open(W + '/x', 'rb').read() if os.path.exists(W + '/x') else None
@@ -96,7 +96,7 @@ def recover(tag):
 plugged = set(); nplug = 0
 def plug(serial, letter):
     global nplug; nplug += 1; k = 'u%d' % nplug
-    mon('drive_add 0 if=none,id=d%s,format=raw,file=%s/%s.raw,cache=writeback' % (k, W, serial)); mon('device_add usb-storage,bus=xhci.0,id=%s,drive=d%s,serial=%s,removable=on' % (k, k, serial)); plugged.add(k)
+    mon('drive_add 0 if=none,id=d%s,format=raw,file=%s/%s.raw,cache=writeback' % (k, W, serial)); mon('device_add usb-storage,bus=%s.0,id=%s,drive=d%s,serial=%s,removable=on' % ('ehci' if NAME == 'ehci' else 'xhci', k, k, serial)); plugged.add(k)
     attach(serial, letter); return k
 def pull(k): mon('device_del ' + k); plugged.discard(k); say('PULLED', k)
 def attach(serial, letter):
@@ -171,6 +171,8 @@ def stall(n):
             time.sleep(.02)
             if len(collisions) > 3: raise Hang('collision in round %d %s' % (i, s))
         rec('round %d %s' % (i, s), wait(j, 200, 'load')); pull(k); wait_gone('V'); photo(s, 'after'); os.remove('/dev/shm/d/%s.raw' % s)
+def race(serial, l):
+    attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
     """The trace of the emulated key around the silences of more than a second."""
     p = 0; ls = []
@@ -216,7 +218,9 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
-    if os.path.exists('stall-only'): scenario('pauses', stall, 90); raise SystemExit('end of the short run')
+    if NAME in ('short', 'ehci'): 
+        for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('renames ' + s, race, s, l)
+        scenario('pauses', stall, 60); raise SystemExit('end of the short run')
     for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
     for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)
     for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
@@ -226,6 +230,7 @@ try:
     for s, l in (('BSY4', 'U'), ('BSY3', 'V'), ('BSY2', 'M')): scenario('unplug while writing ' + s, busy, s, l)
     for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
     for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
+    for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('renames ' + s, race, s, l)
     scenario('pauses', stall, 12)
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
@@ -233,4 +238,4 @@ try: ps('Stop-Computer -Force', 20)
 except Exception: pass
 try: q.wait(90)
 except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
-json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)
+json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code or resets > 0)

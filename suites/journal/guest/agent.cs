@@ -31,6 +31,17 @@ public static class Agent {
     for (int i = 0; i < n; i++) try { File.WriteAllBytes(d + "\\p" + i, b); } catch (Exception e) { if (bad++ == 0) e1 = " first: " + e.Message; } int ms = (int)(DateTime.Now - t).TotalMilliseconds;
     for (int i = 0; i < n; i++) try { if (!Same(File.ReadAllBytes(d + "\\p" + i), b)) throw new Exception("wrong data p" + i); } catch (Exception e) { if (lost++ == 0) e2 = " first: " + e.Message; }
     return n + " files in " + ms + " ms, failed=" + bad + e1 + ", not read back=" + lost + e2 + ", listed=" + Directory.GetFiles(d).Length; }
+  // renames over a name that was just deleted while another thread looks at this name; counts the names that can't be deleted any more
+  static string Race(string d, int sec) {
+    int moves = 0, refused = 0, stuck = 0, n = 0; string first = ""; var end = DateTime.Now.AddSeconds(sec); Directory.CreateDirectory(d); string z = d + "\\z0"; bool stop = false, idle = false; var b = Data(5, 3000);
+    var th = new Thread(() => { while (!stop) { if (idle) { Thread.Sleep(1); continue; } string x = z; try { File.Exists(x); using (var h = new FileStream(x, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) h.ReadByte(); } catch (Exception) { } } }); th.IsBackground = true; th.Start();
+    for (int i = 0; DateTime.Now < end; i++) { string f = d + "\\f" + (i % 7);
+      try { File.WriteAllBytes(f, b); File.Delete(z); File.Move(f, z); moves++; }
+      catch (Exception e) { refused++; if (first == "") first = e.Message; idle = true; Thread.Sleep(20);
+        try { File.Delete(z); } catch (Exception) { } Thread.Sleep(20);
+        if (File.Exists(z) && Array.IndexOf(Directory.GetFiles(d), z) < 0) { stuck++; z = d + "\\z" + (++n); }
+        idle = false; } }
+    stop = true; th.Join(2000); return "renames=" + moves + " refused=" + refused + " names stuck=" + stuck + (first == "" ? "" : " first: " + first); }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] : "error " + Marshal.GetLastWin32Error(); } }
   static string Do(string[] a) {
@@ -46,6 +57,7 @@ public static class Agent {
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "small": return Small(a[1], int.Parse(a[2]));
+      case "race": return Race(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
       case "ps": return Ps(a[1]);
     } return "unknown command"; }

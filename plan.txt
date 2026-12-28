@@ -150,3 +150,17 @@ b5 all-write-retry churn all
 b6 write-retry churn retry
 b6 all-write-retry churn all
 b6 control-master-write churn master
+c1 journal-renames-short journal rename short
+c1 journal-renames-ehci journal rename ehci
+c1 control-renames-short journal journal short
+c2 boots-without-driver boots all none
+c2 boots-with-driver boots all driver
+c2 all-bluescreen bluescreen all
+c2 offline-all offline all
+c2 offline-master offline master
+c2 all-letter-loop internal all loop
+c3 all-journaling journal all
+c3 all-links links all all
+c4 all-journaling journal all
+c4 all-links links all all
+c4 all-dataloss dataloss all
