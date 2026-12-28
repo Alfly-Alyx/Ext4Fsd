@@ -1844,6 +1844,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     PIO_STACK_LOCATION  IrpSp;
     PIRP                Irp;
     PEXT2_CCB           Ccb;
+    PRIVILEGE_SET       Privileges;
 
     NTSTATUS            Status;
 
@@ -1936,6 +1937,19 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     IrpSp->FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
     IrpSp->FileObject->FsContext  = Vcb;
     IrpSp->FileObject->FsContext2 = Ccb;
+
+    /* the privilege can be enabled only while the volume is opened */
+    Privileges.PrivilegeCount = 1;
+    Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    Privileges.Privilege[0].Luid = RtlConvertLongToLuid(SE_MANAGE_VOLUME_PRIVILEGE);
+    Privileges.Privilege[0].Attributes = 0;
+    if (SePrivilegeCheck(&Privileges,
+            &IrpSp->Parameters.Create.SecurityContext->AccessState->SubjectSecurityContext,
+            IsFlagOn(IrpSp->Flags, SL_FORCE_ACCESS_CHECK) ?
+            UserMode : Irp->RequestorMode)) {
+        SetFlag(Ccb->Flags, CCB_MANAGE_VOLUME);
+    }
+
     IrpSp->FileObject->Vpb = Vcb->Vpb;
 
     Ext2ReferXcb(&Vcb->ReferenceCount);

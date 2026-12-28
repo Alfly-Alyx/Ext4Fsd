@@ -696,9 +696,8 @@ Ext2MarkVolumeDirty (
     NTSTATUS            Status = STATUS_SUCCESS;
     PIO_STACK_LOCATION  IrpSp;
     PEXT2_VCB           Vcb = NULL;
+    PEXT2_CCB           Ccb;
     BOOLEAN             VcbResourceAcquired = FALSE;
-
-    LUID Privilege = {SE_MANAGE_VOLUME_PRIVILEGE, 0};
 
     __try {
 
@@ -712,8 +711,9 @@ Ext2MarkVolumeDirty (
         }
 
         /* fsutil opens the volume without write access */
+        Ccb = (PEXT2_CCB) IrpSp->FileObject->FsContext2;
         if (!IrpSp->FileObject->WriteAccess &&
-            !SeSinglePrivilegeCheck(Privilege, IrpContext->Irp->RequestorMode)) {
+            (Ccb == NULL || !IsFlagOn(Ccb->Flags, CCB_MANAGE_VOLUME))) {
             Status = STATUS_ACCESS_DENIED;
             __leave;
         }
@@ -2333,6 +2333,10 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             SetLongFlag(Vcb->Flags, VCB_MOUNTED);
             SetFlag(Vcb->Vpb->Flags, VPB_MOUNTED);
             Ext2InsertVcb(Vcb);
+
+            if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+                Ext2LogDamage(Vcb);
+            }
             Vcb = NULL;
             Vpb = NULL;
             ObDereferenceObject(TargetDeviceObject);

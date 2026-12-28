@@ -10,6 +10,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "ext2fs.h"
+#include <ntiologc.h>
 #include "linux\ext4.h"
 
 /* GLOBALS ***************************************************************/
@@ -83,9 +84,51 @@ Ext2SaveSuper(
 }
 
 /*
+ * Writes the event of Windows for a damaged filesystem to the system log, with
+ * the name of the volume like \Device\HarddiskVolume5. It is done once for each
+ * mount.
+ */
+VOID
+Ext2LogDamage(
+    IN PEXT2_VCB            Vcb
+)
+{
+    ULONGLONG                   Buffer[32];
+    POBJECT_NAME_INFORMATION    Name = (POBJECT_NAME_INFORMATION)Buffer;
+    PIO_ERROR_LOG_PACKET        Entry;
+    ULONG                       Length;
+
+    if (!NT_SUCCESS(ObQueryNameString(Vcb->Vpb->RealDevice, Name,
+                                      sizeof(Buffer), &Length))) {
+        return;
+    }
+
+    Length = sizeof(IO_ERROR_LOG_PACKET) + Name->Name.Length + sizeof(WCHAR);
+    if (Length > ERROR_LOG_MAXIMUM_SIZE) {
+        return;
+    }
+
+    Entry = IoAllocateErrorLogEntry(Vcb->DeviceObject->DriverObject,
+                                    (UCHAR)Length);
+    if (Entry == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(Entry, Length);
+    Entry->ErrorCode = IO_FILE_SYSTEM_CORRUPT_WITH_NAME;
+    Entry->FinalStatus = STATUS_DISK_CORRUPT_ERROR;
+    Entry->NumberOfStrings = 1;
+    Entry->StringOffset = sizeof(IO_ERROR_LOG_PACKET);
+    RtlCopyMemory((PUCHAR)Entry + sizeof(IO_ERROR_LOG_PACKET),
+                  Name->Name.Buffer, Name->Name.Length);
+    IoWriteErrorLogEntry(Entry);
+}
+
+/*
  * Damage was found in the metadata: ask for e2fsck. The error flag of Linux is
  * written together with the next change of the superblock, and programs that
- * have registered for it are told by FSRTL_VOLUME_NEEDS_CHKDSK.
+ * have registered for it are told by FSRTL_VOLUME_NEEDS_CHKDSK. If the volume is
+ * not mounted yet, Ext2MountVolume calls Ext2LogDamage.
  */
 VOID
 Ext2ReportDamage(
@@ -102,6 +145,7 @@ Ext2ReportDamage(
     if (IsMounted(Vcb) && Vcb->Volume != NULL &&
         KeGetCurrentIrql() == PASSIVE_LEVEL) {
         FsRtlNotifyVolumeEvent(Vcb->Volume, FSRTL_VOLUME_NEEDS_CHKDSK);
+        Ext2LogDamage(Vcb);
     }
 }
 
