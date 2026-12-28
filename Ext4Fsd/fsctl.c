@@ -2596,7 +2596,7 @@ Ext2CheckDismount (
 {
     KIRQL   Irql;
     PVPB    Vpb = Vcb->Vpb, NewVpb = NULL;
-    BOOLEAN bDeleted = FALSE, bTearDown = FALSE;
+    BOOLEAN bDeleted = FALSE, bTearDown = FALSE, bSwapVpb = FALSE;
     ULONG   UnCleanCount = 0;
 
     NewVpb = Ext2AllocatePool(NonPagedPool, VPB_SIZE, TAG_VPB);
@@ -2628,51 +2628,59 @@ Ext2CheckDismount (
     DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb %p ioctl=%d Device %p\n",
                    Vpb, Vpb->ReferenceCount, Vpb->RealDevice));
 
-    if (Vpb->ReferenceCount <= UnCleanCount) {
+    if (IsFlagOn(Vcb->Flags, VCB_BEING_CLOSED)) {
+
+        /* another thread is already closing this volume */
+
+    } else if (Vpb->ReferenceCount <= UnCleanCount) {
 
         if (!IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
-
-            ClearFlag(Vpb->Flags, VPB_MOUNTED);
-            ClearFlag(Vpb->Flags, VPB_LOCKED);
 
             if ((Vcb->RealDevice != Vpb->RealDevice) &&
                     (Vcb->RealDevice->Vpb == Vpb)) {
                 SetFlag(Vcb->RealDevice->Flags, DO_DEVICE_INITIALIZING);
-                SetFlag(Vpb->Flags, VPB_PERSISTENT );
             }
 
-            Ext2RemoveVcb(Vcb);
             SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
         }
 
-        if (Vpb->ReferenceCount) {
-            bTearDown = TRUE;
-        } else {
-            bDeleted = TRUE;
-            Vpb->DeviceObject = NULL;
-        }
-
-        DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb: %p bDeleted=%d bTearDown=%d\n",
-                        Vpb, bDeleted, bTearDown));
+        /* The next mount must not use this Vpb: it still leads to our device,
+           and the stream file has to be closed by us, not by the file system
+           which is mounted next. */
+        bSwapVpb = TRUE;
+        ClearFlag(Vpb->Flags, VPB_LOCKED);
+        SetLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        bTearDown = TRUE;
 
     } else if (bForce) {
+
+        bSwapVpb = TRUE;
+    }
+
+    if (bSwapVpb) {
 
         DEBUG(DL_DBG, ( "Ext2CheckDismount: New/Old Vpb %p/%p Realdevice = %p\n",
                         NewVpb, Vcb->Vpb, Vpb->RealDevice));
 
-        /* keep vpb president and later we'll free it */
-        SetFlag(Vpb->Flags, VPB_PERSISTENT);
-
-        Vcb->Vpb2 = Vcb->Vpb;
-        NewVpb->Type = IO_TYPE_VPB;
-        NewVpb->Size = sizeof(VPB);
-        NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
-        NewVpb->RealDevice = Vpb->RealDevice;
-        NewVpb->RealDevice->Vpb = NewVpb;
-        NewVpb = NULL;
         ClearFlag(Vpb->Flags, VPB_MOUNTED);
-        SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
         ClearLongFlag(Vcb->Flags, VCB_MOUNTED);
+
+        if (!IsFlagOn(Vcb->Flags, VCB_NEW_VPB)) {
+
+            /* keep the vpb, we'll free it with the Vcb */
+            SetFlag(Vpb->Flags, VPB_PERSISTENT);
+            Vcb->Vpb2 = Vpb;
+            SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
+
+            if (Vpb->RealDevice->Vpb == Vpb) {
+                NewVpb->Type = IO_TYPE_VPB;
+                NewVpb->Size = sizeof(VPB);
+                NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
+                NewVpb->RealDevice = Vpb->RealDevice;
+                NewVpb->RealDevice->Vpb = NewVpb;
+                NewVpb = NULL;
+            }
+        }
     }
 
     IoReleaseVpbSpinLock(Irql);
@@ -2681,13 +2689,37 @@ Ext2CheckDismount (
     ExReleaseResourceLite(&Ext2Global->Resource);
 
     if (bTearDown) {
+
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Tearing vcb %p ...\n", Vcb));
         Ext2TearDownStream(Vcb);
+
+        /* the Vcb can be freed only when nothing refers to it any more */
+        ExAcquireResourceExclusiveLite(&Ext2Global->Resource, TRUE);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+        IoAcquireVpbSpinLock(&Irql);
+        if (0 == Vpb->ReferenceCount && 0 == Vcb->ReferenceCount) {
+            bDeleted = TRUE;
+            Vpb->DeviceObject = NULL;
+        } else {
+            ClearLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        }
+        IoReleaseVpbSpinLock(Irql);
+
+        if (bDeleted) {
+            Ext2RemoveVcb(Vcb);
+        }
+
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExReleaseResourceLite(&Ext2Global->Resource);
     }
 
     if (bDeleted) {
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Deleting vcb %p ...\n", Vcb));
         Ext2DestroyVcb(Vcb);
+    } else {
+        /* the reaper frees the unused Fcbs, then the Vcb */
+        KeSetEvent(&Ext2Global->FcbReaper.Wait, 0, FALSE);
     }
 
     if (NewVpb != NULL) {
