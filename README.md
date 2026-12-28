@@ -160,8 +160,6 @@ Read-only Ext4 Features
     3, EXT4_FEATURE_RO_COMPAT_PROJECT
     4, EXT4_FEATURE_RO_COMPAT_VERITY
     5, EXT4_FEATURE_RO_COMPAT_ORPHAN_PRESENT
-    6, EXT4_FEATURE_INCOMPAT_ENCRYPT (encrypted directories need their key: AES-256-XTS
-       for the data and AES-256-CTS for the names)
 
 
 Unsupported Ext4 Features
