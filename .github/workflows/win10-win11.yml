@@ -1,5 +1,5 @@
 name: windows 10 and 11
-on: { push: { branches: [ 'ci/win10-win11' ] } }
+on: { push: { branches: [ 'ci/veracrypt-test' ] } }
 # The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
 # the public part, the build job encrypts its files for these keys, and the last job deletes them.
 permissions: { contents: read, actions: read }
@@ -28,13 +28,13 @@ jobs:
       - shell: pwsh
         run: ./build.ps1
       - shell: bash
-        run: bash crypt.sh lock pkg 1
+        run: bash crypt.sh lock pkg 2
       - uses: actions/upload-artifact@v4
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win11, part: d1 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win11, part: a } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key

@@ -3,7 +3,7 @@
 W=${W:-/mnt/w}; mkdir -p $W out
 vm() { local min=$1; shift; local D= i=0 Q n=0 l t NIC=none
   cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || return 1; bash $TOP/windows/inject.sh $W/win.raw guest/* $FILES || return 1
-  for s in "$@"; do [ $((i%6)) = 0 ] && D="$D -device ich9-ahci,id=ahci$((i/6))"; D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device ide-hd,bus=ahci$((i/6)).$((i%6)),drive=d$i,serial=$s"; i=$((i+1)); done
+  for s in "$@"; do local O= P=; case $s in SSD*) O=,discard=unmap P=,rotation_rate=1;; esac; [ $((i%6)) = 0 ] && D="$D -device ich9-ahci,id=ahci$((i/6))"; D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O -device ide-hd,bus=ahci$((i/6)).$((i%6)),drive=d$i,serial=$s$P"; i=$((i+1)); done
   [ "${NET:-}" ] && NIC=user,model=e1000e; rm -f out/serial.log
   qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe $D \
     -nic $NIC -vga std -display none -serial file:out/serial.log -monitor unix:$W/mon,server,nowait -rtc base=localtime & Q=$!
