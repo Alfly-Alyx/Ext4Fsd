@@ -1,6 +1,6 @@
 bcdedit /set testsigning on
 Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl AutoReboot 0
-Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl CrashDumpEnabled 3
+Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl CrashDumpEnabled 2
 Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl NMICrashDump 1
 Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl AlwaysKeepMemoryDump 1
 Set-Service wuauserv -StartupType Disabled

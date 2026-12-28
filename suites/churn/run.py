@@ -242,4 +242,4 @@ try: ps('Stop-Computer -Force', 20)
 except Exception: pass
 try: q.wait(90)
 except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
-json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)
+json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code or int(resets > 0))

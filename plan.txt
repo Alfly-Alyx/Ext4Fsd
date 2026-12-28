@@ -167,3 +167,5 @@ c4 all-dataloss dataloss all
 d1 pr118 ext234 pr118
 d1 pr120 repair pr120
 d1 pr120-foreign-uraw installer pr120 foreign
+e1 all-churn churn all
+e2 trim-churn churn trim
