@@ -292,6 +292,10 @@ typedef struct _EXT2_MOUNT_POINT {
 #define EXT2_ENCRYPTION_KEY_MAGIC   'EKEY'
 #define EXT2_ENCRYPTION_KEY_ADD     0x00000001
 #define EXT2_ENCRYPTION_KEY_REMOVE  0x00000002  /* all of them if Identifier is 0 */
+#define EXT2_ENCRYPTION_KEY_QUERY   0x00000003  /* is the key named by Identifier there?
+                                                   KeySize is its size: 8 (policy of
+                                                   version 1) or 16, or 0 to only get
+                                                   the number of keys */
 
 typedef struct _EXT2_ENCRYPTION_KEY {
     ULONG                   Magic;
@@ -299,7 +303,8 @@ typedef struct _EXT2_ENCRYPTION_KEY {
     ULONG                   KeySize;        /* 32 to 64 */
     UCHAR                   Key[64];        /* never returned */
     UCHAR                   Identifier[16]; /* returned by ADD */
-    ULONG                   Busy;           /* returned by REMOVE: still open */
+    ULONG                   Busy;           /* returned by REMOVE: still open,
+                                               by QUERY: number of keys */
 } EXT2_ENCRYPTION_KEY, *PEXT2_ENCRYPTION_KEY;
 
 

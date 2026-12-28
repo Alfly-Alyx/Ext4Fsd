@@ -776,6 +776,30 @@ Ext2CryptRemoveKey(PEXT2_VCB Vcb, PEXT2_ENCRYPTION_KEY Request)
     return STATUS_SUCCESS;
 }
 
+/* STATUS_NOT_FOUND if the driver doesn't have the key */
+static NTSTATUS
+Ext2CryptQueryKey(PEXT2_VCB Vcb, PEXT2_ENCRYPTION_KEY Request)
+{
+    struct fscrypt_policy   Policy = { 0 };
+    NTSTATUS                Status = STATUS_SUCCESS;
+
+    if (Request->KeySize != 0 && Request->KeySize != FSCRYPT_DESCRIPTOR_SIZE &&
+        Request->KeySize != FSCRYPT_IDENTIFIER_SIZE)
+        return STATUS_INVALID_PARAMETER;
+
+    ExAcquireResourceSharedLite(&Vcb->CryptLock, TRUE);
+    if (Request->KeySize) {
+        Policy.version = Request->KeySize == FSCRYPT_DESCRIPTOR_SIZE ? 1 : 2;
+        RtlCopyMemory(Policy.key_id, Request->Identifier, Request->KeySize);
+        if (!Ext2CryptFindKey(Vcb, &Policy))
+            Status = STATUS_NOT_FOUND;
+    }
+    Request->Busy = Vcb->CryptKeyCount;
+    ExReleaseResourceLite(&Vcb->CryptLock);
+
+    return Status;
+}
+
 /* FSCTL_EXT2_ENCRYPTION_KEY */
 NTSTATUS
 Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext)
@@ -829,6 +853,9 @@ Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext)
             break;
         case EXT2_ENCRYPTION_KEY_REMOVE:
             Status = Ext2CryptRemoveKey(Vcb, Request);
+            break;
+        case EXT2_ENCRYPTION_KEY_QUERY:
+            Status = Ext2CryptQueryKey(Vcb, Request);
             break;
         default:
             Status = STATUS_INVALID_PARAMETER;
