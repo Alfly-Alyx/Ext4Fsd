@@ -797,6 +797,7 @@ Ext2DeviceControl (IN PEXT2_IRP_CONTEXT IrpContext)
 
     code = irpSp->Parameters.DeviceIoControl.IoControlCode;
     length = irpSp->Parameters.DeviceIoControl.OutputBufferLength;
+    Ext2StudyPrint("IOCTL", code, irpSp->Parameters.DeviceIoControl.InputBufferLength, NULL);
 
     switch (code) {
 

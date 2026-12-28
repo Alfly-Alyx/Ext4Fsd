@@ -2554,6 +2554,9 @@ Ext2GetRetrievalPointers(IN PEXT2_IRP_CONTEXT IrpContext);
 NTSTATUS
 Ext2GetRetrievalPointerBase(IN PEXT2_IRP_CONTEXT IrpContext);
 
+VOID Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data);
+ULONG Ext2StudyMode(VOID);
+
 NTSTATUS
 Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext);
 

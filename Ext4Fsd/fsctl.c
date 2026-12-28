@@ -2079,6 +2079,54 @@ Ext2DeleteReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
     return Status;
 }
 
+/*
+ * Only for a study, never to be merged: writes the requests of Windows to the
+ * debug port of QEMU, and answers the ones about the size as the value
+ * ResizeStudy of the service says.
+ * 1: accept extend, 2: report NTFS as the name, 4: accept shrink
+ */
+extern PCHAR PsGetProcessImageFileName(PEPROCESS Process);
+
+VOID
+Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data)
+{
+    CHAR            Line[200];
+    LARGE_INTEGER   Now;
+    TIME_FIELDS     Time;
+    int             i;
+
+    KeQuerySystemTime(&Now);
+    ExSystemTimeToLocalTime(&Now, &Now);
+    RtlTimeToTimeFields(&Now, &Time);
+    Line[0] = 0;
+    _snprintf(Line, sizeof(Line) - 1,
+              "%02d:%02d:%02d %s %s %x in %u: %I64x %I64x\n",
+              Time.Hour, Time.Minute, Time.Second,
+              PsGetProcessImageFileName(PsGetCurrentProcess()),
+              What, Code, Length, Data ? Data[0] : 0, Data ? Data[1] : 0);
+    Line[sizeof(Line) - 1] = 0;
+    for (i = 0; Line[i]; i++) {
+        WRITE_PORT_UCHAR((PUCHAR)0xE9, (UCHAR)Line[i]);
+    }
+}
+
+ULONG
+Ext2StudyMode(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE    Table[2];
+    ULONG                       Mode = 0;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = L"ResizeStudy";
+    Table[0].EntryContext = &Mode;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,
+                    L"Ext2Fsd\\Parameters", Table, NULL, NULL))) {
+        Mode = 0;
+    }
+    return Mode;
+}
+
 NTSTATUS
 Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -2103,7 +2151,26 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
                      IoStackLocation)->Parameters.FileSystemControl.FsControlCode;
 #endif
 
+    /* the input is only read here if it is in the system buffer */
+    {
+        PEXTENDED_IO_STACK_LOCATION Sp = (PEXTENDED_IO_STACK_LOCATION)IoStackLocation;
+        LONGLONG Data[2] = { 0, 0 };
+        ULONG    Size = Sp->Parameters.FileSystemControl.InputBufferLength;
+
+        if ((FsControlCode & 3) == METHOD_BUFFERED && Irp->AssociatedIrp.SystemBuffer) {
+            RtlCopyMemory(Data, Irp->AssociatedIrp.SystemBuffer, min(Size, sizeof(Data)));
+        }
+        Ext2StudyPrint("FSCTL", FsControlCode, Size, Data);
+    }
+
     switch (FsControlCode) {
+
+    case FSCTL_EXTEND_VOLUME:
+    case FSCTL_SHRINK_VOLUME:
+        Status = (Ext2StudyMode() & (FsControlCode == FSCTL_EXTEND_VOLUME ? 1 : 4)) ?
+                 STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+        Ext2CompleteIrpContext(IrpContext, Status);
+        break;
 
     case FSCTL_GET_REPARSE_POINT:
         Status = Ext2GetReparsePoint(IrpContext);
