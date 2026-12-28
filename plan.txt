@@ -179,3 +179,11 @@ f2 all-churn-stale-data churn stale
 f3 all-churn-stale-data churn stale
 f3 all-dataloss-stale-data dataloss stale
 f3 all-ext234-stale-data ext234 stale
+g1 all-churn-read-size churn size
+g1 all-churn-stale-data churn stale
+g1 all-repair-limited repair all limited
+g1 all-dataloss-stale-data dataloss stale
+g2 all-churn-read-size churn size
+g2 all-churn-stale-data churn stale
+g2 all-repair repair all
+g2 all-repair-limited repair all limited
