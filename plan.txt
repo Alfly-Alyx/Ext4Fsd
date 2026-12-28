@@ -1,2 +1,2 @@
-a encrypted-read-only fscrypt enc
-a encrypted-071 fscrypt v071
+a key fskey rk
+a no-key fscrypt rk
