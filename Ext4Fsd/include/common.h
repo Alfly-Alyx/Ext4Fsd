@@ -11,6 +11,12 @@ CTL_CODE(FILE_DEVICE_UNKNOWN, 2001, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_APP_MOUNT_POINT \
 CTL_CODE(FILE_DEVICE_UNKNOWN, 2002, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+/* key of encrypted directories (fscrypt), with EXT2_ENCRYPTION_KEY in and out.
+   Sent to the volume or to the encrypted directory, which then must be of this
+   key: STATUS_WRONG_PASSWORD if it isn't */
+#define FSCTL_EXT2_ENCRYPTION_KEY \
+CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2100, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 
 /* performance / memory allocaiton statistics */
 #define PS_IRP_CONTEXT  0x00
@@ -256,6 +262,21 @@ typedef struct _EXT2_MOUNT_POINT {
 
 #define APP_CMD_ADD_DOS_SYMLINK    0x00000001
 #define APP_CMD_DEL_DOS_SYMLINK    0x00000002
+
+
+/* encrypted directories */
+#define EXT2_ENCRYPTION_KEY_MAGIC   'EKEY'
+#define EXT2_ENCRYPTION_KEY_ADD     0x00000001
+#define EXT2_ENCRYPTION_KEY_REMOVE  0x00000002  /* all of them if Identifier is 0 */
+
+typedef struct _EXT2_ENCRYPTION_KEY {
+    ULONG                   Magic;
+    ULONG                   Command;
+    ULONG                   KeySize;        /* 32 to 64 */
+    UCHAR                   Key[64];        /* never returned */
+    UCHAR                   Identifier[16]; /* returned by ADD */
+    ULONG                   Busy;           /* returned by REMOVE: still open */
+} EXT2_ENCRYPTION_KEY, *PEXT2_ENCRYPTION_KEY;
 
 
 #endif /* _EXT2_COMMON_INCLUDE_ */

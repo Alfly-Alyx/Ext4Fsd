@@ -91,14 +91,16 @@ Ext2FollowLink (
             __leave;
         }
 
-        /* the target can't be read without the key */
-        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
-            Status = STATUS_FILE_ENCRYPTED;
-            __leave;
-        }
-
         /* read the symlink target path */
-        if (!Mcb->Inode.i_blocks) {
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            bOemBuffer = TRUE;
+
+        } else if (!Mcb->Inode.i_blocks) {
 
             OemName.Buffer = (PUCHAR) (&Mcb->Inode.i_block[0]);
             OemName.Length = (USHORT)Mcb->Inode.i_size;
@@ -612,10 +614,11 @@ Ext2ScanDir (
         }
 
         /* the names on the disk can't be compared without the key */
-        if (IsInodeEncrypted(Vcb, &Parent->Inode)) {
-            Status = STATUS_FILE_ENCRYPTED;
+        Status = Ext2CryptPrepare(IrpContext, Vcb, Parent);
+        if (!NT_SUCCESS(Status)) {
             __leave;
         }
+        Status = STATUS_NO_SUCH_FILE;
 
         de = Ext2BuildEntry(Vcb, Parent, FileName);
         if (!de) {
@@ -1376,12 +1379,13 @@ Openit:
 
             /* The names and the data can't be read without the key. Opening it
                for the attributes is still possible. */
-            if (IsInodeEncrypted(Vcb, &Mcb->Inode) &&
-                (FlagOn(DesiredAccess, FILE_READ_DATA) ||
-                 (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE)))) {
-                Status = STATUS_FILE_ENCRYPTED;
-                Ext2DerefMcb(Mcb);
-                __leave;
+            if (FlagOn(DesiredAccess, FILE_READ_DATA) ||
+                (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE))) {
+                Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2DerefMcb(Mcb);
+                    __leave;
+                }
             }
 
             // Check readonly flag

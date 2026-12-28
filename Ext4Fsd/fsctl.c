@@ -1416,11 +1416,6 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
-            Status = STATUS_FILE_ENCRYPTED;
-            __leave;
-        }
-        
         OutputBuffer  = (PVOID)Irp->AssociatedIrp.SystemBuffer;
         OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
 
@@ -1434,29 +1429,40 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        OemNameLength = (ULONG)Mcb->Inode.i_size;
-        if (OemNameLength > USHRT_MAX) {
-            Status = STATUS_INVALID_PARAMETER;
-            __leave;
-        }
-        OemName.Length = (USHORT)OemNameLength;
-        OemName.MaximumLength = OemNameLength + 1;
-        OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
-                                          OemName.MaximumLength,
-                                          'NL2E');
-        if (!OemNameBuffer) {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            __leave;
-        }
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
 
-        Status = Ext2ReadSymlink(IrpContext,
-                                 Vcb,
-                                 Mcb,
-                                 OemNameBuffer,
-                                 OemNameLength,
-                                 &BytesRead
-                                );
-        OemName.Buffer[OemName.Length] = '\0';
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            OemNameBuffer = OemName.Buffer;
+
+        } else {
+
+            OemNameLength = (ULONG)Mcb->Inode.i_size;
+            if (OemNameLength > USHRT_MAX) {
+                Status = STATUS_INVALID_PARAMETER;
+                __leave;
+            }
+            OemName.Length = (USHORT)OemNameLength;
+            OemName.MaximumLength = OemNameLength + 1;
+            OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
+                                              OemName.MaximumLength,
+                                              'NL2E');
+            if (!OemNameBuffer) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
+
+            Status = Ext2ReadSymlink(IrpContext,
+                                     Vcb,
+                                     Mcb,
+                                     OemNameBuffer,
+                                     OemNameLength,
+                                     &BytesRead
+                                    );
+            OemName.Buffer[OemName.Length] = '\0';
+        }
         for (i = 0;i < OemName.Length;i++) {
             if (OemName.Buffer[i] == '/') {
                 OemName.Buffer[i] = '\\';
@@ -1979,6 +1985,10 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
     case FSCTL_GET_RETRIEVAL_POINTER_BASE:
         Status = Ext2GetRetrievalPointerBase(IrpContext);
+        break;
+
+    case FSCTL_EXT2_ENCRYPTION_KEY:
+        Status = Ext2CryptControl(IrpContext);
         break;
 
     default:
@@ -2575,6 +2585,7 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Ext2PurgeVolume(Vcb, TRUE);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        Ext2CryptForgetKeys(Vcb, NULL);
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
         Status = STATUS_SUCCESS;

@@ -84,6 +84,8 @@ Ext2ShutDown (IN PEXT2_IRP_CONTEXT IrpContext)
 
                     /* send shutdown request to underlying disk */
                     Ext2DiskShutDown(Vcb);
+
+                    Ext2CryptForgetKeys(Vcb, NULL);
                 }
 
                 ExReleaseResourceLite(&Vcb->MainResource);

@@ -2123,6 +2123,14 @@ int ext3_is_dir_empty(struct ext2_icb *icb, struct inode *inode)
     return 1;
 }
 
+/* the Mcb of a directory with encrypted names whose key is loaded, or NULL */
+static inline PEXT2_MCB ext3_crypt_dir(struct inode *dir)
+{
+    PEXT2_MCB mcb = dir->i_priv;
+
+    return (mcb && mcb->Crypt) ? mcb : NULL;
+}
+
 /*
  * Returns 0 if not found, -1 on failure, and 1 on success
  */
@@ -2137,6 +2145,7 @@ static inline int search_dirblock(struct buffer_head * bh,
     int de_len;
     const char *name = dentry->d_name.name;
     int namelen = dentry->d_name.len;
+    PEXT2_MCB crypt = ext3_crypt_dir(dir);
 
     de = (struct ext3_dir_entry_2 *) bh->b_data;
     dlimit = bh->b_data + dir->i_sb->s_blocksize;
@@ -2145,7 +2154,8 @@ static inline int search_dirblock(struct buffer_head * bh,
         /* do minimal checking `by hand' */
 
         if ((char *) de + namelen <= dlimit &&
-                ext3_match (dir, namelen, name, de)) {
+                (crypt ? Ext2CryptMatchName(crypt, name, namelen, de, dlimit) :
+                 ext3_match (dir, namelen, name, de))) {
             /* found a match - just to be sure, do a full check */
             if (!ext3_check_dir_entry("ext3_find_entry",
                                       dir, de, bh, offset))
@@ -2206,7 +2216,9 @@ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
         return NULL;
 
 #ifdef EXT2_HTREE_INDEX
-    if (icb->MajorFunction != IRP_MJ_CREATE && is_dx(dir)) {
+    /* the index of an encrypted directory is made with the encrypted names */
+    if (icb->MajorFunction != IRP_MJ_CREATE && is_dx(dir) &&
+            !ext3_crypt_dir(dir)) {
         bh = ext3_dx_find_entry(icb, dentry, res_dir, &err);
         /*
          * On success, or if the error was file not found,
