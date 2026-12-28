@@ -306,6 +306,7 @@
     <ClCompile Include="cmcb.c" />
     <ClCompile Include="create.c" />
     <ClCompile Include="debug.c" />
+    <ClCompile Include="bitlocker.c" />
     <ClCompile Include="devctl.c" />
     <ClCompile Include="dirctl.c" />
     <ClCompile Include="dispatch.c" />

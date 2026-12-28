@@ -1166,6 +1166,13 @@ int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
 
 //
+// bitlocker.c
+//
+
+BOOLEAN
+Ext2IsBitLockerUnsafe(PEXT2_VCB Vcb);
+
+//
 // Block.c
 //
 
