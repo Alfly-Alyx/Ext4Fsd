@@ -1,5 +1,5 @@
-name: windows 10 and 11
-on: { push: { branches: [ 'ci/win10-win11' ] } }
+name: resize
+on: { push: { branches: [ 'ci/resize-test' ] } }
 # The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
 # the public part, the build job encrypts its files for these keys, and the last job deletes them.
 permissions: { contents: read, actions: read }
@@ -12,7 +12,10 @@ jobs:
         with: { ref: feature/e2fsck-sources-and-licenses }
       - run: |
           sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
-          (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
+          Ext2Fsck/build.sh x64 >l.log 2>&1 || { tail -30 l.log; exit 1; }
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - run: sh ci/resize2fs/build.sh Ext2Fsck Ext2Fsck/Release/x64/resize2fs.exe
       - uses: actions/upload-artifact@v4
         with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
   build:
@@ -26,15 +29,15 @@ jobs:
         with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
-        run: ./build.ps1
+        run: ./build.ps1; Copy-Item e2fsck\x64\*.exe pkg
       - shell: bash
-        run: bash crypt.sh lock pkg 5
+        run: bash crypt.sh lock pkg 2
       - uses: actions/upload-artifact@v4
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: f1 }, { os: win11, part: f2 }, { os: win10, part: f3 }, { os: win11, part: e3 }, { os: win10, part: e4 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: r1 }, { os: win11, part: r1 } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key
