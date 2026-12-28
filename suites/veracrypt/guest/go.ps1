@@ -6,7 +6,8 @@ if ($mode -eq 'full') { foreach ($n in 'uext2', 'uext3', 'uext4', 'uraw') { Copy
 # runs a program, prints its last lines, the exit code is $rc
 function Go($exe, $a, $t = 180) { $p = Start-Process $sys\cmd.exe "/c `"`"$exe`" $a < C:\t\yes.txt > C:\t\out.txt 2>&1`"" -PassThru -WindowStyle Hidden; $null = $p.Handle
   if (!$p.WaitForExit($t * 1000)) { Note "TIMEOUT $exe $a"; $script:rc = 'timeout'; return }; $script:rc = $p.ExitCode; Note "> $(Split-Path $exe -Leaf) $a : $rc"; (Get-Content C:\t\out.txt) -split "`r" | ? { $_.Trim() } | select -Last 9 | % { Note "   | $_" } }
-$p = Start-Process msiexec '/i C:\t\VeraCrypt.msi /qn /norestart /l*v C:\t\msi.log ACCEPTLICENSE=YES' -PassThru; $null = $p.Handle; [void]$p.WaitForExit(300000); Note "VeraCrypt installed: $($p.ExitCode), $(Test-Path $vc)"
+$two = Test-Path C:\t\second
+if (!$two) { $p = Start-Process msiexec '/i C:\t\VeraCrypt.msi /qn /norestart /l*v C:\t\msi.log ACCEPTLICENSE=YES' -PassThru; $null = $p.Handle; [void]$p.WaitForExit(300000); Note "VeraCrypt installed: $($p.ExitCode), $(Test-Path $vc)" }
 Get-Process VeraCrypt -EA 0 | Stop-Process -Force
 # options of the driver of VeraCrypt: 0x80 TRIM, 0x200 more requests of Windows ("defragmenter")
 function VcDriver($f) { sc.exe stop veracrypt | Out-Null; Start-Sleep 2; New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\veracrypt VeraCryptConfig -Value $f -PropertyType DWord -Force | Out-Null; Note "VeraCrypt driver, options $('{0:x}' -f $f): $(sc.exe start veracrypt | Select-String STATE, FAILED)" }
@@ -19,7 +20,7 @@ function Fs($l) { try { [IO.DriveInfo]::new($l).DriveFormat } catch { "$_" } }
 function Differ($l, $list) { $n = 0; $c = 0; foreach ($x in [IO.File]::ReadAllLines("${l}:\$list")) { $h, $f = $x -split '  ', 2; $c++; try { $s = [IO.File]::OpenRead("${l}:\" + $f.Substring(2).Replace('/', '\')); $g = [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '').ToLower(); $s.Close() } catch { $g = "$_" }; if ($g -ne $h) { $n++; if ($n -lt 4) { Note "   $f : $g" } } }; if (!$c) { 'no files' } else { $n } }
 $sha = [Security.Cryptography.SHA256]::Create(); $rnd = [Random]::new(5)
 function Bytes($n) { $b = [byte[]]::new($n); $rnd.NextBytes($b); , $b }
-function Work($l) { $d = "${l}:\win"; mkdir "$d\a\b" -Force | Out-Null
+function Work($l) { $d = "${l}:\win"; if (Test-Path $d) { [IO.Directory]::Delete($d, $true) }; mkdir "$d\a\b" -Force | Out-Null
   for ($i = 0; $i -lt 60; $i++) { [IO.File]::WriteAllBytes("$d\n$i.bin", (Bytes ($i * 1777 + 1))) }
   [IO.File]::WriteAllBytes("$d\grand.bin", (Bytes 12000000)); [IO.File]::WriteAllText("$d\a\é $([char]0x4e2d) $([char]::ConvertFromUtf32(0x1F600)).txt", 'bonjour')
   for ($i = 0; $i -lt 60; $i += 3) { [IO.File]::Delete("$d\n$i.bin") }; for ($i = 1; $i -lt 60; $i += 3) { [IO.File]::Move("$d\n$i.bin", "$d\a\b\r$i.bin") }
@@ -32,8 +33,9 @@ function Cycle($name, $dev, $fs, $o = '') { Note "=== $name $dev $o"; Vm $dev V 
   check "$name files of Linux that differ" (Differ V sums.txt) 0; Work V; check "$name files of Windows that differ" (Differ V wsums.txt) 0; Vd V
   Vm $dev V $o; check "$name mounted again, files of Linux that differ" (Differ V sums.txt) 0; check "$name mounted again, files of Windows that differ" (Differ V wsums.txt) 0; Vd V }
 function State($l) { Note "$l type $([IO.DriveInfo]::new($l).DriveType), free $([IO.DriveInfo]::new($l).AvailableFreeSpace)" }
-VcDriver 0
+if ($two) { Note "second start, VeraCrypt driver with options $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\veracrypt).VeraCryptConfig): $(sc.exe query veracrypt | Select-String STATE)" } else { VcDriver 0 }
 $h = Dev HOST; Start-Sleep 3; $hl = (Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter; if (!$hl -or $hl -eq [char]0) { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter H; $hl = 'H' }; Note "container files on ${hl}:, $((dir "${hl}:\*.hc").Name -join ' ')"
+if (!$two) {
 foreach ($n in 'C4 EXT4', 'C3 EXT3', 'C2 EXT2') { $n, $f = $n.Split(' '); Cycle $n "${hl}:\$n.hc" $f }
 foreach ($n in 'HDD EXT4', 'P3 EXT3', 'P2 EXT2') { $n, $f = $n.Split(' '); Cycle $n (Dev $n) $f }
 Cycle 'C4 removable' "${hl}:\C4.hc" EXT4 '/m rm'
@@ -47,8 +49,11 @@ function Big($n) { Note "=== $n, a big file is deleted"; Vm (Dev $n) V; [IO.File
 Cycle SSD0 (Dev SSD0) EXT4; Big SSD0
 if (Test-Path $df) { Go $df 'V: /A'; check 'SSD0 analyze' $rc 0; Go $df 'V: /L'; Go $df 'V:'; Go $df '/AUTO' }; check 'SSD0 files that differ' (Differ V sums.txt) 0; Vd V
 if (Test-Path $df) { Note '=== hard disk, defragmentation'; Vm (Dev HDD) V; Go $df 'V: /A'; Go $df '/AUTO'; Go $df 'V:' 600; check 'HDD defragmentation' $rc 0; Go $df 'V: /A'; check 'HDD files of Linux that differ' (Differ V sums.txt) 0; check 'HDD files of Windows that differ' (Differ V wsums.txt) 0; Vd V
+  Note '=== two at the same time'; Vm (Dev SSD0) V; $a = Start-Process $df 'V: /D' -PassThru -WindowStyle Hidden; $null = $a.Handle; Start-Sleep -Milliseconds 300; $alive = !$a.HasExited; Go $df 'V: /D'; if ($alive) { check 'second one' $rc 1 } else { Note 'the first one was already finished' }; [void]$a.WaitForExit(300000); check 'first one' $a.ExitCode 0; check 'SSD0 files of Linux that differ' (Differ V sums.txt) 0; Vd V
   Note '=== container file, defragmentation and TRIM'; Vm "${hl}:\C4.hc" V; Go $df 'V: /A'; Go $df 'V: /D'; check 'C4 defragmentation' $rc 0; Go $df 'V: /L'; Go $df 'V:'; check 'C4 files that differ' (Differ V sums.txt) 0; Vd V }
-VcDriver 0x280
+# the driver of VeraCrypt can't be stopped after it was used
+New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\veracrypt VeraCryptConfig -Value 0x280 -PropertyType DWord -Force | Out-Null; 'x' > C:\t\second; Note "failed: $bad, Windows starts again"
+Get-Disk | ? { $_.Number } | % { Set-Disk $_.Number -IsOffline $true }; Start-Sleep 3; Restart-Computer -Force; exit }
 Cycle SSD (Dev SSD) EXT4; Big SSD; if (Test-Path $df) { Go $df 'V: /L'; check 'SSD trim' $rc 0; Go $df 'V:'; check 'SSD best' $rc 0; Go $df '/AUTO' }; check 'SSD files of Linux that differ' (Differ V sums.txt) 0; Vd V
 Vm (Dev SSD) V; check 'SSD mounted again, files of Linux that differ' (Differ V sums.txt) 0; check 'SSD mounted again, files of Windows that differ' (Differ V wsums.txt) 0; Vd V
 if (Test-Path $df) { Note '=== hard disk, automatic, with more requests allowed by VeraCrypt'; Vm (Dev HDD) V; Go $df '/AUTO'; Vd V }
