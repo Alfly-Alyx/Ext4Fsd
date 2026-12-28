@@ -1,30 +1,17 @@
 name: windows 10 and 11
-on: { push: { branches: [ 'ci/luks-test' ] } }
+on: { push: { branches: [ 'ci/convert-test' ] } }
 # The compiled files must never be downloadable: they go through the cache, which only the runs of this branch can read
 # (an artifact of a public repository can be read by everybody), and the last job deletes them.
 # The machines with Windows start after the build, so that they don't occupy a runner while they wait for it.
 permissions: { contents: read, actions: read }
 env: { GH_TOKEN: "${{ github.token }}" }
 jobs:
-  e2fsck:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: feature/e2fsck-sources-and-licenses }
-      - run: |
-          sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
-          (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
-      - uses: actions/upload-artifact@v4
-        with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
   build:
-    needs: e2fsck
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@v4
-        with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: ./build.ps1
