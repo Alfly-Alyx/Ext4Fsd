@@ -10,8 +10,8 @@ for n in HDD SSD SSD0 P2 P3 $B; do dd if=$D/$n.raw of=v.hc bs=1M skip=1 count=$(
 echo "allocated MB: $(for n in HDD SSD SSD0; do echo -n "$n $(du -m $D/$n.raw | cut -f1) "; done)"
 for n in LOCK LUKS; do ck "linux: $n not modified" "$(dd if=$D/$n.raw bs=1M skip=1 status=none | sha256sum)" "$(cat $n.sum)"; done
 # after a removal: the journal is recovered, then the files that Windows announced as written must be there
-pulled() { dec $2 rw || { echo "FAIL $1 can't be opened"; bad=1; return; }; if [ $3 = 1 ]; then e2fsck -fy $V > fsck.log 2>&1; r=$?; [ $r -lt 4 ] || bad=1; echo "linux: $1 e2fsck $r"; grep -v "^Pass\|recovering journal" fsck.log | head -5; mount -t ext4 -o loop $V x; else ntfs-3g -o recover $V x; fi || { echo "FAIL $1 mount"; bad=1; undec $2; return; }
-  python3 -I acks.py out/serial.log $1 x $3 || bad=1; umount x; undec $2; }
+pulled() { dec $2 || { echo "FAIL $1 can't be opened"; bad=1; return; }; cp $V p.img; undec $2; if [ $3 = 1 ]; then e2fsck -fy p.img > fsck.log 2>&1; r=$?; [ $r -lt 4 ] || bad=1; echo "linux: $1 e2fsck $r"; grep -v "^Pass\|recovering journal" fsck.log | head -5; mount -t ext4 -o loop p.img x; else ntfs-3g -o recover p.img x; fi || { echo "FAIL $1 mount"; bad=1; return; }
+  python3 -I acks.py out/serial.log $1 x $3 || bad=1; umount x; }
 for n in UEXT UNTFS; do dd if=$D/$n.raw of=v.hc bs=1M skip=1 count=$(($(stat -c %s $D/$n.raw)/1048576-2)) status=none; pulled $n v.hc $([ $n = UEXT ] && echo 1 || echo 0); done
 L=$(losetup -rf --show -o 1048576 $D/UHOST.raw); ntfs-3g -o ro $L h; for n in VE VN; do cp h/$n.hc v.hc; pulled $n v.hc $([ $n = VE ] && echo 1 || echo 0); done; umount h; losetup -d $L
 L=$(losetup -rf --show -o 1048576 $D/HOST.raw); ntfs-3g -o ro $L h; for n in C2 C3 C4 $C $N; do cp h/$n.hc v.hc; look $n v.hc; done; ck "linux: RO not modified" "$(sha256sum < h/RO.hc)" "$(cat ro.sum)"; umount h; losetup -d $L; exit $bad
