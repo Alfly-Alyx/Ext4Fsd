@@ -1,0 +1,17 @@
+#!/bin/bash
+# run.sh [control] : ext in unlocked BitLocker volumes; control: with a version that doesn't know BitLocker, only one disk
+. $TOP/suites/vm.sh; FILES="$SYS/Ext2Fsd.sys $SYS/uext.dll $PK/test.cer $TOP/suites/driver.ps1"
+disk() { truncate -s $(($3+2))M $W/$1.raw; if [ $2 = gpt ]; then sgdisk -n1:2048:+$3M -t1:0700 $W/$1.raw >/dev/null; else echo "2048,$(($3*2048)),7" | sfdisk -q $W/$1.raw; fi; }
+disk B1 gpt 300; D="B1"
+if [ "$1" = control ]; then touch guest/control.txt; else
+  disk B2 mbr 420; disk B3 gpt 1500; disk B4 gpt 700; disk B5 mbr 600; D="B1 B2 B3 B4 B5"
+  truncate -s 402M $W/K4.raw; L=$(losetup -fP --show -b 4096 $W/K4.raw); sgdisk -n1:256:+400M -t1:0700 $L >/dev/null; losetup -d $L
+  EXTRA="-device usb-ehci,id=ehci -drive if=none,id=dk,format=raw,file=$W/K4.raw,cache=writeback -device usb-storage,bus=ehci.0,drive=dk,serial=K4,logical_block_size=4096,physical_block_size=4096"
+fi
+vm 45 $D; R=$?; [ "$1" = control ] || D="$D K4"
+for s in $D; do S=512; [ $s = K4 ] && S=4096; z=$(sfdisk -J $W/$s.raw 2>/dev/null | grep -c start); L=$(losetup -fP --show -b $S $W/$s.raw); udevadm settle; sleep 1
+  if printf 'Test-1234-abcd' | cryptsetup open --type bitlk --key-file - ${L}p1 bl; then
+    e2fsck -fn /dev/mapper/bl >$W/f 2>&1; echo "LINUX $s e2fsck $? $(tail -1 $W/f)"; debugfs -R 'stat <1>' /dev/mapper/bl 2>/dev/null | sed -n '/BLOCKS/,$p' | cut -c1-300
+    m=$(mktemp -d); mount -o ro /dev/mapper/bl $m && { (cd $m; sha256sum -c --quiet sums >$W/f 2>&1); echo "LINUX $s files $(wc -l < $m/sums), damaged $(grep -c FAILED$ $W/f)"; umount $m; }
+    cryptsetup close bl; else echo "LINUX $s not opened"; fi; losetup -d $L; done
+[ $R = 0 ]

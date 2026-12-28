@@ -1,5 +1,5 @@
 name: windows 10 and 11
-on: { push: { branches: [ 'ci/win10-win11' ] } }
+on: { push: { branches: [ 'ci/format-bitlocker' ] } }
 # The compiled files are never readable outside of the machines of this run: each vm job makes a key pair and shares only
 # the public part, the build job encrypts its files for these keys, and the last job deletes them.
 permissions: { contents: read, actions: read }
@@ -28,20 +28,20 @@ jobs:
       - shell: pwsh
         run: ./build.ps1
       - shell: bash
-        run: bash crypt.sh lock pkg 1
+        run: bash crypt.sh lock pkg 2
       - uses: actions/upload-artifact@v4
         with: { name: locked, path: locked.cms, retention-days: 1, compression-level: 0 }
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win11, part: d1 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win11, part: a } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key
       - uses: actions/upload-artifact@v4
         with: { name: "key-${{ matrix.os }}-${{ matrix.part }}", path: key.crt, retention-days: 1 }
       - run: |
-          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk dosfstools >/dev/null
+          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk cryptsetup-bin dosfstools >/dev/null
           sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh ${{ matrix.os }} /mnt/base.raw
       - run: bash crypt.sh unlock pkg
       - run: |

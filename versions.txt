@@ -1,26 +1,3 @@
-# name  branch  what is built (sys: driver, srv: service, uext: format DLL, setup: driver and installer, uses=N: driver of N)
-master  master  setup
-pr114   fix/mount-failure-pinned-buffers    sys
-pr115   feature/automount-service           uses=pr114 srv
-pr115b  feature/automount-internal-disks    sys srv
-pr116   feature/format-ext2-ext3-ext4       sys uext
-pr117   feature/install-volformat           setup
-pr118   fix/ext2-ext3-ext4-support          sys
-pr119   fix/data-loss-on-unplug             sys
-pr119b  test/teardown-hang                  sys
-pr120   feature/repair-ext2-ext3-ext4       setup
-links   fix/symbolic-links                  sys
-links2  fix/hard-links                      sys
-copy    fix/copy-emoji-empty-dirs           sys
-freedirs fix/free-deleted-directories       sys
-ext2mgr feature/ext2mgr-disk-names          uses=pr114 mgr
-letters fix/drive-letter-non-ext           uses=pr114 srv mgr
-blue    fix/bluescreens-97-107              sys
-chkreg  fix/register-chkdsk                 setup
-inode128 test/inode-128-only              sys
-retry   fix/write-retry                     sys
-rename  test/journal-rename                  sys
-card    fix/card-reader                     sys
-journal feature/journaling                  sys
-trim    feature/trim                        sys
-all     test/all-prs                        setup
+# name  branch  what is built
+pr116   feature/format-ext2-ext3-ext4   sys uext
+bitl    feature/format-bitlocker        sys uext
