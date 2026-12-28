@@ -412,6 +412,109 @@ Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
     return Status;
 }
 
+/*
+ * Before metadata is written the first time the flag EXT4_VALID_FS is cleared on
+ * the disk, and it is set again when all metadata was written. If the disk is
+ * unplugged between the two, it is known that it has to be checked. This is what
+ * Linux does for the whole time a volume without a journal is mounted, and what
+ * Windows does for FAT volumes.
+ */
+VOID
+Ext2MarkInUse(IN PEXT2_VCB Vcb)
+{
+    PIRP                Irp;
+    PUCHAR              Buffer;
+    KEVENT              Event;
+    LARGE_INTEGER       Offset;
+    IO_STATUS_BLOCK     IoStatus;
+    ULONG               Length, Delta;
+    NTSTATUS            Status;
+
+    /* with a journal, only a commit can write the metadata */
+    if (IsVcbJournaling(Vcb)) {
+        return;
+    }
+
+    if (IsFlagOn(Vcb->Flags, VCB_MARKED_IN_USE) ||
+        !IsFlagOn(Vcb->Flags, VCB_GD_LOADED) || !IsMounted(Vcb) ||
+        IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) ||
+        !IsFlagOn(Vcb->SuperBlock->s_state, EXT4_VALID_FS) ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        return;
+    }
+
+    /* the copy in the cache could be written together with other blocks */
+    SetLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
+    ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    Ext2SaveSuper(NULL, Vcb);
+
+    /* It must be on the disk before the other blocks. The cache can't be flushed
+       here, because blocks are pinned. */
+    Delta = SUPER_BLOCK_OFFSET & (SECTOR_SIZE - 1);
+    Length = (Delta + sizeof(EXT2_SUPER_BLOCK) + SECTOR_SIZE - 1) &
+             ~((ULONG)SECTOR_SIZE - 1);
+    Offset.QuadPart = SUPER_BLOCK_OFFSET - Delta;
+
+    Buffer = Ext2AllocatePool(NonPagedPool, Length, EXT2_SB_MAGIC);
+    if (!Buffer) {
+        return;
+    }
+    if (Length == sizeof(EXT2_SUPER_BLOCK) ||
+        NT_SUCCESS(Ext2ReadDisk(Vcb, Offset.QuadPart, Length, Buffer, FALSE))) {
+        RtlCopyMemory(Buffer + Delta, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+        Irp = IoBuildSynchronousFsdRequest(IRP_MJ_WRITE, Vcb->TargetDeviceObject,
+                                           Buffer, Length, &Offset, &Event,
+                                           &IoStatus);
+        if (Irp) {
+            Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+            if (Status == STATUS_PENDING) {
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                Status = IoStatus.Status;
+            }
+            if (!NT_SUCCESS(Status)) {
+                DEBUG(DL_ERR, ( "Ext2MarkInUse: failed to write: %xh\n", Status));
+            }
+        }
+    }
+    Ext2FreePool(Buffer, EXT2_SB_MAGIC);
+}
+
+/* All metadata was written: set EXT4_VALID_FS again. Called by Ext2FlushVcb when
+   no block is pinned, with the locks that prevent it. */
+static NTSTATUS
+Ext2MarkClean(IN PEXT2_VCB Vcb)
+{
+    LARGE_INTEGER       Offset;
+    IO_STATUS_BLOCK     IoStatus;
+    PVOID               Bcb = NULL, Buffer;
+
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
+    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                   &Bcb, &Buffer)) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    ext4_superblock_csum_set(&Vcb->sb);
+    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+    CcSetDirtyPinnedData(Bcb, NULL);
+    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
+    CcUnpinData(Bcb);
+
+    CcFlushCache(&Vcb->SectionObject, &Offset, sizeof(EXT2_SUPER_BLOCK),
+                 &IoStatus);
+    if (NT_SUCCESS(IoStatus.Status)) {
+        ClearLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
+        InterlockedExchange(&Vcb->MetadataDirty, 0);
+    } else {
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    }
+
+    return IoStatus.Status;
+}
+
 NTSTATUS
 Ext2FlushVcb(IN PEXT2_VCB Vcb)
 {
@@ -491,6 +594,9 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
             } else {
                 InterlockedExchange(&Vcb->MetadataDirty, 1);
             }
+        } else if (IsFlagOn(Vcb->Flags, VCB_MARKED_IN_USE) &&
+                   !Vcb->MetadataDirty) {
+            Status = Ext2MarkClean(Vcb);
         }
 
     } __finally {
