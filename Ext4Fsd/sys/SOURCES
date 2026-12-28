@@ -42,6 +42,7 @@ SOURCES=    ..\Ext4Fsd.rc   \
             ..\except.c     \
             ..\read.c       \
             ..\misc.c       \
+            ..\bitlocker.c  \
             ..\devctl.c     \
             ..\volinfo.c    \
             ..\lock.c       \
