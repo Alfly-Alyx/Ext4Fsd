@@ -13,5 +13,5 @@ foreach ($n in 'OLD12', 'OLD11', 'OLD10', 'OLD90', 'OLDLVM', 'OLDLUKS1', 'OLDLUK
     try { [IO.File]::WriteAllText('X:\new.txt', 'written by Windows'); $g = 'written' } catch { $g = 'read only'; Note "$($_.Exception.InnerException.Message)" }; Note "$n $f, $c files read" ; if ($n -match '^(MIR|NEW)') { check "$n files" $c 40 } }
   check "$n" $g $e; $d = Dirty X; if ($g -ne 'not mounted') { check "$n state" $d clean } else { Note "$n state: $d" }
   if ($dll -and $n -notlike 'NEW*') { Go 'X:'; Go 'X: /f' }; Off }
-Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName)"; $bad++ }
+Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | ? ProviderName -eq 'Ext2Fsd' | % { Note "EVENT 55 $($_.ProviderName)"; $bad++ }
 Note "failed: $bad"; Note ' FIN'

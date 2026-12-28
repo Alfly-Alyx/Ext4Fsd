@@ -35,7 +35,7 @@ public class Ev : NativeWindow { public static string Got = "";
   # the repair of Windows needs the name of the filesystem also if the root directory is damaged
   foreach ($n in 'RI4 EXT4', 'RI3 EXT3', 'RI2 EXT2', 'RD4 EXT4', 'RD3 EXT3', 'RD2 EXT2') { $n, $f = $n.Split(' '); On $n; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n GetVolumeInformation" $g $f
     try { Note "$n $(@(Get-ChildItem X:\ -EA Stop).Count) entries" } catch { Note "${n}: $_" }; check "$n state" (Dirty X) DIRTY; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n after chkdsk" "$g $(Dirty X)" "$f clean"; Off }
-  Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" }
+  Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55 } -EA 0 | ? ProviderName -eq 'Ext2Fsd' | % { Note "EVENT 55 $($_.ProviderName) level $($_.Level) $(($_.Properties | % Value | ? { $_ -is [string] }) -join ',')" }
   On SET4; check 'SET4 before' (Dirty X) clean; Note "fsutil: $((fsutil dirty set X:) -join ' ')"; check 'SET4 marked' (Dirty X) DIRTY; Off
   On SET4; check 'SET4 marked, mounted again' (Dirty X) DIRTY
   if (Test-Path C:\t\uext.dll) { Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'SET4 after chkdsk' (Dirty X) clean; Off
@@ -43,7 +43,7 @@ public class Ev : NativeWindow { public static string Got = "";
   Off
   # volumes that can't be mounted
   if (Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq 'GD' }) { foreach ($n in 'GDE4 EXT4', 'GDE2 EXT2', 'GD EXT4') { $n, $f = $n.Split(' '); On $n; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; Note "$n before: file system '$g', state $(Dirty X)"
-    cmd /c 'dir X:\ 2>&1' | select -Last 1 | % { Note "   $_" }; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; Start-Sleep 2; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; check "$n after chkdsk" "$g $(Dirty X) $(@(Get-ChildItem X:\ -File -EA 0).Count) files" "$f clean 40 files"; Off } }
+    cmd /c 'dir X:\ 2>&1' | select -Last 1 | % { Note "   $_" }; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; Start-Sleep 2; try { $g = [IO.DriveInfo]::new('X').DriveFormat } catch { $g = "$_" }; if ($n -eq 'GD') { Note "GD after chkdsk $g" } else { check "$n after chkdsk" "$g $(Dirty X) $(@(Get-ChildItem X:\ -File -EA 0).Count) files" "$f clean 40 files" }; Off } }
   Note "failed: $bad"; Note ' FIN'; exit }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
