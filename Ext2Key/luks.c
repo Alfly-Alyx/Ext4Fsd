@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "luks.h"
+#include "lukspriv.h"
 #include "argon2/argon2.h"
 
 /* limits of what a damaged header can ask for */
@@ -19,7 +20,7 @@
 #define LK_MAX_DEPTH        16
 #define LK_STRIPES          4000
 
-static void
+void
 lk_wipe(void *data, size_t size)
 {
     volatile unsigned char *p = data;
@@ -28,31 +29,31 @@ lk_wipe(void *data, size_t size)
         *p++ = 0;
 }
 
-static unsigned int
+unsigned int
 lk_be16(const unsigned char *p)
 {
     return (unsigned int)p[0] << 8 | p[1];
 }
 
-static unsigned int
+unsigned int
 lk_be32(const unsigned char *p)
 {
     return (unsigned int)p[0] << 24 | (unsigned int)p[1] << 16 | (unsigned int)p[2] << 8 | p[3];
 }
 
-static unsigned long long
+unsigned long long
 lk_be64(const unsigned char *p)
 {
     return (unsigned long long)lk_be32(p) << 32 | lk_be32(p + 4);
 }
 
-static unsigned int
+unsigned int
 lk_hash_size(int hash)
 {
     return hash == LK_SHA1 ? 20 : hash == LK_SHA256 ? 32 : hash == LK_SHA512 ? 64 : 0;
 }
 
-static int
+int
 lk_hash_id(const char *name)
 {
     if (!strcmp(name, "sha256"))
@@ -77,9 +78,9 @@ lk_text(char *out, const unsigned char *in, size_t size)
 
 /* XTS ***********************************************************************/
 
-int
-lk_decrypt(const unsigned char *key, size_t key_size, unsigned long long tweak,
-           unsigned int sector_size, unsigned char *data, size_t size)
+static int
+lk_xts(const unsigned char *key, size_t key_size, unsigned long long tweak,
+       unsigned int sector_size, unsigned char *data, size_t size, int encrypt)
 {
     unsigned char  *mask, *t;
     size_t          half = key_size / 2, i;
@@ -116,13 +117,27 @@ lk_decrypt(const unsigned char *key, size_t key_size, unsigned long long tweak,
     for (i = 0; i < size; i++)
         data[i] ^= mask[i];
     if (!rc)
-        rc = lk_aes(key, half, data, size, 0);
+        rc = lk_aes(key, half, data, size, encrypt);
     for (i = 0; i < size; i++)
         data[i] ^= mask[i];
 
     lk_wipe(mask, size);
     free(mask);
     return rc ? LK_MEMORY : LK_OK;
+}
+
+int
+lk_decrypt(const unsigned char *key, size_t key_size, unsigned long long tweak,
+           unsigned int sector_size, unsigned char *data, size_t size)
+{
+    return lk_xts(key, key_size, tweak, sector_size, data, size, 0);
+}
+
+int
+lk_encrypt(const unsigned char *key, size_t key_size, unsigned long long tweak,
+           unsigned int sector_size, unsigned char *data, size_t size)
+{
+    return lk_xts(key, key_size, tweak, sector_size, data, size, 1);
 }
 
 /* LUKS1 *********************************************************************/
@@ -184,7 +199,7 @@ lk_open_header1(const unsigned char *h, struct lk_volume *v)
 /* JSON of LUKS2: only what is needed to find values by their name. The text ends with
    a zero ******************************************************************/
 
-static const char *
+const char *
 js_space(const char *p)
 {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
@@ -206,7 +221,7 @@ js_skip_string(const char *p)
 }
 
 /* the end of a value, or NULL */
-static const char *
+const char *
 js_skip(const char *p, int depth)
 {
     char close;
@@ -249,7 +264,7 @@ js_skip(const char *p, int depth)
 
 /* the members of an object or an array, whose text was checked by js_skip: value is 0
    at the first call. The name isn't set for an array */
-static const char *
+const char *
 js_next(const char *object, const char *value, const char **name)
 {
     const char *p;
@@ -268,7 +283,7 @@ js_next(const char *object, const char *value, const char **name)
     return p;
 }
 
-static const char *
+const char *
 js_get(const char *object, const char *name)
 {
     const char *value = NULL, *found;
@@ -282,7 +297,7 @@ js_get(const char *object, const char *name)
 }
 
 /* a string, without \ (cryptsetup writes / as \/) */
-static int
+int
 js_string(const char *value, char *out, size_t size)
 {
     size_t i = 0;
@@ -300,7 +315,7 @@ js_string(const char *value, char *out, size_t size)
     return 1;
 }
 
-static int
+int
 js_is(const char *value, const char *text)
 {
     char buffer[64];
@@ -309,7 +324,7 @@ js_is(const char *value, const char *text)
 }
 
 /* a number, as a number or in a string (values of 64 bits) */
-static int
+int
 js_number(const char *value, unsigned long long *number)
 {
     int quote;
@@ -328,7 +343,7 @@ js_number(const char *value, unsigned long long *number)
     return quote ? *value == '"' : *value != '.' && *value != 'e' && *value != 'E';
 }
 
-static int
+int
 js_number32(const char *value, unsigned int *number)
 {
     unsigned long long n;
@@ -348,7 +363,7 @@ js_hash(const char *value)
 }
 
 /* base64 */
-static int
+int
 js_bytes(const char *value, unsigned char *out, size_t max, unsigned int *size)
 {
     char            text[4 * LK_MAX_SALT];
@@ -427,7 +442,7 @@ lk_parse_slot(const char *json, unsigned int key_size, struct lk_slot *s)
 }
 
 /* is the name in this array? */
-static int
+int
 js_has(const char *array, const char *name, size_t size)
 {
     const char *value = NULL, *unused;
@@ -439,8 +454,8 @@ js_has(const char *array, const char *name, size_t size)
     return 0;
 }
 
-static int
-lk_parse_json(const char *json, struct lk_volume *v)
+int
+lk_parse_json(const char *json, struct lk_volume *v, int converting)
 {
     const char         *value, *name, *name2, *segment = NULL, *segment_name = NULL;
     const char         *digest = NULL, *slot, *end;
@@ -453,16 +468,18 @@ lk_parse_json(const char *json, struct lk_volume *v)
 
     /* being encrypted again, or something newer that has to be known */
     value = js_get(js_get(js_get(json, "config"), "requirements"), "mandatory");
-    if (value && js_next(value, NULL, &name))
+    if (!converting && value && js_next(value, NULL, &name))
         return LK_UNSUPPORTED;
 
     for (value = NULL; (value = js_next(js_get(json, "segments"), value, &name)) != NULL; ) {
+        if (converting && !js_has(js_get(value, "flags"), "backup-final", 12))
+            continue;
         segment = value;
         segment_name = name;
         count++;
     }
     if (count != 1 || !js_is(js_get(segment, "type"), "crypt") || js_get(segment, "integrity") ||
-        js_get(segment, "flags") ||
+        (js_get(segment, "flags") && !converting) ||
         !js_is(js_get(segment, "encryption"), "aes-xts-plain64"))
         return LK_UNSUPPORTED;
     if (!js_number(js_get(segment, "offset"), &v->offset) || !v->offset || v->offset % 512 ||
@@ -543,7 +560,7 @@ lk_open_header2(lk_read read, void *context, const unsigned char *first,
             v->version = 2;
             lk_text(v->label, h + 24, 48);
             lk_text(v->uuid, h + 168, 40);
-            rc = lk_parse_json((const char *)h + 4096, v);
+            rc = lk_parse_json((const char *)h + 4096, v, 0);
         }
     }
     free(h);

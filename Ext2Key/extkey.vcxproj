@@ -90,6 +90,7 @@
     <ClInclude Include="keyfile.h" />
     <ClInclude Include="luks.h" />
     <ClInclude Include="lvm.h" />
+    <ClInclude Include="lukspriv.h" />
     <None Include="extkey.def" />
   </ItemGroup>
   <ItemGroup>
