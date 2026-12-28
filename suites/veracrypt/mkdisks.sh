@@ -16,6 +16,6 @@ truncate -s 60M LUKS.hc; echo -n $PW | cryptsetup luksFormat -q --type luks2 --p
 truncate -s 1000M HOST.ntfs; mkfs.ntfs -q -F -L HOST HOST.ntfs; mkdir -p h; ntfs-3g HOST.ntfs h
 for n in C2 C3 C4 RO CBAD; do enc $n.img $n.hc $(($(stat -c %s $n.img)/1048576+1)); cp $n.hc h/; [ $n != RO ] || sha256sum < RO.hc > ../ro.sum; done; enc - NEW.hc 100; cp NEW.hc h/; umount h; part HOST HOST.ntfs
 # pulled out while files are written: ext4 and NTFS in the same kind of volume
-for n in E N; do if [ $n = E ]; then fs V$n ext4 200 $X; else truncate -s $((200*1024-256))K V$n.img; mkfs.ntfs -q -F -L V$n V$n.img; fi; enc V$n.img V$n.hc 201; done; part UEXT VE.hc; part UNTFS VN.hc
+fs VE ext4 200 $X; truncate -s $((200*1024-256))K VN.img; mkfs.ntfs -q -F -L VN VN.img; for n in VE VN; do enc $n.img $n.hc 201; done; part UEXT VE.hc; part UNTFS VN.hc
 truncate -s 450M UHOST.ntfs; mkfs.ntfs -q -F -L UHOST UHOST.ntfs; ntfs-3g UHOST.ntfs h; cp VE.hc VN.hc h/; umount h; part UHOST UHOST.ntfs
 cd ..; for n in LOCK LUKS; do dd if=$D/$n.raw bs=1M skip=1 status=none | sha256sum > $n.sum; done; du -m $D/*.raw
