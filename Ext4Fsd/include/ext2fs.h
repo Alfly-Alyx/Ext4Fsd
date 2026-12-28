@@ -3227,6 +3227,9 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext);
 VOID
 Ext2JournalEndRequest(IN PEXT2_VCB Vcb);
 
+BOOLEAN
+Ext2JournalWaitForData(IN PEXT2_VCB Vcb);
+
 VOID
 Ext2JournalDataStart(IN PEXT2_VCB Vcb);
 

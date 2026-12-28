@@ -2671,6 +2671,28 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
 
 }
 
+/* Acquire Vcb->MainResource when no commit is in progress. Returns TRUE if
+   Vcb->Journal.Lock was acquired too, to be released by the caller. */
+static BOOLEAN
+Ext2LockVcbAfterCommit (IN PEXT2_VCB Vcb)
+{
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+    if (!IsVcbJournaling(Vcb)) {
+        return FALSE;
+    }
+
+    /* don't wait with the Vcb lock held, or it could deadlock */
+    while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    }
+
+    return TRUE;
+}
+
 NTSTATUS
 Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -2679,6 +2701,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
     BOOLEAN                 VcbResourceAcquired = FALSE;
+    BOOLEAN                 JournalLocked = FALSE;
     ULONG                   ChangeCount = 0;
     PDEVICE_OBJECT          RealDevice;
 
@@ -2702,10 +2725,14 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ASSERT((Vcb->Identifier.Type == EXT2VCB) &&
                (Vcb->Identifier.Size == sizeof(EXT2_VCB)));
 
-        VcbResourceAcquired =
-            ExAcquireResourceExclusiveLite(
-                &Vcb->MainResource,
-                TRUE );
+        /* If the verify fails, the system mounts the volume again at once. The
+           new Vcb must not recover the journal during a commit of this one. */
+        JournalLocked = Ext2LockVcbAfterCommit(Vcb);
+        VcbResourceAcquired = TRUE;
+
+        if (JournalLocked) {
+            Ext2JournalWaitForData(Vcb);
+        }
 
         /* the flag is set on the real device, there can be filters above it */
         RealDevice = Vcb->Vpb->RealDevice;
@@ -2770,6 +2797,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (ext2_sb)
             Ext2FreePool(ext2_sb, EXT2_SB_MAGIC);
+
+        if (JournalLocked) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
 
         if (VcbResourceAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);
@@ -2906,20 +2937,8 @@ Ext2CheckDismount (
     ExAcquireResourceExclusiveLite(
         &Ext2Global->Resource, TRUE );
 
-    ExAcquireResourceExclusiveLite(
-        &Vcb->MainResource, TRUE );
-
-    /* another Vcb could use the disk afterwards, so wait for the end of a
-       commit. Don't wait with the Vcb lock held, or it could deadlock. */
-    if (IsVcbJournaling(Vcb)) {
-        while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
-            ExReleaseResourceLite(&Vcb->MainResource);
-            ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
-            ExReleaseResourceLite(&Vcb->Journal.Lock);
-            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-        }
-        bJournalLocked = TRUE;
-    }
+    /* another Vcb could use the disk afterwards */
+    bJournalLocked = Ext2LockVcbAfterCommit(Vcb);
 
     if (IrpContext && 
         IrpContext->MajorFunction == IRP_MJ_CREATE &&
