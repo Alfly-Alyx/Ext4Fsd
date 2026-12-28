@@ -73,8 +73,32 @@ LoadLanguageFile "${NSISDIR}\Contrib\Language files\${NAME}.nlf"
 
 RequestExecutionLevel admin
 
+; Windows can't stop the driver. If it is uninstalled while it is loaded, the
+; service and the file are only marked, and deleted when Windows starts the next
+; time. A new installation before that would be deleted together with them.
+; output: $0 = 1 if Windows must be restarted first, else 0
+Function IsRestartNeeded
+    ReadRegDWORD $0 HKLM "SYSTEM\CurrentControlSet\Services\${DRIVERNAME}" "DeleteFlag"
+    StrCmp $0 1 done
+    ReadRegDWORD $0 HKLM "SYSTEM\CurrentControlSet\Services\Ext2Srv" "DeleteFlag"
+    StrCmp $0 1 done
+    StrCpy $0 0
+    done:
+    ClearErrors
+FunctionEnd
+
 Function .onInit
     SetShellVarContext all
+
+    Call IsRestartNeeded
+    StrCmp $0 1 0 restarted
+        ; ERROR_FAIL_NOACTION_REBOOT
+        SetErrorLevel 350
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(RESTART_FIRST)" /SD IDNO IDNO +2
+        Reboot
+        Quit
+    restarted:
+
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
         ; 64-bit
         StrCpy $INSTDIR "$PROGRAMFILES64\${PROJECTNAME}"

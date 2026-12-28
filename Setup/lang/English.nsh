@@ -8,3 +8,5 @@ LangString UNINSTALL_QUESTION ${LANG_ENGLISH} "This will uninstall ${PROJECTNAME
 ; names of shortcuts in the start menu
 LangString LINK_UNINSTALL ${LANG_ENGLISH} "Uninstall Ext2Fsd"
 LangString LINK_NOTES ${LANG_ENGLISH} "Release notes"
+; shown if Windows was not restarted since the driver was uninstalled
+LangString RESTART_FIRST ${LANG_ENGLISH} "${PROJECTNAME} was uninstalled, but Windows only removes the driver when it is restarted. Restart Windows, then run this program again. Nothing was installed.$\n$\nDo you want to restart Windows now?"

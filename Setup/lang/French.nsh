@@ -5,3 +5,5 @@ LangString UNINSTALL_QUESTION ${LANG_FRENCH} "${PROJECTNAME} va être désinstal
 ; names of shortcuts in the start menu
 LangString LINK_UNINSTALL ${LANG_FRENCH} "Désinstaller Ext2Fsd"
 LangString LINK_NOTES ${LANG_FRENCH} "Notes de version"
+; shown if Windows was not restarted since the driver was uninstalled
+LangString RESTART_FIRST ${LANG_FRENCH} "${PROJECTNAME} a été désinstallé, mais Windows ne retire le pilote qu’au redémarrage. Redémarrez Windows, puis relancez ce programme. Rien n’a été installé.$\n$\nVoulez-vous redémarrer Windows maintenant ?"
