@@ -28,7 +28,9 @@ def photo(serial, tag, files=()):
         sh('debugfs', '-R', 'dump /%s %s/x' % (path, W), p); got = open(W + '/x', 'rb').read() if os.path.exists(W + '/x') else None
         res.append(path + ('=absent' if got is None else '=ok' if got == data(seed, n) else '=wrong(%d bytes)' % len(got)))
     if r.returncode: subprocess.run(['xz', '-1', '-kc', p], stdout=open('%s/%s.%s.img.xz' % (OUT, serial, tag), 'wb'))
-    os.remove(p); rec('photo %s %s' % (serial, tag), 'e2fsck=%d %s' % (r.returncode, ' '.join(res)))
+    with open(p, 'rb') as g: g.seek(1024 + 58); valid = g.read(1)[0] & 1
+    os.remove(p); rec('photo %s %s' % (serial, tag), 'e2fsck=%d state=%s %s' % (r.returncode, 'clean' if valid else 'in-use', ' '.join(res)))
+    if r.returncode and valid and NAME == 'mark': rec('FAIL not marked', '%s %s' % (serial, tag))
 def rec(what, value): say('##', what, ':', value); results.append((what, value))
 
 # ---- virtual machine

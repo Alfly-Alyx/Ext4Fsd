@@ -1,5 +1,3 @@
-# name  branch  what is built (see ci/win10-win11)
-master  master                      sys
-dirty   fix/report-damaged-volumes  sys
-all     test/report-damaged-all     setup
-raid    fix/refuse-raid-members     sys
+# name  branch  what
+mark fix/mark-volume-in-use sys
+loss fix/data-loss-on-unplug sys

@@ -1,3 +1,2 @@
-a all-alert damaged all gui3
-b all-damaged damaged all nogui
-b all-check damaged all gui
+a mark dataloss mark mark
+a loss dataloss loss loss
