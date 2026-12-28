@@ -12,8 +12,9 @@ CTL_CODE(FILE_DEVICE_UNKNOWN, 2001, METHOD_BUFFERED, FILE_ANY_ACCESS)
 CTL_CODE(FILE_DEVICE_UNKNOWN, 2002, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 /* key of encrypted directories (fscrypt), with EXT2_ENCRYPTION_KEY in and out.
-   Sent to the volume or to the encrypted directory, which then must be of this
-   key: STATUS_WRONG_PASSWORD if it isn't */
+   Sent to the root directory of the volume, or to an encrypted directory, which then
+   must be of this key: STATUS_WRONG_PASSWORD if it isn't. "\\.\X:" needs to be opened
+   for reading, or Windows doesn't send it to the file system */
 #define FSCTL_EXT2_ENCRYPTION_KEY \
 CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2100, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
