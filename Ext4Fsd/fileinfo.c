@@ -514,6 +514,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
     ULONG                   Length;
     PVOID                   Buffer;
 
+    BOOLEAN                 VcbMainResourceAcquired = FALSE;
     BOOLEAN                 FcbMainResourceAcquired = FALSE;
     BOOLEAN                 FcbPagingIoResourceAcquired = FALSE;
 
@@ -976,6 +977,12 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
         case FileRenameInformation:
         {
+            /* Ext2Create must not look up the new name before the Mcb is renamed.
+               It would create a second Mcb for the same inode, and this one
+               would stay after the file is deleted. */
+            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+            VcbMainResourceAcquired = TRUE;
+
             Status = Ext2SetRenameInfo(IrpContext, Vcb, Fcb, Ccb);
         }
 
@@ -1044,6 +1051,10 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (FcbMainResourceAcquired) {
             ExReleaseResourceLite(&Fcb->MainResource);
+        }
+
+        if (VcbMainResourceAcquired) {
+            ExReleaseResourceLite(&Vcb->MainResource);
         }
 
         if (!IrpContext->ExceptionInProgress) {
