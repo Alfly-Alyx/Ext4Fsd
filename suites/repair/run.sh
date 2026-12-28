@@ -6,6 +6,7 @@ cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
 L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* pkg/* $TOP/suites/dialogs.ps1 m/t/
+[ "$1" = limited ] && touch m/t/limited.txt
 umount m; losetup -d $L; sync
 D=; i=0; for s in GPT GPTFMT RO ROFMT JNL GUI; do D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device ide-hd,bus=ahci.$i,drive=d$i,serial=$s"; i=$((i+1)); done
 FW=; fdisk -l $W/win.raw | grep -q "type: gpt" && { apt-get install -y ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd; FW="-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/v.fd"; }
@@ -19,7 +20,8 @@ n=0; for t in $(seq 1 900); do sleep 2; kill -0 $Q || break
     case "$l" in *" SHOT "*) shot ${l##* SHOT };; *" KEY "*) mon "sendkey ${l##* KEY }";; esac; done
   grep -q ' FIN' out/serial.log 2>/dev/null && break; [ $((t%60)) = 0 ] && shot time-$t; done
 shot end; sleep 5; mon quit; sleep 3; kill -9 $Q 2>/dev/null
-echo ==== shots; for f in setup question console manager tools refused mgrcheck mgrconsole explorer uninstall uninstalled uninstalled2 end; do [ -f out/$f.png ] || continue; convert out/$f.png -colorspace Gray -quality 45 $W/$f.jpg; echo "IMG $f $(base64 -w0 $W/$f.jpg)"; done
+echo ==== shots; for f in setup uac uac2 question console manager tools refused mgrcheck mgrconsole explorer uninstall uninstalled uninstalled2 end; do [ -f out/$f.png ] || continue; convert out/$f.png -colorspace Gray -quality 45 $W/$f.jpg; echo "IMG $f $(base64 -w0 $W/$f.jpg)"; done
 for s in GPT GPTFMT RO ROFMT JNL GUI; do dd if=$W/$s.raw of=$W/fs.img bs=1M skip=1 count=251 status=none; r=0; e2fsck -fn $W/fs.img > out/$s.fsck 2>&1 || r=$?; echo "== $s: e2fsck $r, $(blkid -o value -s TYPE $W/fs.img)"; [ $r = 0 ] || head -12 out/$s.fsck
+  [ "$1$s" = limitedGUI ] && [ $r != 0 ] && echo "FAIL not repaired by the limited account" | tee -a out/serial.log
   mkdir -p x; mount -o loop,ro $W/fs.img x || continue; echo "files ok $(cd x; md5sum -c ../sums 2>/dev/null | grep -c OK), w.txt $(cat x/w.txt 2>/dev/null)"; umount x; done
 grep -q ' FIN' out/serial.log && ! grep -q 'FAIL\|TIMEOUT\|ERROR' out/serial.log

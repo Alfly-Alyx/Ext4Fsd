@@ -25,6 +25,19 @@ function Off { Write-VolumeCache X -EA 0; 'select volume X', 'remove letter=X' |
 function Last { $h = [IO.File]::Open("\\.\X:", 'Open', 'Read', 'ReadWrite'); $b = [byte[]]::new(4096); $len = (Get-Partition -DriveLetter X).Size; $h.Position = $len - 4096; $n = $h.Read($b, 0, 4096); $h.Close(); "$n bytes, first $($b[0])" }
 function Write-Test($w) { try { [IO.File]::WriteAllText('X:\w.txt', 'ecrit'); [IO.File]::ReadAllText('X:\w.txt') } catch { "refused" } }
 
+if (Test-Path C:\t\limited.txt) {   # the right-click entry, used by an account that is not an administrator
+  On GUI
+  net user lim Lim-Pass-1 /add | Out-Null; icacls C:\t /grant '*S-1-5-32-545:(OI)(CI)F' /T | Out-Null
+  $w = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'; Remove-ItemProperty $w AutoLogonCount -EA 0
+  foreach ($x in @('AutoAdminLogon', '1'), @('DefaultUserName', 'lim'), @('DefaultPassword', 'Lim-Pass-1'), @('DefaultDomainName', $env:COMPUTERNAME)) { Set-ItemProperty $w $x[0] $x[1] }
+  # the screenshots can't show the secure desktop, and a new account must not be asked about privacy
+  $s = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Set-ItemProperty $s PromptOnSecureDesktop 0; Set-ItemProperty $s EnableFirstLogonAnimation 0
+  New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE -Force | Out-Null; Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE DisablePrivacyExperience 1 -Type DWord
+  Note "EnableLUA $((Get-ItemProperty $s).EnableLUA)"
+  schtasks /delete /tn go /f | Out-Null; schtasks /create /tn lim /sc onlogon /ru lim /it /rl LIMITED /tr 'powershell -ExecutionPolicy Bypass -File C:\t\lim.ps1' | Out-Null
+  Restart-Computer -Force; exit
+}
+
 On GPT
 check 'GPT last 4096 bytes of the volume' (Last) '4096 bytes, first 90'
 Go chkdsk.exe 'X:'; check 'GPT chkdsk' $rc 3
@@ -59,7 +72,7 @@ Off
 On GUI
 $v = (New-Object -ComObject Shell.Application).NameSpace(17).ParseName('X:\').Verbs(); Note "verbs: $(($v | % Name) -join ' | ')"
 $m = $v | ? { $_.Name -like 'Check and repair*' }; check 'right-click entry' "$($m.Name)" 'Check and repair (ext2, ext3, ext4)...'
-if ($m) { $m.DoIt(); Start-Sleep 5; Shot question; Key y; Start-Sleep 6; Shot console; Key ret }
+if ($m) { $m.DoIt(); Start-Sleep 5; Note "question in front: $((New-Object -ComObject WScript.Shell).AppActivate('Check volume'))"; Shot question; Key y; Start-Sleep 6; Shot console; Key ret }
 Go chkdsk.exe 'X:'; check 'GUI repaired by the right-click entry' $rc 0
 $mgr = "$(Split-Path ($inst -split '"')[1])\Ext2Mgr.exe"; $p = Start-Process $mgr -PassThru; Start-Sleep 12; Shot manager
 Add-Type -AssemblyName System.Windows.Forms; (New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null

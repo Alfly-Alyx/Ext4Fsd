@@ -169,3 +169,6 @@ d1 pr120 repair pr120
 d1 pr120-foreign-uraw installer pr120 foreign
 e1 all-churn churn all
 e2 trim-churn churn trim
+e3 all-repair repair all
+e3 all-repair-limited repair all limited
+e4 all-repair-limited repair all limited
