@@ -1,2 +1,2 @@
-a key fskey rk
-a no-key fscrypt rk
+a unlock unlock uk
+a key-all fskey all

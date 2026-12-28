@@ -1,2 +1,3 @@
 # name  branch  what is built
-rk      feature/read-encrypted     sys
+uk   feature/unlock-menu   sys key
+all  test/encrypted-all   sys
