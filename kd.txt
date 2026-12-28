@@ -1,8 +1,7 @@
 .reload
 !analyze -v
 .bugcheck
-kvn 40
 !thread
-lmvm Ext2Fsd
-!process 0 0
+!locks
+!stacks 2 Ext2Fsd
 q
