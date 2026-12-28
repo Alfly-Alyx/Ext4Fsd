@@ -6,6 +6,7 @@
  */
 
 #include <windows.h>
+#include <winioctl.h>
 #include <string.h>
 #include "extcheck.h"
 
@@ -16,6 +17,8 @@
 #define INCOMPAT_META_BG        0x0010
 #define INCOMPAT_64BIT          0x0080
 #define INCOMPAT_FLEX_BG        0x0200
+
+#define RAID_MAGIC              0xa92b4efc
 
 typedef struct _GEOMETRY {
     ULONGLONG   Blocks;
@@ -202,6 +205,57 @@ static BOOL CanFindInodes(HANDLE Volume, PUCHAR Buffer)
     return rc;
 }
 
+/* a superblock of Linux RAID, version 1.0, 1.1 or 1.2 */
+static BOOL IsRaid1(const UCHAR *p, ULONGLONG Offset)
+{
+    return p != NULL && Get32(p) == RAID_MAGIC && Get32(p + 4) == 1 &&
+           (Get32(p + 144) | (ULONGLONG)Get32(p + 148) << 32) == Offset / 512;
+}
+
+/*
+ * A member of a RAID, an LVM volume or an encrypted volume can still have the
+ * superblock of an older ext filesystem, "mdadm --metadata=1.2" doesn't touch
+ * the first 4 KB. A mirror that has the RAID superblock at the end looks like
+ * an ext volume, but if only one of the disks is repaired they get different.
+ * Linux doesn't use such volumes either.
+ */
+static BOOL IsMember(HANDLE Volume, PUCHAR Buffer)
+{
+    GET_LENGTH_INFORMATION  Length;
+    ULONGLONG               Offset;
+    PUCHAR                  p;
+    DWORD                   Bytes;
+
+    p = ReadVolume(Volume, Buffer, 0, 1024);
+    if (p != NULL && (memcmp(p, "LUKS\xba\xbe", 6) == 0 || IsRaid1(p, 0) ||
+                      (memcmp(p, "LABELONE", 8) == 0 &&
+                       memcmp(p + 24, "LVM2 001", 8) == 0) ||
+                      (memcmp(p + 512, "LABELONE", 8) == 0 &&
+                       memcmp(p + 512 + 24, "LVM2 001", 8) == 0))) {
+        return TRUE;
+    }
+    if (IsRaid1(ReadVolume(Volume, Buffer, 4096, 512), 4096)) {
+        return TRUE;
+    }
+
+    if (!DeviceIoControl(Volume, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &Length,
+                         sizeof(Length), &Bytes, NULL) ||
+        Length.Length.QuadPart < 0x20000) {
+        return FALSE;
+    }
+
+    /* version 1.0, 8 to 12 KB before the end */
+    Offset = ((ULONGLONG)Length.Length.QuadPart - 0x2000) & ~0xfffULL;
+    if (IsRaid1(ReadVolume(Volume, Buffer, Offset, 512), Offset)) {
+        return TRUE;
+    }
+
+    /* version 0.90, 64 to 128 KB before the end */
+    Offset = ((ULONGLONG)Length.Length.QuadPart & ~0xffffULL) - 0x10000;
+    p = ReadVolume(Volume, Buffer, Offset, 512);
+    return p != NULL && Get32(p) == RAID_MAGIC && Get32(p + 4) == 0;
+}
+
 const char *ExtRepairProblem(HANDLE Volume)
 {
     const char  *Problem = NULL;
@@ -213,7 +267,11 @@ const char *ExtRepairProblem(HANDLE Volume)
         return NULL;
     }
 
-    if (!CanFindInodes(Volume, Buffer)) {
+    if (IsMember(Volume, Buffer)) {
+        Problem = "This volume belongs to a Linux RAID, to LVM, or it is "
+                  "encrypted. A repair could\r\ndestroy it, so nothing was "
+                  "changed. Use Linux to check it.";
+    } else if (!CanFindInodes(Volume, Buffer)) {
         Problem = "The group descriptors of this volume are damaged and there "
                   "is no valid backup\r\nof them. The repair would remove the "
                   "files, so nothing was changed. Save the\r\nfiles with a "

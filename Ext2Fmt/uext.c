@@ -186,8 +186,7 @@ static DWORD CheckSuperblock(PCWSTR Device, PBOOL Found, const char **Problem)
             rc = GetLastError();
         } else if (Bytes == SUPERBLOCK_READ) {
             *Found = Buffer[SUPERBLOCK_MAGIC] == 0x53 &&
-                     Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF &&
-                     memcmp(Buffer, "LUKS\xba\xbe", 6) != 0;
+                     Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF;
         }
         if (*Found) {
             *Problem = ExtRepairProblem(Handle);
