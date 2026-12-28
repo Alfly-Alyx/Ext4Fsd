@@ -56,10 +56,10 @@ function Press($re, $try = 1) { for ($i = 0; $i -lt $try; $i++) { $c = Find-Text
   $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); Note "press $($c.Current.Name) at $x,$y"
   [void][N.M]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); $true }
 function Watch($t, $s) { $e = (Get-Date).AddSeconds($s); while ((Get-Date) -lt $e) { Windows $t; Start-Sleep -Milliseconds 500 } }
-$fix = '^(Scan and fix|Repair drive|Scan drive|Scan and repair drive|Scan and repair|Repair)\b.*'
-function Repair($t) { if (Press $fix 6) { Watch "$t repair" 20; Shot "$t-repair"; Note "$t state after the repair $(Dirty $l)"; [void](Press '^Close$') } }
+$fix = '^(Scan and fix.*|&?Repair drive|Scan drive|Scan and repair drive.*|Scan and repair)$'
+function Repair($t) { if (Press $fix 6) { Watch "$t repair" 20; Shot "$t-repair"; if (Press $fix) { Watch "$t second" 20; Shot "$t-second" }; Note "$t state after the repair $(Dirty $l)"; [void](Press '^Close$') } }
 function Plug($n) { Note "=== plug $n"; $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=on"
-  $script:toast = Press 'Select to choose|Tap to choose|problem with this drive|Scan the drive' 50
+  $script:toast = Press 'Select to choose|Tap to choose|problem with this drive|Scan the drive' 25
   $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1
   Note "$n letter '$l'"; if ($l) { Note "$n file system $([IO.DriveInfo]::new("$l").DriveFormat), state $(Dirty $l)" } }
 function Unplug($n) { Get-Process | ? { $_.MainWindowTitle -match 'Properties|Error Checking' } | % { if ($_.ProcessName -ne 'explorer' -and $_.Id -ne $PID) { Stop-Process $_ -EA 0 } }
@@ -68,11 +68,7 @@ Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("kernel32")] public 
 [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 6)
 Windows start; $sh = New-Object -ComObject Shell.Application
 if ($mode -eq 'gui') {
-foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'GUIBAD', 'GUI2', 'GD') { Plug $n
-  # 1. the notification
-  Watch "$n toast" 6; Shot "$n-toast"; if ($n -in 'FATBAD', 'GUIBAD', 'GUI2') { Repair "$n-toast" }
-  Mon 'sendkey esc'; Unplug $n }
-foreach ($n in 'FATBAD2', 'GUIPROP', 'GD') { Plug $n; Mon 'sendkey esc'
+foreach ($n in 'FATBAD2', 'GUIPROP', 'GUI2') { Plug $n; Mon 'sendkey esc'
   # 2. AutoPlay from its menu, 3. the drive opened in the Explorer
   $it = $sh.NameSpace(17).ParseName("${l}:\"); Note "verbs of ${n}: $(($it.Verbs() | % Name) -join ', ')"
   Start-Process explorer.exe "${l}:\"; Watch "$n open" 8; Shot "$n-open"; if ($n -eq 'GD') { Unplug $n; continue }; $sh.Windows() | % { try { $_.Quit() } catch { } }

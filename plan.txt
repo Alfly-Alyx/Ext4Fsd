@@ -1,1 +1,1 @@
-a all-windows damaged all gui2
+a all-windows damaged all gui
