@@ -3,7 +3,7 @@ trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 $sys = 'C:\Windows\System32'; Get-Process ServerManager -EA 0 | Stop-Process -Force
 if (Test-Path C:\t\uext.dll) { foreach ($n in 'uext2', 'uext3', 'uext4', 'uraw') { Copy-Item C:\t\uext.dll "$sys\$n.dll" }; Copy-Item C:\t\e2fsck.exe $sys }
 Start-Ext2Fsd
-function Shot($n) { Note "SHOT $n"; Start-Sleep 9 }
+function Shot($n) { Note "SHOT $n"; Start-Sleep 5 }
 function Mon($c) { Note "MON $c"; Start-Sleep 3 }
 function Dirty($l) { $o = (fsutil dirty query "${l}:") -join ' '; if ($o -match 'is NOT Dirty') { 'clean' } elseif ($o -match 'is Dirty') { 'DIRTY' } else { $o } }
 function Go($exe, $a) { $o = & $sys\cmd.exe /c "`"$sys\$exe`" $a < C:\t\yes.txt 2>&1"; $script:rc = $LASTEXITCODE; $o | ? { $_ } | Select-Object -Last 6 | % { Note "   | $_" } }
@@ -17,7 +17,7 @@ if ((Get-Content C:\t\mode.txt).Trim() -ne 'gui') {
   if (Test-Path C:\t\uext.dll) { Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'SET4 after chkdsk' (Dirty X) clean; Off
     On ERR; Go chkdsk.exe 'X: /f'; Note "chkdsk $rc"; check 'ERR after chkdsk' (Dirty X) clean }
   Off
-  On GD; Note "GD file system $([IO.DriveInfo]::new('X').DriveFormat)"; Note "GD state $(Dirty X)"; try { Get-ChildItem X:\ -EA Stop | Out-Null; Note 'GD readable' } catch { Note "GD: $_" }; Off
+  if (Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq 'GD' }) { On GD; Note "GD file system $([IO.DriveInfo]::new('X').DriveFormat)"; Note "GD state $(Dirty X)"; try { Get-ChildItem X:\ -EA Stop | Out-Null; Note 'GD readable' } catch { Note "GD: $_" }; Off }
   Note "failed: $bad"; Note ' FIN'; exit }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -27,21 +27,35 @@ $old = @{}
 function Texts($e, $d) { if ($d -gt 9) { return }; foreach ($c in $e.FindAll('Children', $all)) { $k = $c.Current; if ($k.Name) { "$($k.ControlType.ProgrammaticName -replace 'ControlType.', ''):$($k.Name)" }; Texts $c ($d + 1) } }
 function Windows($t) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { $k = $w.Current; if ($k.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }
     $p = (Get-Process -Id $k.ProcessId -EA 0).ProcessName; $x = "[$p $($k.ClassName)] $($k.Name) : $(((Texts $w 0) | select -First 25) -join ' | ')"; if (!$old[$x]) { $old[$x] = 1; Note "WINDOW $t $x" } } }
-function Find-Text($re) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { if ($w.Current.ClassName -eq 'ConsoleWindowClass') { continue }; foreach ($c in $w.FindAll('Descendants', $all)) { if ($c.Current.Name -match $re) { return $c } } } }
-function Press($re) { $c = Find-Text $re; while ($c) { $q = $null; if ($c.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$q)) { Note "press $($c.Current.Name)"; $q.Invoke(); return $true }; $c = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($c); if ($c -eq $ae::RootElement) { break } }; Note "nothing to press for $re"; $false }
+function Find-Text($re) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { if ($w.Current.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }; foreach ($c in $w.FindAll('Descendants', $all)) { if ($c.Current.Name -match $re) { return $c } } } }
+Add-Type -Name M -Namespace N -MemberDefinition '[DllImport("user32")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+# with the mouse, the buttons of the old dialogs can't be invoked
+function Press($re, $try = 1) { for ($i = 0; $i -lt $try; $i++) { $c = Find-Text $re; if ($c) { break }; Start-Sleep -Milliseconds 400 }
+  if (!$c) { Note "nothing to press for $re"; return $false }
+  $r = $c.Current.BoundingRectangle; if ($r.IsEmpty -or $r.Width -lt 1) { Note "$($c.Current.Name) is not visible"; return $false }
+  $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); Note "press $($c.Current.Name) at $x,$y"
+  [void][N.M]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [N.M]::mouse_event(2, 0, 0, 0, 0); [N.M]::mouse_event(4, 0, 0, 0, 0); $true }
+function Watch($t, $s) { $e = (Get-Date).AddSeconds($s); while ((Get-Date) -lt $e) { Windows $t; Start-Sleep -Milliseconds 500 } }
+$fix = '^(Scan and fix|Repair drive|Scan drive|Scan and repair drive|Scan and repair|Repair)\b.*'
+function Repair($t) { if (Press $fix 6) { Watch "$t repair" 20; Shot "$t-repair"; Note "$t state after the repair $(Dirty $l)"; [void](Press '^Close$') } }
 function Plug($n) { Note "=== plug $n"; $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=on"
-  for ($i = 0; $i -lt 10; $i++) { Start-Sleep 1; Windows $n }; $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1
+  $script:toast = Press 'Select to choose|Tap to choose|problem with this drive|Scan the drive' 50
+  $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1
   Note "$n letter '$l'"; if ($l) { Note "$n file system $([IO.DriveInfo]::new("$l").DriveFormat), state $(Dirty $l)" } }
-function Unplug($n) { if ($l) { Write-VolumeCache $l -EA 0 }; Start-Sleep 3; Mon "device_del u$n"; Start-Sleep 4 }
-(Get-Process -Id $PID) | Out-Null; Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("user32")] public static extern bool ShowWindow(System.IntPtr h, int n);'; [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 6)
-Windows start
-foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'GUIBAD', 'GUI2', 'GD') { Plug $n; Shot $n; Windows $n
-  if ($n -in 'FATBAD', 'GUIBAD', 'GUI2') { if (Press 'problem with this drive|scan the drive|scan and fix|errors on') { for ($i = 0; $i -lt 6; $i++) { Start-Sleep 1; Windows "$n pressed" }; Shot "$n-pressed"
-      if (Press '^(Repair drive|Scan drive|Scan and repair drive|Scan and fix.*|Repair.*)$') { for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; Windows "$n repair" }; Shot "$n-repair"; Note "$n state $(Dirty $l)"; [void](Press '^(Close|Show details)$') } } }
-  Unplug $n }
-# the same tool from the properties of the drive
-Plug GUIPROP; (New-Object -ComObject Shell.Application).NameSpace(17).ParseName("${l}:\").InvokeVerb('properties'); Start-Sleep 4; Windows props
-$tab = Find-Text '^Tools$'; if ($tab) { $q = $null; if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$q)) { $q.Select() } }; Start-Sleep 2; Shot props
-if (Press '^Check$') { for ($i = 0; $i -lt 6; $i++) { Start-Sleep 1; Windows check }; Shot check; if (Press '^(Repair drive|Scan drive|Scan and repair drive|Start)$') { for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; Windows checked }; Shot checked } }
-Note "GUIPROP state $(Dirty $l)"; Unplug GUIPROP
+function Unplug($n) { Get-Process | ? { $_.MainWindowTitle -match 'Properties|Error Checking' } | % { if ($_.ProcessName -ne 'explorer' -and $_.Id -ne $PID) { Stop-Process $_ -EA 0 } }
+  (New-Object -ComObject Shell.Application).Windows() | % { try { $_.Quit() } catch { } }; if ($l) { Write-VolumeCache $l -EA 0 }; Start-Sleep 3; Mon "device_del u$n"; Start-Sleep 4 }
+Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("user32")] public static extern bool ShowWindow(System.IntPtr h, int n);'
+[void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 6)
+Windows start; $sh = New-Object -ComObject Shell.Application
+foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'GUIBAD', 'GUI2', 'GD') { Plug $n
+  # 1. the notification
+  Watch "$n toast" 6; Shot "$n-toast"; if ($n -in 'FATBAD', 'GUIBAD', 'GUI2') { Repair "$n-toast" }
+  Mon 'sendkey esc'; Unplug $n }
+foreach ($n in 'FATBAD2', 'GUIPROP', 'GD') { Plug $n; Mon 'sendkey esc'
+  # 2. AutoPlay from its menu, 3. the drive opened in the Explorer
+  $it = $sh.NameSpace(17).ParseName("${l}:\"); Note "verbs of ${n}: $(($it.Verbs() | % Name) -join ', ')"
+  Start-Process explorer.exe "${l}:\"; Watch "$n open" 8; Shot "$n-open"; if ($n -eq 'GD') { Unplug $n; continue }; $sh.Windows() | % { try { $_.Quit() } catch { } }
+  # 4. Check, in the Tools page of the properties
+  Start-Process powershell "-WindowStyle Hidden -c `$s = New-Object -ComObject Shell.Application; `$s.NameSpace(17).ParseName('${l}:\').InvokeVerb('properties'); Start-Sleep 90"; Watch "$n props" 6
+  [void](Press '^File system:$' 5); Mon 'sendkey ctrl-tab'; Start-Sleep 2; Shot "$n-tools"; Mon 'sendkey alt-c'; Watch "$n check" 6; Shot "$n-check"; Repair "$n-check"; Note "$n state $(Dirty $l)"; Unplug $n }
 Note "failed: $bad"; Note ' FIN'

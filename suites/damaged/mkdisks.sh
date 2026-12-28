@@ -13,6 +13,6 @@ B=$(dumpe2fs GD.img 2>/dev/null | sed -n 's/.*Group descriptors at \([0-9]*\).*/
 debugfs -w -R 'feature needs_recovery' JNL.img 2>/dev/null; B=$(debugfs -R 'bmap <8> 0' JNL.img 2>/dev/null); S=$(dumpe2fs -h JNL.img 2>/dev/null | sed -n 's/^Block size: *//p'); dd if=/dev/zero of=JNL.img bs=$S seek=$B count=1 conv=notrunc status=none
 for n in FATOK FATBAD; do truncate -s 60M $n.img; mkfs.vfat -F 32 -s 1 -n $n $n.img >/dev/null; done
 # FAT32: bit 27 of the second entry is clear when the volume was not dismounted, byte 65 of the boot sector is used by Windows and Linux too
-r=$(od -An -tu2 -j14 -N2 FATBAD.img | tr -d ' '); f=$(od -An -tu4 -j36 -N4 FATBAD.img | tr -d ' '); for k in 0 1; do printf '\x07' | dd of=FATBAD.img bs=1 seek=$(((r+k*f)*512+7)) conv=notrunc status=none; done; printf '\x01' | dd of=FATBAD.img bs=1 seek=65 conv=notrunc status=none
+r=$(od -An -tu2 -j14 -N2 FATBAD.img | tr -d ' '); f=$(od -An -tu4 -j36 -N4 FATBAD.img | tr -d ' '); for k in 0 1; do printf '\x07' | dd of=FATBAD.img bs=1 seek=$(((r+k*f)*512+7)) conv=notrunc status=none; done; printf '\x01' | dd of=FATBAD.img bs=1 seek=65 conv=notrunc status=none; cp FATBAD.img FATBAD2.img
 for n in *.img; do n=${n%.img}; truncate -s 62M $D/$n.raw; echo '2048,122880,7' | sfdisk -q $D/$n.raw; dd if=$n.img of=$D/$n.raw bs=1M seek=1 conv=notrunc status=none
   case $n in FAT*) ;; *) echo "$n: $(dumpe2fs -h $n.img 2>/dev/null | grep '^Filesystem state\|^FS Error count' | tr -s ' ' | paste -sd' ') $(dumpe2fs -h $n.img 2>/dev/null | grep -o needs_recovery || true)";; esac; done
