@@ -11,6 +11,25 @@ function Go($exe, $a) { $o = & $sys\cmd.exe /c "`"$sys\$exe`" $a < C:\t\yes.txt 
 if ((Get-Content C:\t\mode.txt).Trim() -ne 'gui') {
   foreach ($e in 'CLEAN2 clean', 'CLEAN3 clean', 'CLEAN4 clean', 'LIVE4 clean', 'LIVE3 clean', 'LIVE2 DIRTY', 'LIVENOJ DIRTY', 'LIVEERR DIRTY', 'ERR DIRTY', 'SBSUM DIRTY', 'JNL DIRTY') {
     $n, $x = $e.Split(' '); On $n; Note "$n file system $([IO.DriveInfo]::new('X').DriveFormat), $((Get-ChildItem X:\ -Recurse -File -EA 0).Count) files"; check "$n state" (Dirty X) $x; Off }
+  # damage that is found while the volume is used, and the event that is sent then
+  Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class Ev : NativeWindow { public static string Got = "";
+  [DllImport("user32", SetLastError=true)] static extern IntPtr RegisterDeviceNotification(IntPtr w, IntPtr f, int g);
+  [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr CreateFile(string n, uint a, int s, IntPtr p, int c, int f, IntPtr t);
+  [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h); IntPtr v;
+  public Ev(string n) { CreateHandle(new CreateParams()); v = CreateFile(n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+    IntPtr f = Marshal.AllocHGlobal(80); for (int i = 0; i < 80; i++) Marshal.WriteByte(f, i, 0); Marshal.WriteInt32(f, 0, 56); Marshal.WriteInt32(f, 4, 6); Marshal.WriteIntPtr(f, 16, v);
+    IntPtr r = RegisterDeviceNotification(Handle, f, 0); Got = "" + (r == IntPtr.Zero ? "not registered " + Marshal.GetLastWin32Error() : ""); }
+  public void Close() { CloseHandle(v); }
+  protected override void WndProc(ref Message m) { if (m.Msg == 0x219 && (int)m.WParam == 0x8006 && m.LParam != IntPtr.Zero) { byte[] b = new byte[16]; Marshal.Copy((IntPtr)((long)m.LParam + 32), b, 0, 16); Got += new Guid(b).ToString() + " "; } base.WndProc(ref m); } }
+'@
+  foreach ($n in 'INO', 'DIRB') { On $n; check "$n state" (Dirty X) clean; $ev = [Ev]::new('\\.\X:')
+    if ($n -eq 'INO') { try { [void][IO.File]::ReadAllBytes('X:\f7') } catch { Note "f7: $_" } } else { try { [void](Get-ChildItem X:\d -EA Stop) } catch { Note "d: $_" } }
+    for ($i = 0; $i -lt 20; $i++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    check "$n state after use" (Dirty X) DIRTY; Note "events: $([Ev]::Got)"; check "$n event" ([Ev]::Got -match '799a0960-0a0b-4e03-ad88-2fa7c6ce748a') True; $ev.Close(); [IO.File]::WriteAllText('X:\new.txt', 'x'); Off
+    On $n; check "$n state, mounted again" (Dirty X) DIRTY; Off }
+  On GSUM; check 'GSUM state' (Dirty X) DIRTY; Off
   On LIVE4; check 'LIVE4 file' ([IO.File]::ReadAllText('X:\hello.txt').Trim()) 'bonjour ext'; check 'LIVE4 second mount' (Dirty X) clean; Off
   On SET4; check 'SET4 before' (Dirty X) clean; Note "fsutil: $((fsutil dirty set X:) -join ' ')"; check 'SET4 marked' (Dirty X) DIRTY; Off
   On SET4; check 'SET4 marked, mounted again' (Dirty X) DIRTY

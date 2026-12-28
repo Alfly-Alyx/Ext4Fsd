@@ -10,6 +10,12 @@ fs ERR ext4 $X; debugfs -w -R 'ssv state 3' ERR.img 2>/dev/null
 for n in GUIBAD GUIPROP; do debugfs -w -R 'ssv state 3' $n.img 2>/dev/null; debugfs -w -R 'sif /f7 links_count 9' $n.img 2>/dev/null; done
 printf '\x01\x02\x03\x04' | dd of=SBSUM.img bs=1 seek=$((1024+1020)) conv=notrunc status=none
 B=$(dumpe2fs GD.img 2>/dev/null | sed -n 's/.*Group descriptors at \([0-9]*\).*/\1/p' | head -1); S=$(dumpe2fs -h GD.img 2>/dev/null | sed -n 's/^Block size: *//p'); echo "GD: block $B of $S"; tr '\0' '\377' </dev/zero | dd of=GD.img bs=$S seek=$B count=1 conv=notrunc status=none
+# found only when they are used: inode with a wrong checksum, bad directory entry. Found by the mount: wrong checksum of a group
+for n in INO DIRB GSUM; do fs $n ext4 $X; done
+read b o <<< $(debugfs -R 'imap /f7' INO.img 2>/dev/null | sed -n 's/.*located at block \([0-9]*\), offset \(0x[0-9a-f]*\).*/\1 \2/p'); echo "INO: inode at $b $o"; printf '\x12\x34' | dd of=INO.img bs=1 seek=$((b*4096+o+124)) conv=notrunc status=none
+debugfs -w -R 'mkdir /d' DIRB.img 2>/dev/null; b=$(debugfs -R 'bmap /d 0' DIRB.img 2>/dev/null); echo "DIRB: directory at $b"; printf '\x03\x00' | dd of=DIRB.img bs=1 seek=$((b*4096+16)) conv=notrunc status=none
+printf '\x12\x34' | dd of=GSUM.img bs=1 seek=$((4096+30)) conv=notrunc status=none
+for n in INO DIRB GSUM; do e2fsck -fn $n.img >/dev/null 2>&1 && echo "$n IS NOT DAMAGED" || echo "$n: e2fsck $?"; done
 debugfs -w -R 'feature needs_recovery' JNL.img 2>/dev/null; B=$(debugfs -R 'bmap <8> 0' JNL.img 2>/dev/null); S=$(dumpe2fs -h JNL.img 2>/dev/null | sed -n 's/^Block size: *//p'); dd if=/dev/zero of=JNL.img bs=$S seek=$B count=1 conv=notrunc status=none
 for n in FATOK FATBAD; do truncate -s 60M $n.img; mkfs.vfat -F 32 -s 1 -n $n $n.img >/dev/null; done
 # FAT32: bit 27 of the second entry is clear when the volume was not dismounted, byte 65 of the boot sector is used by Windows and Linux too
