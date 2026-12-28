@@ -164,3 +164,6 @@ c3 all-links links all all
 c4 all-journaling journal all
 c4 all-links links all all
 c4 all-dataloss dataloss all
+d1 pr118 ext234 pr118
+d1 pr120 repair pr120
+d1 pr120-foreign-uraw installer pr120 foreign
