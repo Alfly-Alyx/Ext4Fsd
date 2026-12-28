@@ -1925,6 +1925,11 @@ Ext2SaveSuper(
     IN PEXT2_VCB            Vcb
 );
 
+VOID
+Ext2ReportDamage(
+    IN PEXT2_VCB            Vcb
+);
+
 BOOLEAN
 Ext2RefreshSuper(
     IN PEXT2_IRP_CONTEXT    IrpContext,

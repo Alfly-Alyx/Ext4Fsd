@@ -82,6 +82,29 @@ Ext2SaveSuper(
     return rc;
 }
 
+/*
+ * Damage was found in the metadata: ask for e2fsck. The error flag of Linux is
+ * written together with the next change of the superblock, and programs that
+ * have registered for it are told by FSRTL_VOLUME_NEEDS_CHKDSK.
+ */
+VOID
+Ext2ReportDamage(
+    IN PEXT2_VCB            Vcb
+)
+{
+    if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+        return;
+    }
+
+    SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_ERROR_FS);
+
+    if (IsMounted(Vcb) && Vcb->Volume != NULL &&
+        KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        FsRtlNotifyVolumeEvent(Vcb->Volume, FSRTL_VOLUME_NEEDS_CHKDSK);
+    }
+}
+
 BOOLEAN
 Ext2RefreshSuper (
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -606,7 +629,16 @@ Ext2LoadInode (IN PEXT2_VCB Vcb,
 
     Ext2DecodeInode(Inode, ext4i);
 
-    ext4_inode_csum_verify(Inode, ext4i, &unused);
+    /* a deleted inode doesn't need a checksum, and the inode could have been
+       changed while it was read, so read it again */
+    if (!ext4_inode_csum_verify(Inode, ext4i, &unused) && Inode->i_nlink != 0 &&
+        Ext2LoadBuffer(NULL, Vcb, offset, EXT4_INODE_SIZE(Inode->i_sb), ext4i)) {
+        Ext2DecodeInode(Inode, ext4i);
+        if (!ext4_inode_csum_verify(Inode, ext4i, &unused) &&
+            Inode->i_nlink != 0) {
+            Ext2ReportDamage(Vcb);
+        }
+    }
 
     Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
@@ -2318,6 +2350,7 @@ int ext3_check_dir_entry (const char * function, struct inode * dir,
                        function, dir->i_ino, error_msg, offset,
                        (unsigned long) le32_to_cpu(de->inode),
                        rlen, de->name_len));
+        Ext2ReportDamage((PEXT2_VCB)dir->i_sb->s_priv);
     }
     return error_msg == NULL ? 1 : 0;
 }
@@ -2793,6 +2826,7 @@ unsigned ext4_init_inode_bitmap(struct super_block *sb, struct buffer_head *bh,
     if (!ext4_group_desc_csum_verify(sb, block_group, gdp)) {
         ext4_error(sb, __FUNCTION__, "Checksum bad for group %u",
                    block_group);
+        Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
         ext4_free_blks_set(sb, gdp, 0);
         ext4_free_inodes_set(sb, gdp, 0);
         ext4_itable_unused_set(sb, gdp, 0);
@@ -2885,6 +2919,7 @@ unsigned ext4_init_block_bitmap(struct super_block *sb, struct buffer_head *bh,
         if (!ext4_group_desc_csum_verify(sb, block_group, gdp)) {
             ext4_error(sb, __FUNCTION__,
                        "Checksum bad for group %u", block_group);
+            Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
             ext4_free_blks_set(sb, gdp, 0);
             ext4_free_inodes_set(sb, gdp, 0);
             ext4_itable_unused_set(sb, gdp, 0);
@@ -3149,6 +3184,11 @@ int ext4_check_descriptors(struct super_block *sb)
         if (!ext4_group_desc_csum_verify(sb, i, gdp)) {
             printk(KERN_ERR "EXT4-fs: ext4_check_descriptors: "
                    "Checksum for group %u failed.\n", i);
+
+            /* the journal can have a newer copy of it */
+            if (!ext4_has_feature_journal_needs_recovery(sb)) {
+                Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
+            }
         }
 
         if (!flexbg_flag)
