@@ -256,6 +256,27 @@ static BOOL IsMember(HANDLE Volume, PUCHAR Buffer)
     return p != NULL && Get32(p) == RAID_MAGIC && Get32(p + 4) == 0;
 }
 
+/*
+ * The partition was made smaller, but not the filesystem. "e2fsck -y" stops
+ * then, but it has written the journal before, and "e2fsck -n" can say that
+ * there are no errors.
+ */
+static BOOL IsPartitionTooSmall(HANDLE Volume, PUCHAR Buffer)
+{
+    GET_LENGTH_INFORMATION  Length;
+    GEOMETRY                Geometry;
+    PUCHAR                  Super;
+    DWORD                   Bytes;
+
+    Super = ReadVolume(Volume, Buffer, 1024, 1024);
+    return Super != NULL && ReadGeometry(Super, &Geometry) &&
+           DeviceIoControl(Volume, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &Length,
+                           sizeof(Length), &Bytes, NULL) &&
+           Length.Length.QuadPart > 0 &&
+           Geometry.Blocks >
+           (ULONGLONG)Length.Length.QuadPart / Geometry.BlockSize;
+}
+
 const char *ExtRepairProblem(HANDLE Volume)
 {
     const char  *Problem = NULL;
@@ -271,6 +292,10 @@ const char *ExtRepairProblem(HANDLE Volume)
         Problem = "This volume belongs to a Linux RAID, to LVM, or it is "
                   "encrypted. A repair could\r\ndestroy it, so nothing was "
                   "changed. Use Linux to check it.";
+    } else if (IsPartitionTooSmall(Volume, Buffer)) {
+        Problem = "The partition is smaller than the filesystem on it, so files "
+                  "can be missing.\r\nNothing was changed. Give the partition "
+                  "its old size again before you check it.";
     } else if (!CanFindInodes(Volume, Buffer)) {
         Problem = "The group descriptors of this volume are damaged and there "
                   "is no valid backup\r\nof them. The repair would remove the "
