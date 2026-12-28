@@ -5,7 +5,10 @@ if ($dll) { foreach ($n in 'uext2', 'uext3', 'uext4', 'uraw') { Copy-Item C:\t\u
 Start-Ext2Fsd; "`r`nY`r`n" | Set-Content C:\t\yes.txt
 function Dirty($l) { $o = (fsutil dirty query "${l}:") -join ' '; if ($o -match 'is NOT Dirty') { 'clean' } elseif ($o -match 'is Dirty') { 'DIRTY' } else { $o } }
 function Go($a) { $o = & $sys\cmd.exe /c "`"$sys\chkdsk.exe`" $a < C:\t\yes.txt 2>&1"; $r = $LASTEXITCODE; $o | ? { $_ } | Select-Object -Last 5 | % { Note "   | $_" }; Note "chkdsk $a : $r" }
-foreach ($n in 'OLD12', 'OLD11', 'OLD10', 'OLD90', 'OLDLVM', 'OLDLUKS1', 'OLDLUKS2', 'STR10', 'MIR10', 'MIR90', 'MIRLIVE', 'NEW12', 'NEW10', 'NEW90', 'ONEGRP') {
+$list = 'OLD12', 'OLD11', 'OLD10', 'OLD90', 'OLDLVM', 'OLDLUKS1', 'OLDLUKS2', 'STR10', 'MIR10', 'MIR90', 'MIRLIVE', 'NEW12', 'NEW10', 'NEW90', 'ONEGRP'
+# the versions without the check: the mirrors first, a blue screen ends the test
+if ((Get-Content C:\t\mode.txt).Trim() -eq 'mirror') { $list = 'MIR10', 'MIR90', 'MIRLIVE', 'STR10', 'OLD90', 'OLD10', 'OLDLUKS1' }
+foreach ($n in $list) {
   if ($n -eq 'ONEGRP' -and !$dll) { continue }   # blue screen without the fix of PR 114
   $e = if ($n -like 'OLD*' -or $n -eq 'STR10') { 'not mounted' } elseif ($n -like 'MIR*') { 'read only' } elseif ($n -like 'NEW*') { 'written' } else { 'not mounted' }
   On $n; try { $f = [IO.DriveInfo]::new('X').DriveFormat } catch { $f = '' }

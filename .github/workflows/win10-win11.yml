@@ -34,7 +34,7 @@ jobs:
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win11, part: a } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: a }, { os: win10, part: b } ] } }
     steps:
       - uses: actions/checkout@v4
       - run: bash crypt.sh key
