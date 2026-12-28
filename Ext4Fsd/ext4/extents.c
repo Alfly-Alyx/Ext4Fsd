@@ -170,7 +170,6 @@ Ext2ExpandExtent(
         Status = Ext2DoExtentExpand(IrpContext, Vcb, Mcb, Start + Count,
                                     &Block, &Number);
         if (!NT_SUCCESS(Status)) {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
             break;
         }
         if (Number == 0) {
@@ -228,7 +227,7 @@ Ext2TruncateExtent(
         }
         Extra = 0;
     } else {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
+        Status = Ext2WinntError(err);
     }
 
     if (!NT_SUCCESS(Status)) {
