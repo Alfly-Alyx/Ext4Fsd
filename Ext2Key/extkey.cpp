@@ -147,13 +147,14 @@ kf_aes256_encrypt(const unsigned char *key, unsigned char *data, size_t size)
 static DWORD
 Send(WCHAR Drive, EXT2_ENCRYPTION_KEY *Request)
 {
-    WCHAR   Name[] = L"\\\\.\\X:";
+    WCHAR   Name[] = L"X:\\";
     HANDLE  Volume;
     DWORD   Done, Error = ERROR_SUCCESS;
 
-    Name[4] = Drive;
+    Name[0] = Drive;
     Request->Magic = EXT2_ENCRYPTION_KEY_MAGIC;
-    Volume = CreateFileW(Name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    Volume = CreateFileW(Name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (Volume == INVALID_HANDLE_VALUE)
         return GetLastError();
     if (!DeviceIoControl(Volume, FSCTL_EXT2_ENCRYPTION_KEY, Request, sizeof(*Request),
