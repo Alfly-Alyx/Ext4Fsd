@@ -27,6 +27,7 @@ typedef unsigned char __u8;
 extern "C" {
 #include "keyfile.h"
 #include "luks.h"
+#include "lvm.h"
 }
 
 /* {6E1B2C94-0F57-4D0B-9C3E-7A5D21C8B64F} */
@@ -55,7 +56,7 @@ static LONG         g_Count;        /* objects and threads that use this library
 enum { T_UNLOCK, T_LOCK, T_HELP_UNLOCK, T_HELP_LOCK, T_MESSAGE, T_CHECKING, T_REMAIN,
        T_NO_PASSPHRASE, T_BUSY, T_FAILED, T_LUKS_UNLOCK, T_LUKS_LOCK, T_HELP_LUKS_UNLOCK,
        T_HELP_LUKS_LOCK, T_LUKS_MESSAGE, T_LUKS_PLACE, T_LUKS_CONTENT, T_LUKS_UNKNOWN,
-       T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_COUNT };
+       T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_LVM_NONE, T_LVM_SKIPPED, T_COUNT };
 
 static const WCHAR *const g_Text[2][T_COUNT] = {
     { L"Unlock...", L"Lock",
@@ -85,7 +86,12 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"This volume can't be unlocked: its LUKS header is damaged. Nothing was changed on the "
       L"disk.",
       L"Files or windows of this volume are still open. Lock it now? The programs that use it "
-      L"will no longer be able to read it." },
+      L"will no longer be able to read it.",
+      L"The passphrase is right, but none of the logical volumes (LVM) of this volume can be "
+      L"read by " DRIVER_NAME L": it only reads ext2, ext3 and ext4, on a single disk. It stays "
+      L"locked, nothing was changed.",
+      L"This volume is unlocked. Some of its logical volumes (LVM) can't be read, because they "
+      L"are on several disks or of an unknown kind: %u." },
     { L"D\x00e9verrouiller...", L"Verrouiller",
       L"Ouvre les dossiers chiffr\x00e9s de ce disque avec leur mot de passe",
       L"Referme les dossiers chiffr\x00e9s de ce disque",
@@ -117,7 +123,12 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"Ce volume ne peut pas \x00eatre d\x00e9verrouill\x00e9 : son en-t\x00eate LUKS est "
       L"ab\x00eem\x00e9. Rien n'a chang\x00e9 sur le disque.",
       L"Des fichiers ou des fen\x00eatres de ce volume sont encore ouverts. Le verrouiller "
-      L"maintenant ? Les programmes qui l'utilisent ne pourront plus le lire." }
+      L"maintenant ? Les programmes qui l'utilisent ne pourront plus le lire.",
+      L"Le mot de passe est bon, mais " DRIVER_NAME L" ne peut lire aucun des volumes logiques "
+      L"(LVM) de ce volume : il ne lit que ext2, ext3 et ext4, sur un seul disque. Il reste "
+      L"verrouill\x00e9, rien n'a chang\x00e9.",
+      L"Ce volume est d\x00e9verrouill\x00e9. Certains de ses volumes logiques (LVM) ne peuvent "
+      L"pas \x00eatre lus, car ils sont sur plusieurs disques ou d'un type inconnu : %u." }
 };
 
 static const WCHAR *
@@ -320,9 +331,9 @@ CountKeys(WCHAR Drive)
 }
 
 /* the driver itself, that knows the volumes without a letter. Extra bytes are returned
-   after the request */
+   after the request, and More bytes are given after it */
 static DWORD
-SendLuks(EXT2_LUKS *Request, ULONG Extra)
+SendLuks(EXT2_LUKS *Request, ULONG Extra, ULONG More = 0)
 {
     HANDLE  Driver;
     DWORD   Done, Size = sizeof(*Request) + Extra, Error = ERROR_SUCCESS;
@@ -332,7 +343,7 @@ SendLuks(EXT2_LUKS *Request, ULONG Extra)
                          OPEN_EXISTING, 0, NULL);
     if (Driver == INVALID_HANDLE_VALUE)
         return GetLastError();
-    if (!DeviceIoControl(Driver, IOCTL_APP_LUKS, Request, sizeof(*Request), Request, Size,
+    if (!DeviceIoControl(Driver, IOCTL_APP_LUKS, Request, sizeof(*Request) + More, Request, Size,
                          &Done, NULL))
         Error = GetLastError();
     else if (Done != Size)
@@ -341,30 +352,72 @@ SendLuks(EXT2_LUKS *Request, ULONG Extra)
     return Error;
 }
 
-/* N of \Device\HarddiskVolumeN, or 0 */
+/* the driver erases the key of what it returns: keep the one of the request */
+static DWORD
+SendKey(EXT2_LUKS *Request)
+{
+    EXT2_LUKS   Copy = *Request;
+    DWORD       Error = SendLuks(&Copy, 0);
+
+    if (Error == ERROR_SUCCESS) {
+        Request->State = Copy.State;
+        Request->Content = Copy.Content;
+    }
+    SecureZeroMemory(&Copy, sizeof(Copy));
+    return Error;
+}
+
+/* N of \Device\HarddiskVolumeN, or 0. For a logical volume (LVM) of a LUKS volume, it
+   is the N of this one */
 static ULONG
-VolumeNumber(WCHAR Drive)
+VolumeNumber(WCHAR Drive, BOOL *Logical = NULL)
 {
     static const WCHAR  Prefix[] = L"\\Device\\HarddiskVolume";
+    static const WCHAR  LogicalPrefix[] = L"\\Device\\Ext2LuksVolume";
+    EXT2_LUKS           Request = { 0 };
     WCHAR               Name[] = L"X:", Target[MAX_PATH];
 
+    if (Logical)
+        *Logical = FALSE;
     Name[0] = Drive;
-    if (!QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)) ||
-        _wcsnicmp(Target, Prefix, ARRAYSIZE(Prefix) - 1))
+    if (!QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)))
         return 0;
-    return wcstoul(Target + ARRAYSIZE(Prefix) - 1, NULL, 10);
+    if (!_wcsnicmp(Target, Prefix, ARRAYSIZE(Prefix) - 1))
+        return wcstoul(Target + ARRAYSIZE(Prefix) - 1, NULL, 10);
+    if (_wcsnicmp(Target, LogicalPrefix, ARRAYSIZE(LogicalPrefix) - 1))
+        return 0;
+    if (Logical)
+        *Logical = TRUE;
+    Request.Command = EXT2_LUKS_OWNER;
+    Request.Volume = wcstoul(Target + ARRAYSIZE(LogicalPrefix) - 1, NULL, 10);
+    return SendLuks(&Request, 0) == ERROR_SUCCESS ? Request.Volume : 0;
 }
 
 static WCHAR
 VolumeLetter(ULONG Volume)
 {
     WCHAR Drive;
+    BOOL  Logical;
 
     for (Drive = L'A'; Drive <= L'Z'; Drive++) {
-        if (VolumeNumber(Drive) == Volume)
+        if (VolumeNumber(Drive, &Logical) == Volume && !Logical)
             return Drive;
     }
     return 0;
+}
+
+/* a bit for each letter of the volume, or of its logical volumes */
+static DWORD
+VolumeLetters(ULONG Volume)
+{
+    DWORD Letters = 0;
+    WCHAR Drive;
+
+    for (Drive = L'A'; Drive <= L'Z'; Drive++) {
+        if (VolumeNumber(Drive) == Volume)
+            Letters |= 1 << (Drive - L'A');
+    }
+    return Letters;
 }
 
 /* EXT2_LUKS_NONE, EXT2_LUKS_LOCKED or EXT2_LUKS_UNLOCKED */
@@ -759,15 +812,104 @@ ShowLuksError(HWND Window, DWORD Error)
 }
 
 static void
-RefreshDrives(WCHAR Drive, LONG Event)
+RefreshDrives(DWORD Letters, LONG Event)
 {
     WCHAR Root[] = L"X:\\";
+    int   i;
 
-    if (Drive) {
-        Root[0] = Drive;
-        SHChangeNotify(Event, SHCNF_PATHW, Root, NULL);
-        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Root, NULL);
+    for (i = 0; i < 26; i++) {
+        if (Letters & (1 << i)) {
+            Root[0] = (WCHAR)(L'A' + i);
+            SHChangeNotify(Event, SHCNF_PATHW, Root, NULL);
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Root, NULL);
+        }
     }
+}
+
+/* decrypted data of a volume that is still locked, for lv_open */
+struct LVM_READER {
+    ULONG                   Volume;
+    const struct lk_volume *Header;
+    const unsigned char    *Key;
+};
+
+static int
+ReadDecrypted(void *Context, unsigned long long Offset, void *Data, size_t Size)
+{
+    const LVM_READER   *Reader = (const LVM_READER *)Context;
+    ULONG               Volume = Reader->Volume;
+    unsigned int        Sector = Reader->Header->sector_size;
+    size_t              Skip = (size_t)(Offset % Sector);
+    size_t              Whole = (Skip + Size + Sector - 1) / Sector * Sector;
+    unsigned char      *Buffer;
+    int                 Failed;
+
+    Buffer = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, Whole);
+    if (!Buffer)
+        return 1;
+    Offset -= Skip;
+    Failed = ReadLuks(&Volume, Reader->Header->offset + Offset, Buffer, Whole) ||
+             lk_decrypt(Reader->Key, Reader->Header->key_size, Reader->Header->tweak + Offset / 512,
+                        Sector, Buffer, Whole) != LK_OK;
+    if (!Failed)
+        CopyMemory(Data, Buffer + Skip, Size);
+    SecureZeroMemory(Buffer, Whole);
+    HeapFree(GetProcessHeap(), 0, Buffer);
+    return Failed;
+}
+
+/* the volume has logical volumes: the ones with ext become drives. Request is the one that
+   found it, State is unlocked if there is at least one, Skipped is for the others */
+static DWORD
+UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped)
+{
+    LVM_READER          Reader = { Request->Volume, Header, Request->Key };
+    struct lv_group    *Group;
+    EXT2_LUKS          *All = NULL;
+    EXT2_LUKS_LV       *Lv;
+    EXT2_LUKS_SEGMENT  *Segment;
+    ULONG               More = 0, i;
+    DWORD               Error = ERROR_SUCCESS;
+    int                 rc;
+
+    *Skipped = 0;
+    Group = (struct lv_group *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Group));
+    if (!Group)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    rc = lv_open(ReadDecrypted, &Reader, Group);
+    if (rc != LV_OK) {
+        Error = rc == LV_MEMORY ? ERROR_NOT_ENOUGH_MEMORY : ERROR_FILE_CORRUPT;
+    } else if (Group->volumes) {
+        More = Group->volumes * sizeof(*Lv) + Group->segments * sizeof(*Segment);
+        All = (EXT2_LUKS *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*All) + More);
+        if (!All)
+            Error = ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (All) {
+        *All = *Request;
+        All->Command = EXT2_LUKS_UNLOCK_LVM;
+        All->Count = Group->volumes;
+        All->Segments = Group->segments;
+        Lv = (EXT2_LUKS_LV *)(All + 1);
+        Segment = (EXT2_LUKS_SEGMENT *)(Lv + Group->volumes);
+        for (i = 0; i < Group->volumes; i++) {
+            CopyMemory(Lv[i].Id, Group->volume[i].id, sizeof(Lv[i].Id));
+            Lv[i].Size = Group->volume[i].size;
+            Lv[i].First = Group->volume[i].first;
+            Lv[i].Count = Group->volume[i].count;
+        }
+        for (i = 0; i < Group->segments; i++) {
+            Segment[i].Offset = Group->segment[i].offset;
+            Segment[i].Size = Group->segment[i].size;
+        }
+        Error = SendLuks(All, 0, More);
+        SecureZeroMemory(All->Key, sizeof(All->Key));
+        Request->State = All->State;
+        HeapFree(GetProcessHeap(), 0, All);
+    }
+    *Skipped = Group->skipped;
+    HeapFree(GetProcessHeap(), 0, Group);
+    return Error;
 }
 
 static void
@@ -781,6 +923,7 @@ UnlockLuks(HWND Window, ULONG Volume)
     char                        Secret[4 * (CREDUI_MAX_PASSWORD_LENGTH + 1)];
     DWORD                       Error = ERROR_SUCCESS;
     IProgressDialog            *Progress;
+    ULONG                       Skipped = 0;
     int                         rc;
 
     Header = (struct lk_volume *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Header));
@@ -813,7 +956,10 @@ UnlockLuks(HWND Window, ULONG Volume)
             Request.Tweak = Header->tweak;
             Request.SectorSize = Header->sector_size;
             Request.KeySize = Header->key_size;
-            Error = SendLuks(&Request, 0);
+            Error = SendKey(&Request);
+            if (Error == ERROR_SUCCESS && Request.State != EXT2_LUKS_UNLOCKED &&
+                Request.Content == EXT2_LUKS_CONTENT_LVM)
+                Error = UnlockLvm(&Request, Header, &Skipped);
             SecureZeroMemory(Request.Key, sizeof(Request.Key));
         }
         StopProgress(Progress);
@@ -826,13 +972,20 @@ UnlockLuks(HWND Window, ULONG Volume)
             ShowLuksError(Window, rc == LK_MEMORY ? ERROR_NOT_ENOUGH_MEMORY : ERROR_READ_FAULT);
         } else if (Error != ERROR_SUCCESS) {
             ShowLuksError(Window, Error);
+        } else if (Request.State != EXT2_LUKS_UNLOCKED &&
+                   Request.Content == EXT2_LUKS_CONTENT_LVM) {
+            ShowLuks(Window, Text(T_LVM_NONE), MB_OK | MB_ICONINFORMATION);
         } else if (Request.State != EXT2_LUKS_UNLOCKED) {
             StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_LUKS_CONTENT),
                              Request.Content && Request.Content < ARRAYSIZE(Contents) ?
                              Contents[Request.Content] : Text(T_LUKS_UNKNOWN));
             ShowLuks(Window, Message, MB_OK | MB_ICONINFORMATION);
         } else {
-            RefreshDrives(VolumeLetter(Volume), SHCNE_DRIVEADD);
+            RefreshDrives(VolumeLetters(Volume), SHCNE_DRIVEADD);
+            if (Skipped) {
+                StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_LVM_SKIPPED), Skipped);
+                ShowLuks(Window, Message, MB_OK | MB_ICONINFORMATION);
+            }
         }
         break;
     }
@@ -844,8 +997,7 @@ static void
 LockLuks(HWND Window, ULONG Volume)
 {
     EXT2_LUKS   Request = { 0 };
-    WCHAR       Drive = VolumeLetter(Volume);
-    DWORD       Error;
+    DWORD       Letters = VolumeLetters(Volume), Left, Error;
 
     Request.Command = EXT2_LUKS_LOCK;
     Request.Volume = Volume;
@@ -856,10 +1008,13 @@ LockLuks(HWND Window, ULONG Volume)
         Request.Flags = EXT2_LUKS_FORCE;
         Error = SendLuks(&Request, 0);
     }
-    if (Error != ERROR_SUCCESS)
+    if (Error != ERROR_SUCCESS) {
         ShowLuksError(Window, Error);
-    else
-        RefreshDrives(Drive, VolumeLetter(Volume) ? SHCNE_UPDATEDIR : SHCNE_DRIVEREMOVED);
+    } else {
+        Left = VolumeLetters(Volume);
+        RefreshDrives(Letters & Left, SHCNE_UPDATEDIR);
+        RefreshDrives(Letters & ~Left, SHCNE_DRIVEREMOVED);
+    }
 }
 
 enum { C_UNLOCK, C_LOCK, C_LUKS_UNLOCK, C_LUKS_LOCK };

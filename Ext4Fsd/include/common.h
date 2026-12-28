@@ -300,6 +300,13 @@ typedef struct _EXT2_ENCRYPTION_KEY {
 #define EXT2_LUKS_LOCK              0x00000004  /* ERROR_SHARING_VIOLATION if files are
                                                    open */
 
+#define EXT2_LUKS_UNLOCK_LVM        0x00000005  /* if Content is LVM: Count EXT2_LUKS_LV then
+                                                   Segments EXT2_LUKS_SEGMENT follow. The
+                                                   ones with ext become volumes of Windows,
+                                                   Count is returned: how many */
+#define EXT2_LUKS_OWNER             0x00000006  /* Volume, N of \Device\Ext2LuksVolumeN, is
+                                                   returned as for the other commands */
+
 #define EXT2_LUKS_FORCE             0x00000001  /* Flags: lock even if files are open */
 
 #define EXT2_LUKS_NONE              0           /* State: not a LUKS volume */
@@ -329,7 +336,25 @@ typedef struct _EXT2_LUKS {
     ULONG                   SectorSize;     /* of the encryption, 512 to 4096 */
     ULONG                   KeySize;        /* 32 or 64 */
     UCHAR                   Key[64];        /* never returned */
+    ULONG                   Count;
+    ULONG                   Segments;
 } EXT2_LUKS, *PEXT2_LUKS;
+
+#define EXT2_LUKS_MAX_LV            64
+#define EXT2_LUKS_MAX_SEGMENTS      1024
+
+/* a logical volume (LVM) of the decrypted data, and where its data is there */
+typedef struct _EXT2_LUKS_LV {
+    CHAR                    Id[32];         /* made by Linux, always the same */
+    ULONGLONG               Size;           /* the one of its segments */
+    ULONG                   First;          /* segments, in their order */
+    ULONG                   Count;
+} EXT2_LUKS_LV, *PEXT2_LUKS_LV;
+
+typedef struct _EXT2_LUKS_SEGMENT {
+    ULONGLONG               Offset;
+    ULONGLONG               Size;
+} EXT2_LUKS_SEGMENT, *PEXT2_LUKS_SEGMENT;
 
 
 #endif /* _EXT2_COMMON_INCLUDE_ */

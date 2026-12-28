@@ -6,7 +6,9 @@
  *                   passphrase are handled by the program that asks for it: only the
  *                   key of the volume comes here. An unlocked volume has a device
  *                   object of its own, whose sectors are decrypted, that stands
- *                   between the file system and the volume of Windows.
+ *                   between the file system and the volume of Windows. If it contains
+ *                   logical volumes (LVM), each one that has ext is a volume of
+ *                   Windows of its own, as if it was a partition.
  *                   The keys are only kept in nonpaged memory, nothing is written on
  *                   a disk, in the registry or in the debug output.
  */
@@ -18,6 +20,8 @@
 #include <mountmgr.h>
 #include <mountdev.h>
 #include <ntddvol.h>
+#include <initguid.h>
+#include <wdmguid.h>
 
 /* GLOBALS ***************************************************************/
 
@@ -48,6 +52,9 @@ struct _EXT2_LUKS_DEVICE {
     BOOLEAN             Mounted;        /* it was by this driver, at least once */
     BOOLEAN             Closed;         /* the key was erased */
     BOOLEAN             Letter;         /* had none before it was unlocked */
+    LIST_ENTRY          Volumes;        /* EXT2_LV_DEVICE, or empty: it contains ext */
+    PFILE_OBJECT        File;           /* of the volume, to know when it is removed */
+    PVOID               Notification;
     ULONG               Volume;         /* N of \Device\HarddiskVolumeN */
     PDEVICE_OBJECT      Device;
     PDEVICE_OBJECT      LowerDevice;    /* where the requests are sent */
@@ -66,12 +73,44 @@ struct _EXT2_LUKS_DEVICE {
     EXT2_LUKS_THREAD    Thread[EXT2_LUKS_THREADS];
 };
 
+/* extension of the device object of a logical volume */
+typedef struct _EXT2_LV_DEVICE {
+    EXT2_IDENTIFIER     Identifier;     /* first, as in EXT2_VCB */
+    LIST_ENTRY          Link;           /* of Luks->Volumes */
+    PEXT2_LUKS_DEVICE   Luks;           /* with a reference */
+    PDEVICE_OBJECT      Device;
+    ULONG               Number;         /* N of \Device\Ext2LuksVolumeN */
+    HANDLE              Handle;         /* while it is being removed */
+    EX_RUNDOWN_REF      Use;            /* requests in progress */
+    CHAR                Id[32];
+    ULONGLONG           Size;
+    DISK_GEOMETRY       Geometry;
+    ULONG               Count;
+    PEXT2_LUKS_SEGMENT  Segment;
+} EXT2_LV_DEVICE, *PEXT2_LV_DEVICE;
+
+/* a request on several segments */
+typedef struct _EXT2_LV_READ {
+    WORK_QUEUE_ITEM     Item;
+    PEXT2_LV_DEVICE     Volume;
+    PIRP                Irp;
+} EXT2_LV_READ, *PEXT2_LV_READ;
+
+/* the disk is removed */
+typedef struct _EXT2_LUKS_REMOVAL {
+    WORK_QUEUE_ITEM     Item;
+    PEXT2_LUKS_DEVICE   Luks;
+    PKEVENT             Done;           /* NULL if nobody waits for it, and for the status */
+    PNTSTATUS           Status;
+} EXT2_LUKS_REMOVAL, *PEXT2_LUKS_REMOVAL;
+
 typedef struct _EXT2_LUKS_WORK {
     WORK_QUEUE_ITEM     Item;
     KEVENT              Done;
     PEXT2_LUKS          Request;
     PUCHAR              Data;
-    ULONG               DataSize;
+    ULONG               DataSize;       /* room for what is returned */
+    ULONG               InSize;         /* what was given */
     ULONG               Returned;
     NTSTATUS            Status;
 } EXT2_LUKS_WORK, *PEXT2_LUKS_WORK;
@@ -79,6 +118,7 @@ typedef struct _EXT2_LUKS_WORK {
 static LIST_ENTRY       Ext2LuksList;
 static KSPIN_LOCK       Ext2LuksLock;
 static KEVENT           Ext2LuksCommand;        /* one at a time */
+static LONG             Ext2LuksNumber;         /* of the last logical volume */
 
 /* DEFINITIONS *************************************************************/
 
@@ -95,7 +135,8 @@ Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject)
 {
     PEXT2_LUKS_DEVICE Luks = DeviceObject->DeviceExtension;
 
-    return !IsExt2FsDevice(DeviceObject) && Luks && Luks->Identifier.Type == EXT2LUK;
+    return !IsExt2FsDevice(DeviceObject) && Luks &&
+           (Luks->Identifier.Type == EXT2LUK || Luks->Identifier.Type == EXT2LVD);
 }
 
 /* requests to a device ******************************************************/
@@ -412,6 +453,10 @@ Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice)
 {
     PEXT2_LUKS_DEVICE Luks = Ext2LuksFind(RealDevice);
 
+    if (Luks && !IsListEmpty(&Luks->Volumes)) {
+        Ext2LuksDereference(Luks);      /* its logical volumes are mounted, not itself */
+        return NULL;
+    }
     if (Luks && !Ext2LuksIsSame(Luks)) {
         Ext2LuksForget(Luks);
         Ext2LuksDereference(Luks);
@@ -426,14 +471,6 @@ VOID
 Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks)
 {
     Luks->Mounted = TRUE;
-}
-
-/* the driver is going to be unloaded */
-VOID
-Ext2LuksUnload(VOID)
-{
-    while (!IsListEmpty(&Ext2LuksList))
-        Ext2LuksForget(CONTAINING_RECORD(Ext2LuksList.Flink, EXT2_LUKS_DEVICE, Link));
 }
 
 static NTSTATUS
@@ -476,6 +513,7 @@ Ext2LuksCreate(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     ExInitializeRundownProtection(&Luks->KeyUse);
     KeInitializeSpinLock(&Luks->Lock);
     InitializeListHead(&Luks->Queue);
+    InitializeListHead(&Luks->Volumes);
     KeInitializeSemaphore(&Luks->Ready, 0, MAXLONG);
 
     Device->DeviceType = LowerDevice->DeviceType;
@@ -637,10 +675,302 @@ Ext2LuksDispatchControl(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
     return IoCallDriver(Luks->LowerDevice, Irp);
 }
 
+/* requests to a logical volume **********************************************/
+
+static VOID
+Ext2LvVolumeName(PUNICODE_STRING Name, ULONG Number);
+
+static PEXT2_LUKS_SEGMENT
+Ext2LvSegment(PEXT2_LV_DEVICE Volume, ULONGLONG Offset, PULONGLONG Start)
+{
+    ULONG i;
+
+    for (i = 0, *Start = 0; i < Volume->Count; *Start += Volume->Segment[i++].Size) {
+        if (Offset - *Start < Volume->Segment[i].Size)
+            return &Volume->Segment[i];
+    }
+    return NULL;
+}
+
+static WORKER_THREAD_ROUTINE Ext2LvReadParts;
+
+static VOID
+Ext2LvReadParts(PVOID Context)
+{
+    PEXT2_LV_READ       Work = Context;
+    PEXT2_LV_DEVICE     Volume = Work->Volume;
+    PIRP                Irp = Work->Irp;
+    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    ULONGLONG           Offset = IrpSp->Parameters.Read.ByteOffset.QuadPart, Start;
+    ULONG               Size = IrpSp->Parameters.Read.Length, Part, Done = 0;
+    PEXT2_LUKS_SEGMENT  Segment;
+    PUCHAR              Data, Buffer;
+    NTSTATUS            Status = STATUS_SUCCESS;
+
+    Ext2FreePool(Work, EXT2_LUKS_TAG);
+    Data = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
+    Buffer = Ext2AllocatePool(NonPagedPool, EXT2_LUKS_CHUNK, EXT2_LUKS_TAG);
+    if (!Data || !Buffer)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+
+    while (Done < Size && NT_SUCCESS(Status)) {
+        Segment = Ext2LvSegment(Volume, Offset + Done, &Start);
+        if (!Segment) {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        Start = Offset + Done - Start;
+        Part = min(Size - Done, EXT2_LUKS_CHUNK);
+        Part = (ULONG)min((ULONGLONG)Part, Segment->Size - Start);
+        Status = Ext2LuksRead(Volume->Luks->Device, Segment->Offset + Start, Buffer, Part);
+        if (NT_SUCCESS(Status))
+            RtlCopyMemory(Data + Done, Buffer, Part);
+        Done += Part;
+    }
+
+    if (Buffer) {
+        RtlSecureZeroMemory(Buffer, EXT2_LUKS_CHUNK);
+        Ext2FreePool(Buffer, EXT2_LUKS_TAG);
+    }
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = NT_SUCCESS(Status) ? Size : 0;
+    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+    ExReleaseRundownProtection(&Volume->Use);
+}
+
+static IO_COMPLETION_ROUTINE Ext2LvDone;
+
+static NTSTATUS
+Ext2LvDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PEXT2_LV_DEVICE Volume = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+    ExReleaseRundownProtection(&Volume->Use);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static NTSTATUS
+Ext2LvDispatchRead(PEXT2_LV_DEVICE Volume, PIRP Irp)
+{
+    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    ULONGLONG           Offset = (ULONGLONG)IrpSp->Parameters.Read.ByteOffset.QuadPart, Start;
+    ULONG               Length = IrpSp->Parameters.Read.Length;
+    PEXT2_LUKS_SEGMENT  Segment;
+    PEXT2_LV_READ       Work;
+
+    if (!Length)
+        return Ext2LuksComplete(Irp, STATUS_SUCCESS);
+    if (Offset > Volume->Size || Length > Volume->Size - Offset || !Irp->MdlAddress)
+        return Ext2LuksComplete(Irp, STATUS_INVALID_PARAMETER);
+    if (!ExAcquireRundownProtection(&Volume->Use))
+        return Ext2LuksComplete(Irp, STATUS_NO_SUCH_DEVICE);
+
+    Segment = Ext2LvSegment(Volume, Offset, &Start);
+    if (Segment && Length <= Segment->Size - (Offset - Start)) {
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoGetNextIrpStackLocation(Irp)->Parameters.Read.ByteOffset.QuadPart =
+            Segment->Offset + (Offset - Start);
+        IoSetCompletionRoutine(Irp, Ext2LvDone, Volume, TRUE, TRUE, TRUE);
+        return IoCallDriver(Volume->Luks->Device, Irp);
+    }
+
+    Work = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_LV_READ), EXT2_LUKS_TAG);
+    if (!Work) {
+        ExReleaseRundownProtection(&Volume->Use);
+        return Ext2LuksComplete(Irp, STATUS_INSUFFICIENT_RESOURCES);
+    }
+    Work->Volume = Volume;
+    Work->Irp = Irp;
+    IoMarkIrpPending(Irp);
+    ExInitializeWorkItem(&Work->Item, Ext2LvReadParts, Work);
+    ExQueueWorkItem(&Work->Item, CriticalWorkQueue);
+    return STATUS_PENDING;
+}
+
+/* a structure that begins with the size of what follows it, a USHORT */
+static NTSTATUS
+Ext2LvReturnSized(PIRP Irp, ULONG Header, const VOID *Data, USHORT Size)
+{
+    PUCHAR      Out = Irp->AssociatedIrp.SystemBuffer;
+    ULONG       Max = IoGetCurrentIrpStackLocation(Irp)->
+                      Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG       Least = Header + sizeof(WCHAR);     /* with its alignment */
+    NTSTATUS    Status = STATUS_SUCCESS;
+
+    if (!Out || Max < Least)
+        return Ext2LuksComplete(Irp, STATUS_INVALID_PARAMETER);
+    RtlZeroMemory(Out, Least);
+    RtlCopyMemory(Out, &Size, sizeof(USHORT));
+    if (Max >= Header + Size) {
+        RtlCopyMemory(Out + Header, Data, Size);
+        Irp->IoStatus.Information = Header + Size;
+    } else {
+        Status = STATUS_BUFFER_OVERFLOW;
+        Irp->IoStatus.Information = Least;
+    }
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static NTSTATUS
+Ext2LvReturn(PIRP Irp, const VOID *Data, ULONG Size)
+{
+    if (!Irp->AssociatedIrp.SystemBuffer || IoGetCurrentIrpStackLocation(Irp)->
+        Parameters.DeviceIoControl.OutputBufferLength < Size)
+        return Ext2LuksComplete(Irp, STATUS_BUFFER_TOO_SMALL);
+    RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, Data, Size);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = Size;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+/* the questions of Windows to a volume */
+static NTSTATUS
+Ext2LvDispatchControl(PEXT2_LV_DEVICE Volume, PIRP Irp)
+{
+    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS            Status;
+
+    switch (IrpSp->Parameters.DeviceIoControl.IoControlCode) {
+
+    case IOCTL_DISK_IS_WRITABLE:
+        return Ext2LuksComplete(Irp, STATUS_MEDIA_WRITE_PROTECTED);
+
+    case IOCTL_DISK_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY2: {
+        ULONG Changes = 0;
+
+        if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(Changes))
+            return Ext2LvReturn(Irp, &Changes, sizeof(Changes));
+        return Ext2LuksComplete(Irp, STATUS_SUCCESS);
+    }
+
+    case IOCTL_DISK_GET_DRIVE_GEOMETRY:
+    case IOCTL_STORAGE_GET_MEDIA_TYPES:
+        return Ext2LvReturn(Irp, &Volume->Geometry, sizeof(DISK_GEOMETRY));
+
+    case IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: {
+        struct { DISK_GEOMETRY Geometry; LARGE_INTEGER Size; } Out;
+
+        Out.Geometry = Volume->Geometry;
+        Out.Size.QuadPart = Volume->Size;
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_DISK_GET_LENGTH_INFO: {
+        GET_LENGTH_INFORMATION Out;
+
+        Out.Length.QuadPart = Volume->Size;
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_DISK_GET_PARTITION_INFO: {
+        PARTITION_INFORMATION Out;
+
+        RtlZeroMemory(&Out, sizeof(Out));
+        Out.PartitionLength.QuadPart = Volume->Size;
+        Out.PartitionNumber = 1;
+        Out.PartitionType = 0x83;       /* Linux */
+        Out.RecognizedPartition = TRUE;
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_DISK_GET_PARTITION_INFO_EX: {
+        PARTITION_INFORMATION_EX Out;
+
+        RtlZeroMemory(&Out, sizeof(Out));
+        Out.PartitionStyle = PARTITION_STYLE_MBR;
+        Out.PartitionLength.QuadPart = Volume->Size;
+        Out.PartitionNumber = 1;
+        Out.Mbr.PartitionType = 0x83;
+        Out.Mbr.RecognizedPartition = TRUE;
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_STORAGE_GET_HOTPLUG_INFO: {
+        STORAGE_HOTPLUG_INFO Out;
+
+        RtlZeroMemory(&Out, sizeof(Out));
+        Out.Size = sizeof(Out);
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_VOLUME_GET_GPT_ATTRIBUTES: {
+        VOLUME_GET_GPT_ATTRIBUTES_INFORMATION Out;
+
+        Out.GptAttributes = 0;
+        return Ext2LvReturn(Irp, &Out, sizeof(Out));
+    }
+
+    case IOCTL_MOUNTDEV_QUERY_DEVICE_NAME: {
+        WCHAR           Buffer[48];
+        UNICODE_STRING  Name = { 0, sizeof(Buffer), Buffer };
+
+        Ext2LvVolumeName(&Name, Volume->Number);
+        return Ext2LvReturnSized(Irp, FIELD_OFFSET(MOUNTDEV_NAME, Name), Buffer, Name.Length);
+    }
+
+    case IOCTL_MOUNTDEV_QUERY_UNIQUE_ID: {
+        /* Windows remembers its letter with it */
+        CHAR Id[8 + sizeof(Volume->Id)];
+
+        RtlCopyMemory(Id, "LinuxLV ", 8);
+        RtlCopyMemory(Id + 8, Volume->Id, sizeof(Volume->Id));
+        return Ext2LvReturnSized(Irp, FIELD_OFFSET(MOUNTDEV_UNIQUE_ID, UniqueId), Id, sizeof(Id));
+    }
+
+    case IOCTL_MOUNTDEV_LINK_CREATED:
+    case IOCTL_MOUNTDEV_LINK_DELETED:
+    case IOCTL_VOLUME_ONLINE:
+        return Ext2LuksComplete(Irp, STATUS_SUCCESS);
+
+    case IOCTL_STORAGE_QUERY_PROPERTY:
+        /* the disk: size of its sectors, SSD or not */
+        if (!ExAcquireRundownProtection(&Volume->Use))
+            return Ext2LuksComplete(Irp, STATUS_NO_SUCH_DEVICE);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, Ext2LvDone, Volume, TRUE, TRUE, TRUE);
+        Status = IoCallDriver(Volume->Luks->Device, Irp);
+        return Status;
+    }
+
+    return Ext2LuksComplete(Irp, STATUS_INVALID_DEVICE_REQUEST);
+}
+
+static NTSTATUS
+Ext2LvDispatch(PEXT2_LV_DEVICE Volume, PIRP Irp)
+{
+    switch (IoGetCurrentIrpStackLocation(Irp)->MajorFunction) {
+    case IRP_MJ_CREATE:
+    case IRP_MJ_CLEANUP:
+    case IRP_MJ_CLOSE:
+    case IRP_MJ_FLUSH_BUFFERS:
+    case IRP_MJ_SHUTDOWN:
+        return Ext2LuksComplete(Irp, STATUS_SUCCESS);
+    case IRP_MJ_READ:
+        return Ext2LvDispatchRead(Volume, Irp);
+    case IRP_MJ_WRITE:
+        return Ext2LuksComplete(Irp, STATUS_MEDIA_WRITE_PROTECTED);
+    case IRP_MJ_DEVICE_CONTROL:
+        return Ext2LvDispatchControl(Volume, Irp);
+    }
+    return Ext2LuksComplete(Irp, STATUS_INVALID_DEVICE_REQUEST);
+}
+
 NTSTATUS
 Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PEXT2_LUKS_DEVICE Luks = DeviceObject->DeviceExtension;
+
+    if (Luks->Identifier.Type == EXT2LVD)
+        return Ext2LvDispatch(DeviceObject->DeviceExtension, Irp);
 
     switch (IoGetCurrentIrpStackLocation(Irp)->MajorFunction) {
     case IRP_MJ_READ:
@@ -666,20 +996,32 @@ typedef struct _EXT2_LUKS_NAME {
 } EXT2_LUKS_NAME, *PEXT2_LUKS_NAME;
 
 static VOID
-Ext2LuksVolumeName(PEXT2_LUKS_NAME Name, ULONG Volume, BOOLEAN Root)
+Ext2LuksAppend(PUNICODE_STRING Name, PCWSTR Prefix, ULONG Value)
 {
     WCHAR           Digits[12];
     UNICODE_STRING  Number;
 
-    Name->Name.Buffer = Name->Buffer;
-    Name->Name.Length = 0;
-    Name->Name.MaximumLength = sizeof(Name->Buffer);
     Number.Buffer = Digits;
     Number.Length = 0;
     Number.MaximumLength = sizeof(Digits);
-    RtlIntegerToUnicodeString(Volume, 10, &Number);
-    RtlAppendUnicodeToString(&Name->Name, L"\\Device\\HarddiskVolume");
-    RtlAppendUnicodeStringToString(&Name->Name, &Number);
+    RtlIntegerToUnicodeString(Value, 10, &Number);
+    RtlAppendUnicodeToString(Name, Prefix);
+    RtlAppendUnicodeStringToString(Name, &Number);
+}
+
+static VOID
+Ext2LvVolumeName(PUNICODE_STRING Name, ULONG Number)
+{
+    Ext2LuksAppend(Name, L"\\Device\\Ext2LuksVolume", Number);
+}
+
+static VOID
+Ext2LuksVolumeName(PEXT2_LUKS_NAME Name, ULONG Volume, BOOLEAN Root)
+{
+    Name->Name.Buffer = Name->Buffer;
+    Name->Name.Length = 0;
+    Name->Name.MaximumLength = sizeof(Name->Buffer);
+    Ext2LuksAppend(&Name->Name, L"\\Device\\HarddiskVolume", Volume);
     if (Root)
         RtlAppendUnicodeToString(&Name->Name, L"\\");
 }
@@ -740,9 +1082,10 @@ errorout:
 
 /* Windows doesn't know the partitions of Linux: tell it that there is one, as the
    service does for the volumes that aren't encrypted, it chooses the letter. If it
-   was told not to give one, take the first that is free: it was asked to open it */
-static VOID
-Ext2LuksGiveLetter(PEXT2_LUKS_DEVICE Luks, PDEVICE_OBJECT MountManager, PUNICODE_STRING Volume)
+   was told not to give one, take the first that is free: it was asked to open it.
+   Returns FALSE if it had one */
+static BOOLEAN
+Ext2LuksGiveLetter(PDEVICE_OBJECT MountManager, PUNICODE_STRING Volume)
 {
     PMOUNTMGR_CREATE_POINT_INPUT    Point;
     PMOUNTMGR_TARGET_NAME           Target;
@@ -750,12 +1093,12 @@ Ext2LuksGiveLetter(PEXT2_LUKS_DEVICE Luks, PDEVICE_OBJECT MountManager, PUNICODE
     ULONG                           LinkSize = sizeof(Link) - sizeof(WCHAR), Size;
 
     if (Ext2LuksLetter(MountManager, Volume, FALSE))
-        return;
+        return FALSE;
 
     Size = sizeof(MOUNTMGR_CREATE_POINT_INPUT) + LinkSize + Volume->Length;
     Point = Ext2AllocatePool(PagedPool, Size, EXT2_LUKS_TAG);
     if (!Point)
-        return;
+        return FALSE;
 
     Target = (PMOUNTMGR_TARGET_NAME)Point;
     Target->DeviceNameLength = Volume->Length;
@@ -777,21 +1120,55 @@ Ext2LuksGiveLetter(PEXT2_LUKS_DEVICE Luks, PDEVICE_OBJECT MountManager, PUNICODE
         }
     }
     Ext2FreePool(Point, EXT2_LUKS_TAG);
-    Luks->Letter = TRUE;
+    return TRUE;
+}
+
+/* it isn't a volume any more, nothing of it is kept */
+static VOID
+Ext2LuksDeletePoints(PDEVICE_OBJECT MountManager, PUNICODE_STRING Volume)
+{
+    PMOUNTMGR_MOUNT_POINT   In;
+    PVOID                   Out;
+    ULONG                   InSize = sizeof(MOUNTMGR_MOUNT_POINT) + Volume->Length;
+
+    In = Ext2AllocatePool(PagedPool, InSize, EXT2_LUKS_TAG);
+    Out = Ext2AllocatePool(PagedPool, 16 * 1024, EXT2_LUKS_TAG);
+    if (In && Out) {
+        RtlZeroMemory(In, InSize);
+        In->DeviceNameOffset = sizeof(MOUNTMGR_MOUNT_POINT);
+        In->DeviceNameLength = Volume->Length;
+        RtlCopyMemory(In + 1, Volume->Buffer, Volume->Length);
+        Ext2LuksIoControl(MountManager, IOCTL_MOUNTMGR_DELETE_POINTS, In, InSize, Out, 16 * 1024);
+    }
+    if (In)
+        Ext2FreePool(In, EXT2_LUKS_TAG);
+    if (Out)
+        Ext2FreePool(Out, EXT2_LUKS_TAG);
+}
+
+/* with a reference on *File */
+static PDEVICE_OBJECT
+Ext2LuksMountManager(PFILE_OBJECT *File)
+{
+    UNICODE_STRING  Name;
+    PDEVICE_OBJECT  Device;
+
+    RtlInitUnicodeString(&Name, MOUNTMGR_DEVICE_NAME);
+    if (NT_SUCCESS(IoGetDeviceObjectPointer(&Name, FILE_READ_ATTRIBUTES, File, &Device)))
+        return Device;
+    return NULL;
 }
 
 /* commands ******************************************************************/
 
 static HANDLE
-Ext2LuksOpenVolume(ULONG Volume, BOOLEAN Root, NTSTATUS *Status)
+Ext2LuksOpenName(PUNICODE_STRING Name, BOOLEAN Root, NTSTATUS *Status)
 {
-    EXT2_LUKS_NAME      Name;
     OBJECT_ATTRIBUTES   Attributes;
     IO_STATUS_BLOCK     IoStatus;
     HANDLE              Handle = NULL;
 
-    Ext2LuksVolumeName(&Name, Volume, Root);
-    InitializeObjectAttributes(&Attributes, &Name.Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+    InitializeObjectAttributes(&Attributes, Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
                                NULL, NULL);
     *Status = ZwCreateFile(&Handle, (Root ? FILE_LIST_DIRECTORY : FILE_READ_DATA) | SYNCHRONIZE,
                            &Attributes, &IoStatus, NULL, 0,
@@ -801,12 +1178,391 @@ Ext2LuksOpenVolume(ULONG Volume, BOOLEAN Root, NTSTATUS *Status)
     return NT_SUCCESS(*Status) ? Handle : NULL;
 }
 
+static HANDLE
+Ext2LuksOpenVolume(ULONG Volume, BOOLEAN Root, NTSTATUS *Status)
+{
+    EXT2_LUKS_NAME Name;
+
+    Ext2LuksVolumeName(&Name, Volume, Root);
+    return Ext2LuksOpenName(&Name.Name, Root, Status);
+}
+
 static NTSTATUS
 Ext2LuksFsControl(HANDLE Handle, ULONG Code)
 {
     IO_STATUS_BLOCK IoStatus;
 
     return ZwFsControlFile(Handle, NULL, NULL, NULL, &IoStatus, Code, NULL, 0, NULL, 0);
+}
+
+/* the Explorer closes what it has when it is told of the attempt */
+static NTSTATUS
+Ext2LuksLockVolume(HANDLE Handle)
+{
+    LARGE_INTEGER   Wait;
+    ULONG           i;
+    NTSTATUS        Status = STATUS_SUCCESS;
+
+    for (i = 0; i < 10; i++) {
+        Status = Ext2LuksFsControl(Handle, FSCTL_LOCK_VOLUME);
+        if (NT_SUCCESS(Status))
+            break;
+        Wait.QuadPart = (LONGLONG)-200 * 1000 * 10;         /* 0.2 second */
+        KeDelayExecutionThread(KernelMode, FALSE, &Wait);
+    }
+    return Status;
+}
+
+/* logical volumes ***********************************************************/
+
+static WORKER_THREAD_ROUTINE Ext2LuksUnregister;
+
+/* not in the notification itself, that it waits for */
+static VOID
+Ext2LuksUnregister(PVOID Context)
+{
+    PEXT2_LUKS_REMOVAL Removal = Context;
+
+    IoUnregisterPlugPlayNotificationEx(Removal->Luks->Notification);
+    Ext2LuksDereference(Removal->Luks);
+    Ext2FreePool(Removal, EXT2_LUKS_TAG);
+}
+
+/* all of them, or none if files are open, without Force */
+static NTSTATUS
+Ext2LuksRemoveVolumes(PEXT2_LUKS_DEVICE Luks, BOOLEAN Force)
+{
+    EXT2_LUKS_NAME      Name;
+    PEXT2_LUKS_REMOVAL  Removal;
+    PEXT2_LV_DEVICE     Volume;
+    PDEVICE_OBJECT      MountManager;
+    PFILE_OBJECT        File;
+    PLIST_ENTRY         Entry;
+    NTSTATUS            Status, Result = STATUS_SUCCESS;
+
+    for (Entry = Luks->Volumes.Flink; Entry != &Luks->Volumes; Entry = Entry->Flink) {
+        Volume = CONTAINING_RECORD(Entry, EXT2_LV_DEVICE, Link);
+        RtlInitEmptyUnicodeString(&Name.Name, Name.Buffer, sizeof(Name.Buffer));
+        Ext2LvVolumeName(&Name.Name, Volume->Number);
+        Volume->Handle = NULL;
+        if (NT_SUCCESS(Result) || Force) {
+            Volume->Handle = Ext2LuksOpenName(&Name.Name, FALSE, &Status);
+            if (Volume->Handle && !NT_SUCCESS(Ext2LuksLockVolume(Volume->Handle)))
+                Result = STATUS_SHARING_VIOLATION;
+        }
+    }
+
+    if (!NT_SUCCESS(Result) && !Force) {
+        for (Entry = Luks->Volumes.Flink; Entry != &Luks->Volumes; Entry = Entry->Flink) {
+            Volume = CONTAINING_RECORD(Entry, EXT2_LV_DEVICE, Link);
+            if (Volume->Handle) {
+                Ext2LuksFsControl(Volume->Handle, FSCTL_UNLOCK_VOLUME);
+                ZwClose(Volume->Handle);
+            }
+        }
+        return Result;
+    }
+
+    MountManager = Ext2LuksMountManager(&File);
+    while (!IsListEmpty(&Luks->Volumes)) {
+        Volume = CONTAINING_RECORD(RemoveHeadList(&Luks->Volumes), EXT2_LV_DEVICE, Link);
+        if (MountManager) {
+            RtlInitEmptyUnicodeString(&Name.Name, Name.Buffer, sizeof(Name.Buffer));
+            Ext2LvVolumeName(&Name.Name, Volume->Number);
+            Ext2LuksDeletePoints(MountManager, &Name.Name);
+        }
+        if (Volume->Handle) {
+            Ext2LuksFsControl(Volume->Handle, FSCTL_DISMOUNT_VOLUME);
+            ZwClose(Volume->Handle);
+        }
+
+        /* the file system can still have it, and only gets errors from now on */
+        ExWaitForRundownProtectionRelease(&Volume->Use);
+        Ext2FreePool(Volume->Segment, EXT2_LUKS_TAG);
+        Ext2LuksDereference(Volume->Luks);
+        IoDeleteDevice(Volume->Device);
+    }
+    if (MountManager)
+        ObDereferenceObject(File);
+
+    if (Luks->File) {
+        ObDereferenceObject(Luks->File);
+        Luks->File = NULL;
+    }
+    if (Luks->Notification) {
+        Removal = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_LUKS_REMOVAL), EXT2_LUKS_TAG);
+        if (Removal) {
+            Removal->Luks = Luks;       /* with the reference of the notification */
+            ExInitializeWorkItem(&Removal->Item, Ext2LuksUnregister, Removal);
+            ExQueueWorkItem(&Removal->Item, DelayedWorkQueue);
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+/* the volume is locked, with what it contains */
+static NTSTATUS
+Ext2LuksRemove(PEXT2_LUKS_DEVICE Luks, BOOLEAN Force)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!IsListEmpty(&Luks->Volumes))
+        Status = Ext2LuksRemoveVolumes(Luks, Force);
+    if (NT_SUCCESS(Status))
+        Ext2LuksForget(Luks);
+    return Status;
+}
+
+/* the driver is going to be unloaded */
+VOID
+Ext2LuksUnload(VOID)
+{
+    while (!IsListEmpty(&Ext2LuksList))
+        Ext2LuksRemove(CONTAINING_RECORD(Ext2LuksList.Flink, EXT2_LUKS_DEVICE, Link), TRUE);
+}
+
+static WORKER_THREAD_ROUTINE Ext2LuksRemovalWorker;
+
+static VOID
+Ext2LuksRemovalWorker(PVOID Context)
+{
+    PEXT2_LUKS_REMOVAL  Removal = Context;
+    PEXT2_LUKS_DEVICE   Luks = Removal->Luks;
+    NTSTATUS            Status;
+
+    KeWaitForSingleObject(&Ext2LuksCommand, Executive, KernelMode, FALSE, NULL);
+    Status = Ext2LuksRemove(Luks, Removal->Done == NULL);
+    KeSetEvent(&Ext2LuksCommand, IO_NO_INCREMENT, FALSE);
+    if (Removal->Done) {
+        *Removal->Status = Status;
+        KeSetEvent(Removal->Done, IO_NO_INCREMENT, FALSE);
+    }
+    Ext2FreePool(Removal, EXT2_LUKS_TAG);
+    Ext2LuksDereference(Luks);
+}
+
+static DRIVER_NOTIFICATION_CALLBACK_ROUTINE Ext2LuksNotified;
+
+/* Windows only knows that the disk has the encrypted volume, not the logical ones: as
+   for any volume, a removal is refused while files are open, except if the disk is
+   already gone */
+static NTSTATUS
+Ext2LuksNotified(PVOID Notification, PVOID Context)
+{
+    PTARGET_DEVICE_REMOVAL_NOTIFICATION Event = Notification;
+    PEXT2_LUKS_DEVICE                   Luks = Context;
+    PEXT2_LUKS_REMOVAL                  Removal;
+    KEVENT                              Done;
+    BOOLEAN                             Query;
+    NTSTATUS                            Status = STATUS_SUCCESS;
+
+    Query = (BOOLEAN)IsEqualGUID(&Event->Event, &GUID_TARGET_DEVICE_QUERY_REMOVE);
+    if (!Query && !IsEqualGUID(&Event->Event, &GUID_TARGET_DEVICE_REMOVE_COMPLETE))
+        return STATUS_SUCCESS;
+
+    Removal = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_LUKS_REMOVAL), EXT2_LUKS_TAG);
+    if (!Removal)
+        return Query ? STATUS_INSUFFICIENT_RESOURCES : STATUS_SUCCESS;
+    InterlockedIncrement(&Luks->References);
+    KeInitializeEvent(&Done, NotificationEvent, FALSE);
+    Removal->Luks = Luks;
+    Removal->Done = Query ? &Done : NULL;
+    Removal->Status = &Status;
+    ExInitializeWorkItem(&Removal->Item, Ext2LuksRemovalWorker, Removal);
+    ExQueueWorkItem(&Removal->Item, DelayedWorkQueue);
+    if (Query)
+        KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, NULL);
+    return NT_SUCCESS(Status) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+/* it is only kept if it has an ext file system */
+static NTSTATUS
+Ext2LvCreate(PEXT2_LUKS_DEVICE Luks, PEXT2_LUKS_LV Lv, PEXT2_LUKS_SEGMENT Segment)
+{
+    EXT2_LUKS_NAME      Name;
+    PEXT2_LV_DEVICE     Volume;
+    PDEVICE_OBJECT      Device;
+    PUCHAR              Buffer;
+    ULONG               Number = (ULONG)InterlockedIncrement(&Ext2LuksNumber);
+    ULONG               Size = Lv->Count * sizeof(EXT2_LUKS_SEGMENT);
+    NTSTATUS            Status;
+
+    RtlInitEmptyUnicodeString(&Name.Name, Name.Buffer, sizeof(Name.Buffer));
+    Ext2LvVolumeName(&Name.Name, Number);
+    Status = IoCreateDevice(Ext2Global->DiskdevObject->DriverObject, sizeof(EXT2_LV_DEVICE),
+                            &Name.Name, FILE_DEVICE_DISK, FILE_DEVICE_SECURE_OPEN, FALSE,
+                            &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Volume = Device->DeviceExtension;
+    RtlZeroMemory(Volume, sizeof(EXT2_LV_DEVICE));
+    Volume->Identifier.Type = EXT2LVD;
+    Volume->Identifier.Size = sizeof(EXT2_LV_DEVICE);
+    Volume->Luks = Luks;
+    Volume->Device = Device;
+    Volume->Number = Number;
+    ExInitializeRundownProtection(&Volume->Use);
+    RtlCopyMemory(Volume->Id, Lv->Id, sizeof(Volume->Id));
+    Volume->Size = Lv->Size;
+    Volume->Count = Lv->Count;
+
+    Buffer = Ext2AllocatePool(NonPagedPool, PAGE_SIZE, EXT2_LUKS_TAG);
+    Volume->Segment = Ext2AllocatePool(NonPagedPool, Size, EXT2_LUKS_TAG);
+    if (!Buffer || !Volume->Segment) {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto errorout;
+    }
+    RtlCopyMemory(Volume->Segment, Segment, Size);
+
+    /* the sectors of the disk, on an invented geometry of the right size */
+    Status = Ext2LuksIoControl(Luks->Device, IOCTL_DISK_GET_DRIVE_GEOMETRY, NULL, 0,
+                               &Volume->Geometry, sizeof(DISK_GEOMETRY));
+    if (!NT_SUCCESS(Status))
+        goto errorout;
+    Volume->Geometry.MediaType = FixedMedia;
+    Volume->Geometry.TracksPerCylinder = 1;
+    Volume->Geometry.SectorsPerTrack = PAGE_SIZE / Volume->Geometry.BytesPerSector;
+    Volume->Geometry.Cylinders.QuadPart = Volume->Size / PAGE_SIZE;
+
+    Device->StackSize = (CCHAR)(Luks->Device->StackSize + 1);
+    Device->AlignmentRequirement = Luks->Device->AlignmentRequirement;
+    Device->SectorSize = (USHORT)Volume->Geometry.BytesPerSector;
+    SetFlag(Device->Flags, DO_DIRECT_IO);
+
+    Status = Ext2LuksRead(Device, 0, Buffer, PAGE_SIZE);
+    if (!NT_SUCCESS(Status))
+        goto errorout;
+    if (*(PUSHORT)(Buffer + SUPER_BLOCK_OFFSET + 56) != EXT2_SUPER_MAGIC)
+        Status = STATUS_UNRECOGNIZED_VOLUME;
+
+errorout:
+    if (Buffer) {
+        RtlSecureZeroMemory(Buffer, PAGE_SIZE);
+        Ext2FreePool(Buffer, EXT2_LUKS_TAG);
+    }
+    if (NT_SUCCESS(Status)) {
+        InterlockedIncrement(&Luks->References);
+        InsertTailList(&Luks->Volumes, &Volume->Link);
+        ClearFlag(Device->Flags, DO_DEVICE_INITIALIZING);
+    } else {
+        if (Volume->Segment)
+            Ext2FreePool(Volume->Segment, EXT2_LUKS_TAG);
+        IoDeleteDevice(Device);
+    }
+    return Status;
+}
+
+/* the description comes from the program, it can contain anything */
+static BOOLEAN
+Ext2LuksCheckVolumes(PEXT2_LUKS Request, ULONG Size, ULONGLONG DataSize)
+{
+    PEXT2_LUKS_LV       Lv = (PEXT2_LUKS_LV)(Request + 1);
+    PEXT2_LUKS_SEGMENT  Segment;
+    ULONGLONG           Total;
+    ULONG               i, j;
+
+    if (!Request->Count || Request->Count > EXT2_LUKS_MAX_LV || !Request->Segments ||
+        Request->Segments > EXT2_LUKS_MAX_SEGMENTS ||
+        Size != Request->Count * sizeof(EXT2_LUKS_LV) +
+                Request->Segments * sizeof(EXT2_LUKS_SEGMENT))
+        return FALSE;
+
+    Segment = (PEXT2_LUKS_SEGMENT)(Lv + Request->Count);
+    for (i = 0; i < Request->Segments; i++) {
+        if (!Segment[i].Size || (Segment[i].Offset | Segment[i].Size) & (PAGE_SIZE - 1) ||
+            Segment[i].Offset > DataSize || Segment[i].Size > DataSize - Segment[i].Offset)
+            return FALSE;
+    }
+    for (i = 0; i < Request->Count; i++) {
+        if (!Lv[i].Count || Lv[i].First >= Request->Segments ||
+            Lv[i].Count > Request->Segments - Lv[i].First)
+            return FALSE;
+        for (j = 0, Total = 0; j < Lv[i].Count; j++) {
+            Total += Segment[Lv[i].First + j].Size;
+            if (Total > (ULONGLONG)MAXLONGLONG)
+                return FALSE;
+        }
+        if (Total != Lv[i].Size)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Luks is in the list, or locked again if this fails or finds nothing */
+static NTSTATUS
+Ext2LuksAddVolumes(PEXT2_LUKS Request, PEXT2_LUKS_DEVICE Luks, PFILE_OBJECT VolumeFile)
+{
+    PEXT2_LUKS_LV       Lv = (PEXT2_LUKS_LV)(Request + 1);
+    PEXT2_LUKS_SEGMENT  Segment = (PEXT2_LUKS_SEGMENT)(Lv + Request->Count);
+    EXT2_LUKS_NAME      Name;
+    PEXT2_LV_DEVICE     Volume;
+    PDEVICE_OBJECT      MountManager;
+    PFILE_OBJECT        File;
+    PLIST_ENTRY         Entry;
+    ULONG               i, Count = 0;
+    NTSTATUS            Status;
+
+    for (i = 0; i < Request->Count; i++) {
+        Status = Ext2LvCreate(Luks, &Lv[i], Segment + Lv[i].First);
+        if (NT_SUCCESS(Status))
+            Count++;
+        else if (Status != STATUS_UNRECOGNIZED_VOLUME)
+            break;
+        Status = STATUS_SUCCESS;
+    }
+    Request->Count = Count;
+
+    if (NT_SUCCESS(Status) && Count) {
+        InterlockedIncrement(&Luks->References);
+        Status = IoRegisterPlugPlayNotification(EventCategoryTargetDeviceChange, 0, VolumeFile,
+                                                Ext2Global->DiskdevObject->DriverObject,
+                                                Ext2LuksNotified, Luks, &Luks->Notification);
+        if (NT_SUCCESS(Status)) {
+            ObReferenceObject(VolumeFile);
+            Luks->File = VolumeFile;
+        } else {
+            Luks->Notification = NULL;
+            Ext2LuksDereference(Luks);
+        }
+    }
+    if (!NT_SUCCESS(Status) || !Count) {
+        Ext2LuksRemove(Luks, TRUE);
+        return Status;
+    }
+
+    MountManager = Ext2LuksMountManager(&File);
+    if (MountManager) {
+        for (Entry = Luks->Volumes.Flink; Entry != &Luks->Volumes; Entry = Entry->Flink) {
+            Volume = CONTAINING_RECORD(Entry, EXT2_LV_DEVICE, Link);
+            RtlInitEmptyUnicodeString(&Name.Name, Name.Buffer, sizeof(Name.Buffer));
+            Ext2LvVolumeName(&Name.Name, Volume->Number);
+            Ext2LuksGiveLetter(MountManager, &Name.Name);
+        }
+        ObDereferenceObject(File);
+    }
+    Request->State = EXT2_LUKS_UNLOCKED;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Ext2LuksOwner(PEXT2_LUKS Request)
+{
+    PLIST_ENTRY Entry, Entry2;
+
+    /* only the commands change these lists, one at a time */
+    for (Entry = Ext2LuksList.Flink; Entry != &Ext2LuksList; Entry = Entry->Flink) {
+        PEXT2_LUKS_DEVICE Luks = CONTAINING_RECORD(Entry, EXT2_LUKS_DEVICE, Link);
+
+        for (Entry2 = Luks->Volumes.Flink; Entry2 != &Luks->Volumes; Entry2 = Entry2->Flink) {
+            if (CONTAINING_RECORD(Entry2, EXT2_LV_DEVICE, Link)->Number == Request->Volume) {
+                Request->Volume = Luks->Volume;
+                Request->State = EXT2_LUKS_UNLOCKED;
+                return STATUS_SUCCESS;
+            }
+        }
+    }
+    return STATUS_NO_SUCH_DEVICE;
 }
 
 /* LUKS1, LUKS2, or LUKS2 whose first header is damaged */
@@ -870,14 +1626,16 @@ Ext2LuksContent(PEXT2_LUKS_DEVICE Luks, PULONG Content)
 }
 
 static NTSTATUS
-Ext2LuksUnlock(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT LowerDevice,
-               ULONGLONG VolumeSize, PUCHAR Header)
+Ext2LuksUnlock(PEXT2_LUKS Request, ULONG InSize, PFILE_OBJECT VolumeFile,
+               PDEVICE_OBJECT LowerDevice, ULONGLONG VolumeSize, PUCHAR Header)
 {
     EXT2_LUKS_NAME      Name;
     PEXT2_LUKS_DEVICE   Luks;
     PDEVICE_OBJECT      MountManager;
     PFILE_OBJECT        File;
     HANDLE              Handle;
+    ULONG               Wanted = Request->Command == EXT2_LUKS_UNLOCK ?
+                                 EXT2_LUKS_CONTENT_EXT : EXT2_LUKS_CONTENT_LVM;
     KIRQL               Irql;
     NTSTATUS            Status;
 
@@ -890,14 +1648,18 @@ Ext2LuksUnlock(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
         (Request->Size && Request->Size < 128 * 1024))
         return STATUS_INVALID_PARAMETER;
 
-    Status = Ext2LuksCreate(Request, RealDevice, LowerDevice, VolumeSize, Header, &Luks);
+    if (Wanted == EXT2_LUKS_CONTENT_LVM && !Ext2LuksCheckVolumes(Request, InSize,
+            Request->Size ? Request->Size : VolumeSize - Request->Offset))
+        return STATUS_INVALID_PARAMETER;
+
+    Status = Ext2LuksCreate(Request, VolumeFile->DeviceObject, LowerDevice, VolumeSize, Header, &Luks);
     RtlSecureZeroMemory(Request->Key, sizeof(Request->Key));
     if (!NT_SUCCESS(Status))
         return Status;
 
     /* nothing is kept if it isn't for this driver */
     Status = Ext2LuksContent(Luks, &Request->Content);
-    if (!NT_SUCCESS(Status) || Request->Content != EXT2_LUKS_CONTENT_EXT) {
+    if (!NT_SUCCESS(Status) || Request->Content != Wanted) {
         Ext2LuksDereference(Luks);
         return Status;
     }
@@ -907,6 +1669,12 @@ Ext2LuksUnlock(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     InsertTailList(&Ext2LuksList, &Luks->Link);
     Luks->Linked = TRUE;
     KeReleaseSpinLock(&Ext2LuksLock, Irql);
+
+    if (Wanted == EXT2_LUKS_CONTENT_LVM) {
+        Status = Ext2LuksAddVolumes(Request, Luks, VolumeFile);
+        Ext2LuksDereference(Luks);
+        return Status;
+    }
 
     /* Windows had mounted it as a volume without file system: do it again */
     Handle = Ext2LuksOpenVolume(Request->Volume, FALSE, &Status);
@@ -926,11 +1694,10 @@ Ext2LuksUnlock(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
         Status = STATUS_UNRECOGNIZED_VOLUME;
 
     if (NT_SUCCESS(Status)) {
-        RtlInitUnicodeString(&Name.Name, MOUNTMGR_DEVICE_NAME);
-        if (NT_SUCCESS(IoGetDeviceObjectPointer(&Name.Name, FILE_READ_ATTRIBUTES, &File,
-                                                &MountManager))) {
+        MountManager = Ext2LuksMountManager(&File);
+        if (MountManager) {
             Ext2LuksVolumeName(&Name, Request->Volume, FALSE);
-            Ext2LuksGiveLetter(Luks, MountManager, &Name.Name);
+            Luks->Letter = Ext2LuksGiveLetter(MountManager, &Name.Name);
             ObDereferenceObject(File);
         }
         Request->State = EXT2_LUKS_UNLOCKED;
@@ -948,21 +1715,20 @@ Ext2LuksRelock(PEXT2_LUKS Request, PEXT2_LUKS_DEVICE Luks)
     PDEVICE_OBJECT  MountManager;
     PFILE_OBJECT    File;
     HANDLE          Handle;
-    LARGE_INTEGER   Wait;
-    ULONG           i;
+    BOOLEAN         Force = (Request->Flags & EXT2_LUKS_FORCE) != 0;
     NTSTATUS        Status;
+
+    if (!IsListEmpty(&Luks->Volumes)) {
+        Status = Ext2LuksRemove(Luks, Force);
+        if (NT_SUCCESS(Status))
+            Request->State = EXT2_LUKS_LOCKED;
+        return Status;
+    }
 
     Handle = Ext2LuksOpenVolume(Request->Volume, FALSE, &Status);
     if (Handle) {
-        /* the Explorer closes what it has when it is told of the attempt */
-        for (i = 0; i < 10; i++) {
-            Status = Ext2LuksFsControl(Handle, FSCTL_LOCK_VOLUME);
-            if (NT_SUCCESS(Status))
-                break;
-            Wait.QuadPart = (LONGLONG)-200 * 1000 * 10;     /* 0.2 second */
-            KeDelayExecutionThread(KernelMode, FALSE, &Wait);
-        }
-        if (!NT_SUCCESS(Status) && !(Request->Flags & EXT2_LUKS_FORCE)) {
+        Status = Ext2LuksLockVolume(Handle);
+        if (!NT_SUCCESS(Status) && !Force) {
             ZwClose(Handle);
             return STATUS_SHARING_VIOLATION;
         }
@@ -970,9 +1736,8 @@ Ext2LuksRelock(PEXT2_LUKS Request, PEXT2_LUKS_DEVICE Luks)
 
     /* without a letter, a click on it doesn't make Windows offer to format it */
     if (Luks->Letter) {
-        RtlInitUnicodeString(&Name.Name, MOUNTMGR_DEVICE_NAME);
-        if (NT_SUCCESS(IoGetDeviceObjectPointer(&Name.Name, FILE_READ_ATTRIBUTES, &File,
-                                                &MountManager))) {
+        MountManager = Ext2LuksMountManager(&File);
+        if (MountManager) {
             Ext2LuksVolumeName(&Name, Request->Volume, FALSE);
             Ext2LuksLetter(MountManager, &Name.Name, TRUE);
             ObDereferenceObject(File);
@@ -1036,6 +1801,10 @@ Ext2LuksWorker(PVOID Context)
     KeWaitForSingleObject(&Ext2LuksCommand, Executive, KernelMode, FALSE, NULL);
     Request->State = EXT2_LUKS_NONE;
     Request->Content = EXT2_LUKS_CONTENT_UNKNOWN;
+    if (Request->Command == EXT2_LUKS_OWNER) {
+        Status = Ext2LuksOwner(Request);
+        goto errorout;
+    }
 
     /* with this right only, it doesn't mount the volume */
     Ext2LuksVolumeName(&Name, Request->Volume, FALSE);
@@ -1061,7 +1830,7 @@ Ext2LuksWorker(PVOID Context)
 
     Luks = Ext2LuksFind(File->DeviceObject);
     if (Luks && !Ext2LuksIsSame(Luks)) {
-        Ext2LuksForget(Luks);
+        Ext2LuksRemove(Luks, TRUE);
         Ext2LuksDereference(Luks);
         Luks = NULL;
     }
@@ -1078,13 +1847,15 @@ Ext2LuksWorker(PVOID Context)
                                     Length.Length.QuadPart, &Work->Returned);
         break;
     case EXT2_LUKS_UNLOCK:
+    case EXT2_LUKS_UNLOCK_LVM:
         if (!IsLuks)
             Status = STATUS_UNRECOGNIZED_VOLUME;
         else if (!Luks)
-            Status = Ext2LuksUnlock(Request, File->DeviceObject, LowerDevice,
+            Status = Ext2LuksUnlock(Request, Work->InSize, File, LowerDevice,
                                     Length.Length.QuadPart, Header);
         else
-            Request->Content = EXT2_LUKS_CONTENT_EXT;
+            Request->Content = IsListEmpty(&Luks->Volumes) ? EXT2_LUKS_CONTENT_EXT :
+                                                             EXT2_LUKS_CONTENT_LVM;
         break;
     case EXT2_LUKS_LOCK:
         if (Luks)
@@ -1128,6 +1899,7 @@ Ext2LuksControl(IN PEXT2_IRP_CONTEXT IrpContext)
         Work.Request = Request;
         Work.Data = (PUCHAR)(Request + 1);
         Work.DataSize = Size - sizeof(EXT2_LUKS);
+        Work.InSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength - sizeof(EXT2_LUKS);
         KeInitializeEvent(&Work.Done, NotificationEvent, FALSE);
         ExInitializeWorkItem(&Work.Item, Ext2LuksWorker, &Work);
         ExQueueWorkItem(&Work.Item, DelayedWorkQueue);
