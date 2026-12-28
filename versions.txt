@@ -24,3 +24,5 @@ card    fix/card-reader                     sys
 journal feature/journaling                  sys
 trim    feature/trim                        sys
 all     test/all-prs                        setup
+size    test/read-size                       sys
+stale   test/stale-data-all                  sys

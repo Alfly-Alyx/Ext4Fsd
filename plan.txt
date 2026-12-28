@@ -172,3 +172,10 @@ e2 trim-churn churn trim
 e3 all-repair repair all
 e3 all-repair-limited repair all limited
 e4 all-repair-limited repair all limited
+f1 all-churn-read-size churn size
+f1 all-churn-read-size-again churn size
+f2 all-churn-read-size churn size
+f2 all-churn-stale-data churn stale
+f3 all-churn-stale-data churn stale
+f3 all-dataloss-stale-data dataloss stale
+f3 all-ext234-stale-data ext234 stale
