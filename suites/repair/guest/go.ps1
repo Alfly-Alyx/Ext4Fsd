@@ -67,8 +67,9 @@ Key down; Key alt-t; Shot tools; Key k; Shot refused; Key ret; Key down; Key alt
 Stop-Process $p -Force -EA 0
 Start-Process explorer 'shell:MyComputerFolder'; Start-Sleep 6; Shot explorer
 Off
+foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { $w.Quit() }
 "--- uninstallation" | % { Note $_ }
-$dir = Split-Path $mgr; $p = Start-Process "$dir\Uninstall.exe" -PassThru; Start-Sleep 6; Shot uninstall; Key y; foreach ($i in 1..30) { Start-Sleep 3; Answer; if (!(Test-Path "$dir\Uninstall.exe")) { break } }; Start-Sleep 6; Answer; Shot uninstalled
+$dir = Split-Path $mgr; $p = Start-Process "$dir\Uninstall.exe" -PassThru; Start-Sleep 6; $u = Get-Process | ? { $_.MainWindowTitle -like '*Uninstall*' } | select -First 1; Note "uninstaller: $($u.ProcessName) $($u.MainWindowTitle)"; if ($u) { (New-Object -ComObject WScript.Shell).AppActivate($u.Id) | Out-Null; Start-Sleep 1 }; Shot uninstall; Key y; foreach ($i in 1..30) { Start-Sleep 3; Answer; if (!(Test-Path "$dir\Uninstall.exe")) { break } }; Start-Sleep 6; Answer; Shot uninstalled
 foreach ($f in 'uext2.dll', 'uext3.dll', 'uext4.dll', 'uraw.dll', 'e2fsck.exe') { check "removed $f" (Test-Path $sys\$f) $false }
 check 'removed right-click entry' (Test-Path HKLM:\Software\Classes\Drive\shell\Ext2Fsd.Check) $false
 Note "left in $dir : $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ', ')"

@@ -126,3 +126,27 @@ a2 pr116 format pr116
 a2 pr119-addition dataloss pr119b
 a2 all-drive-letters letters all new
 a2 control-071-letters letters v071 new
+b1 journaling journal journal
+b1 trim trim trim
+b2 all-journaling journal all
+b2 all-trim trim all
+b3 all-dataloss dataloss all
+b3 all-ext234 ext234 all
+b3 all-links links all all
+b3 all-copy copy all
+b3 all-repair repair all
+b3 all-format format all
+b4 boots-without-driver boots all none
+b4 boots-with-driver boots all driver
+b4 all-bluescreen bluescreen all
+b4 offline-all offline all
+b4 offline-master offline master
+b4 all-letter-loop internal all loop
+b5 all-repair repair all
+b5 journaling journal journal
+b5 offline-all offline all
+b5 write-retry churn retry
+b5 all-write-retry churn all
+b6 write-retry churn retry
+b6 all-write-retry churn all
+b6 control-master-write churn master

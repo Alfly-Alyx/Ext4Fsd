@@ -8,6 +8,7 @@ function Start-Ext2Fsd {
   Note "driver: $(sc.exe start Ext2Fsd | Select-String STATE, FAILED)" }
 function On($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"
   Set-Disk $k.Number -IsOffline $false; Set-Disk $k.Number -IsReadOnly $false; Start-Sleep 2
+  if ((mountvol X:\ /L 2>&1) -match 'Volume\{') { mountvol X: /D; Note 'X was still in use' }
   "select disk $($k.Number)", 'select partition 1', 'assign letter=X' | Set-Content C:\t\dp.txt; Note ((diskpart /s C:\t\dp.txt | Select-Object -Last 2) -join ' '); Start-Sleep 2
   # diskpart sees no volume in a partition of type Linux
   if (!(Test-Path X:\) -and !(Get-Partition -DiskNumber $k.Number -PartitionNumber 1 -EA 0).DriveLetter) { try { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter X -EA Stop; Note 'letter X given by PowerShell' } catch { Note "no letter from PowerShell: $_" }; Start-Sleep 2 } }

@@ -18,6 +18,7 @@ letters fix/drive-letter-non-ext           uses=pr114 srv mgr
 blue    fix/bluescreens-97-107              sys
 chkreg  fix/register-chkdsk                 setup
 inode128 test/inode-128-only              sys
+retry   fix/write-retry                     sys
 card    fix/card-reader                     sys
 journal feature/journaling                  sys
 trim    feature/trim                        sys

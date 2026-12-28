@@ -15,7 +15,7 @@ mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* pkg/* m/t/; echo $1 > m/t/version.txt
 umount m; losetup -d $L; sync
 FW=; fdisk -l $W/win.raw | grep -q "type: gpt" && { apt-get install -y ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd; FW="-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/v.fd"; }
-qemu-system-x86_64 -enable-kvm -machine pc -cpu host -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe \
+qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe \
   -drive if=none,id=cd0,media=cdrom,format=raw,file=$W/cd.iso -device "ide-cd,bus=ide.1,drive=cd0,model=HL-DT-ST DVDRAM GH24NSD1" \
   -device ich9-ahci,id=ahci -drive if=none,id=d0,format=raw,file=$W/nt.raw -device ide-hd,bus=ahci.0,drive=d0,serial=NT \
   -drive if=none,id=d1,format=raw,file=$W/fat.raw -device ide-hd,bus=ahci.1,drive=d1,serial=FAT \
