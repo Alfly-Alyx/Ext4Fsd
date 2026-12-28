@@ -213,6 +213,8 @@ Function .onInit
     endif:
 FunctionEnd
 
+Var OldService
+
 Section "$(SECTION_DRIVER)"
 SectionIn RO
 SetShellVarContext all
@@ -221,6 +223,25 @@ ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJEC
 StrCmp $0 "" install
     ; uninstall an old version if any.
 install:
+
+; stop Ext2Srv if this is an update, a program that is running can't be replaced.
+ReadRegStr $OldService HKLM "SYSTEM\CurrentControlSet\Services\Ext2Srv" "ImagePath"
+StrCmp $OldService "" stopped
+    ExecWait '"net.exe" stop Ext2Srv'
+    StrCpy $0 0
+    wait:
+        ; the program can end a little later than the service.
+        IfFileExists "$INSTDIR\Ext2Srv.exe" 0 stopped
+        ClearErrors
+        FileOpen $1 "$INSTDIR\Ext2Srv.exe" a
+        IfErrors 0 closed
+        Sleep 500
+        IntOp $0 $0 + 1
+        IntCmp $0 20 stopped wait stopped
+    closed:
+    FileClose $1
+stopped:
+ClearErrors
 
 SetOutPath $INSTDIR
 
