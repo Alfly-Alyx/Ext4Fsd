@@ -6,7 +6,7 @@ public class Raw : IDisposable {
   [DllImport("kernel32", SetLastError=true)] static extern bool ReadFile(SafeFileHandle h, IntPtr b, int l, out int n, IntPtr o);
   [DllImport("kernel32", SetLastError=true)] static extern bool WriteFile(SafeFileHandle h, IntPtr b, int l, out int n, IntPtr o);
   [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr a, IntPtr s, uint t, uint p);
-  SafeFileHandle h; IntPtr buf = VirtualAlloc(IntPtr.Zero, (IntPtr)(1<<20), 0x3000, 4); public int Error;
+  SafeFileHandle h; IntPtr buf = VirtualAlloc(IntPtr.Zero, (IntPtr)(1<<20), 0x3000, 4); public int Error; public static int Step = 512;
   public Raw(string path, bool write) { h = CreateFileW(path, write ? 0xC0000000u : 0x80000000u, 3, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); if (h.IsInvalid) throw new Win32Exception(); }
   public int Ctl(uint code, byte[] o) { int n; return DeviceIoControl(h, code, IntPtr.Zero, 0, o, o == null ? 0 : o.Length, out n, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error(); }
   public int LockDismount() { int e = 0; for (int i = 0; i < 25; i++) { e = Ctl(0x90018, null); if (e == 0) break; System.Threading.Thread.Sleep(200); } return e != 0 ? e : Ctl(0x90020, null); }
@@ -22,7 +22,7 @@ public class Raw : IDisposable {
       string s = State(o, l, v);
       if (s == "ok" && last == "ok") continue;
       if (s == "ok") { Report(ref start, ref last, o, "ok"); continue; }
-      for (int k = 0; k < l; k += 512) Report(ref start, ref last, o + k, State(o + k, 512, v));
+      for (int k = 0; k < l; k += Step) Report(ref start, ref last, o + k, State(o + k, Step, v));
     }
     Report(ref start, ref last, size, "end");
   }

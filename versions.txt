@@ -1,3 +1,4 @@
 # name  branch  what is built
 pr116   feature/format-ext2-ext3-ext4   sys uext
 bitl    feature/format-bitlocker        sys uext
+defr    feature/defrag                  sys defrag

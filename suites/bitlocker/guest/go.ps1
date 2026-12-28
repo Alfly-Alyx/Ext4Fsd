@@ -15,28 +15,41 @@ public static class Uext4 {
   [DllImport("uext4.dll", SetLastError = true)] static extern bool FormatEx(ref DString v, IntPtr m, IntPtr o, uint t);
   public static int Format(string volume) { DString d = new DString(); d.Text = Marshal.StringToHGlobalUni(volume); return FormatEx(ref d, IntPtr.Zero, IntPtr.Zero, 0) ? 0 : Marshal.GetLastWin32Error(); } }
 '@
-function Zones($n) { $w = New-Object IO.StringWriter; $old = [Console]::Out; [Console]::SetOut($w); $p = Get-Partition -DiskNumber $k.Number -PartitionNumber 1
+function Zones($n) { [Raw]::Step = if ($n -eq 'K4') { 4096 } else { 512 }; $w = New-Object IO.StringWriter; $old = [Console]::Out; [Console]::SetOut($w); $p = Get-Partition -DiskNumber $k.Number -PartitionNumber 1
   try { $d = [Raw]::new("\\.\PhysicalDrive$($k.Number)", $false); $s = $d.Read($p.Offset, 4096); $d.Dispose()
     $v = [Raw]::new('\\.\X:', $true); $v.LockDismount() | Out-Null; $v.Ctl(0x90083, $null) | Out-Null; $v.Scan(0xAA); $v.Scan(0); $len = $v.Length(); $v.Dispose() } finally { [Console]::SetOut($old) }
   Note "$n first sector '$([Text.Encoding]::ASCII.GetString($s, 3, 8))' partition $($p.Size) volume $len, at 160 $([Guid]::new([byte[]]$s[160..175])) at 424 $([Guid]::new([byte[]]$s[424..439]))"
+  $t = if ([Text.Encoding]::ASCII.GetString($s, 3, 8) -eq 'MSWIN4.1') { 440 } else { 176 }; $d = [Raw]::new("\\.\PhysicalDrive$($k.Number)", $false); $f = $d.Read($p.Offset + [BitConverter]::ToInt64($s, $t), 4096); $d.Dispose()
+  Note "$n areas $((0, 8, 16 | % { [BitConverter]::ToInt64($s, $t + $_) }) -join ' '), start of the volume at $([BitConverter]::ToInt64($f, 56)), $([BitConverter]::ToUInt32($f, 28)) sectors"
   $w.ToString() -split "`r`n" | ? { $_ } | % { Note "$n refuses $_" } }
 $list = if (Test-Path C:\t\control.txt) { @(,@('B1', 'NTFS', 'XtsAes128', 'ext4', '/q')) } else {
-  @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B2', 'NTFS', 'Aes256', 'ext2', ''), @('B3', 'NTFS', 'XtsAes256', 'ext3', '/q'), @('B4', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('B5', 'FAT32', 'Aes128', 'ext3', '/q'), @('K4', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('T1', 'FAT32', 'XtsAes128', 'ext4', '/q'), @('T2', 'exFAT', 'Aes128', 'ext4', '/q') }
+  @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B2', 'NTFS', 'Aes256', 'ext2', ''), @('B3', 'NTFS', 'XtsAes256', 'ext3', '/q'), @('B4', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('B5', 'FAT32', 'Aes128', 'ext3', '/q'), @('K4', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('T1', 'FAT32', 'XtsAes128', 'ext4', '/q'), @('T2', 'exFAT', 'Aes128', 'ext4', '/q'), @('G1', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('G2', 'FAT32', 'XtsAes128', 'ext2', ''), @('G3', 'exFAT', 'XtsAes128', 'ext3', '/q') }
+if (Test-Path C:\t\defrag.txt) { $list = @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B3', 'NTFS', 'XtsAes256', 'ext4', '/q') }
 if (Test-Path C:\t\control.txt) { $list = @(,@('B1', 'NTFS', 'XtsAes128', 'ext4', '/q')) }
 foreach ($c in $list) { $n = $c[0]; try { On $n
   Fmt "/fs:$($c[1]) /q /y"; check "$n $($c[1]) first" $rc 0
-  Enable-BitLocker X: -EncryptionMethod $c[2] -PasswordProtector -Password $pw -UsedSpaceOnly -WarningAction SilentlyContinue -EA Stop | Out-Null
+  if ($n -like 'G*') { $w = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption Win32_EncryptableVolume | ? DriveLetter -eq 'X:'
+    Note ('To Go: prepare 0x{0:X8}' -f (Invoke-CimMethod -InputObject $w -MethodName PrepareVolume -Arguments @{ DiscoveryVolumeType = 'FAT32'; ForceEncryptionType = [uint32]0 }).ReturnValue)
+    Note ('To Go: password 0x{0:X8}' -f (Invoke-CimMethod -InputObject $w -MethodName ProtectKeyWithPassphrase -Arguments @{ FriendlyName = 'x'; PassPhrase = 'Test-1234-abcd' }).ReturnValue)
+    Note ('To Go: encrypt 0x{0:X8}' -f (Invoke-CimMethod -InputObject $w -MethodName Encrypt -Arguments @{ EncryptionMethod = [uint32]6; EncryptionFlags = [uint32]1 }).ReturnValue)
+  } else { Enable-BitLocker X: -EncryptionMethod $c[2] -PasswordProtector -Password $pw -UsedSpaceOnly -WarningAction SilentlyContinue -EA Stop | Out-Null }
   foreach ($t in 1..120) { Start-Sleep 1; $v = Get-BitLockerVolume X:; if ($v.VolumeStatus -ne 'EncryptionInProgress') { break } }
   Note "$n $($v.VolumeStatus) $($v.EncryptionMethod) $($v.LockStatus)"
   Zones $n
   Fmt "/fs:$($c[3]) $($c[4]) /y /v:LBL$n"; check "$n format $($c[3]) $($c[4])" $rc 0
   $i = [IO.DriveInfo]::new('X'); check "$n seen by Windows" "$($i.DriveFormat) $($i.VolumeLabel)" "$($c[3].ToUpper()) LBL$n"
   # fill the volume
-  mkdir X:\d | Out-Null; $r = New-Object Random 7; $h = @{}; $k = 0
+  mkdir X:\d | Out-Null; $r = New-Object Random 7; $h = @{}; $cnt = 0
   $b = New-Object byte[] 8000000
-  while ($i.AvailableFreeSpace -gt 9000000 -and $k -lt 1000) { $r.NextBytes($b); $f = "X:\d\f$k"; try { [IO.File]::WriteAllBytes($f, $b) } catch { Note "$n f$k : $($_.Exception.InnerException.Message)"; Remove-Item $f -EA 0; break }; $m = [Security.Cryptography.SHA256]::Create(); $h[$f] = [BitConverter]::ToString($m.ComputeHash($b)).Replace('-', ''); $k++ }
+  while ($i.AvailableFreeSpace -gt 9000000 -and $cnt -lt 1000) { $r.NextBytes($b); $f = "X:\d\f$cnt"; try { [IO.File]::WriteAllBytes($f, $b) } catch { Note "$n f$cnt : $($_.Exception.InnerException.Message)"; Remove-Item $f -EA 0; break }; $m = [Security.Cryptography.SHA256]::Create(); $h[$f] = [BitConverter]::ToString($m.ComputeHash($b)).Replace('-', ''); $cnt++ }
   foreach ($j in 1..100) { $f = "X:\d\s$j"; [IO.File]::WriteAllText($f, "small $j"); $h[$f] = Hash $f }
   Note "$n $($h.Count) files, free $($i.AvailableFreeSpace)"
+  Get-ChildItem 'X:\System Volume Information' -Force -EA 0 | % { Note "$n System Volume Information: $($_.Name)" }
+  if (Test-Path C:\t\defrag.txt) { foreach ($q in 0..($cnt - 1)) { if ($q % 3 -eq 1) { Remove-Item "X:\d\f$q"; $h.Remove("X:\d\f$q") } }
+    # two files that grow in turns
+    $r.NextBytes($b); $a1 = [IO.File]::Create('X:\d\g1'); $a2 = [IO.File]::Create('X:\d\g2'); foreach ($q in 0..399) { $a1.Write($b, $q * 20000, 20000); $a1.Flush($true); $a2.Write($b, $q * 20000, 20000); $a2.Flush($true) }; $a1.Dispose(); $a2.Dispose()
+    foreach ($f in 'X:\d\g1', 'X:\d\g2') { $h[$f] = Hash $f }
+    $o = & C:\t\Ext2Defrag.exe X: /D 2>&1; check "$n Ext2Defrag /D" $LASTEXITCODE 0; $o | Select -Last 12 | % { Note "   | $_" } }
   Relock; Unlock-BitLocker X: -Password $pw -EA Stop | Out-Null; Start-Sleep 2
   check "$n after locking" ([IO.DriveInfo]::new('X').DriveFormat) $c[3].ToUpper()
   $wrong = 0; foreach ($f in $h.Keys) { $g = try { Hash $f } catch { "$_" }; if ($g -ne $h[$f]) { $wrong++ } }

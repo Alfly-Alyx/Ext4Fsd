@@ -26,6 +26,7 @@ foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' }) {
     $null = Set-AuthenticodeSignature "$out\Ext2Fsd.sys" -Certificate $c -HashAlgorithm SHA256; if (!(Get-AuthenticodeSignature "$out\Ext2Fsd.sys").SignerCertificate) { throw 'signature' } }
   if ('srv' -in $what) { Build Ext2Srv\Ext2Srv x64; Copy-Item (Get-ChildItem Ext2Srv -Recurse -Filter Ext2Srv.exe | select -First 1).FullName $out }
   if ('uext' -in $what) { Build Ext2Fmt\uext x64; Copy-Item (Get-ChildItem Ext2Fmt -Recurse -Filter uext.dll | select -First 1).FullName $out }
+  if ('defrag' -in $what) { Build Ext2Defrag\Ext2Defrag x64; Copy-Item Ext2Defrag\Release\x64\Ext2Defrag.exe $out }
   if ('mgr' -in $what) { Build Ext2Mgr\Ext2Mgr x64; Copy-Item Ext2Mgr\Release\x64\Ext2Mgr.exe $out }
   if ('setup' -in $what) {
     foreach ($a in 'x64', 'Win32') { foreach ($x in 'Ext2Srv\Ext2Srv', 'Ext2Fmt\uext', 'Ext2Mgr\Ext2Mgr') { if (Test-Path "$x.vcxproj") { Build $x $a } } }
