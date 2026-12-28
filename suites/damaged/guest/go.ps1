@@ -49,12 +49,14 @@ $ae = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Conditi
 # the texts of all windows except the console of this script, new ones only
 $old = @{}
 function Texts($e, $d) { if ($d -gt 9) { return }; foreach ($c in $e.FindAll('Children', $all)) { $k = $c.Current; if ($k.Name) { "$($k.ControlType.ProgrammaticName -replace 'ControlType.', ''):$($k.Name)" }; Texts $c ($d + 1) } }
-function Windows($t) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { $k = $w.Current; if ($k.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }
+function Windows($t) { try { Windows2 $t } catch { } }
+function Windows2($t) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { $k = $w.Current; if ($k.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }
     $p = (Get-Process -Id $k.ProcessId -EA 0).ProcessName; $x = "[$p $($k.ClassName)] $($k.Name) : $(((Texts $w 0) | select -First 25) -join ' | ')"; if (!$old[$x]) { $old[$x] = 1; Note "WINDOW $t $x" } } }
-function Find-Text($re) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { if ($w.Current.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }; foreach ($c in $w.FindAll('Descendants', $all)) { if ($c.Current.Name -match $re) { return $c } } } }
+function Find-Text($re) { try { Find-Text2 $re } catch { } }
+function Find-Text2($re) { foreach ($w in $ae::RootElement.FindAll('Children', $all)) { if ($w.Current.ClassName -in 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'CASCADIA_HOSTING_WINDOW_CLASS') { continue }; foreach ($c in $w.FindAll('Descendants', $all)) { if ($c.Current.Name -match $re) { return $c } } } }
 Add-Type -Name M -Namespace N -MemberDefinition '[DllImport("user32")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
 # with the mouse, the buttons of the old dialogs can't be invoked
-function Press($re, $try = 1) { for ($i = 0; $i -lt $try; $i++) { $c = Find-Text $re; if ($c) { break }; Start-Sleep -Milliseconds 400 }
+function Press($re, $try = 1) { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0); for ($i = 0; $i -lt $try; $i++) { $c = Find-Text $re; if ($c) { break }; Start-Sleep -Milliseconds 400 }
   if (!$c) { Note "nothing to press for $re"; return $false }
   $r = $c.Current.BoundingRectangle; if ($r.IsEmpty -or $r.Width -lt 1) { Note "$($c.Current.Name) is not visible"; return $false }
   $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); Note "press $($c.Current.Name) at $x,$y"
@@ -69,7 +71,7 @@ function Plug($n) { Note "=== plug $n"; $script:v0 = @(Get-Volume | ? DriveLette
 function Unplug($n) { Get-Process | ? { $_.MainWindowTitle -match 'Properties|Error Checking' } | % { if ($_.ProcessName -ne 'explorer' -and $_.Id -ne $PID) { Stop-Process $_ -EA 0 } }
   (New-Object -ComObject Shell.Application).Windows() | % { try { $_.Quit() } catch { } }; if ($l) { Write-VolumeCache $l -EA 0 }; Start-Sleep 3; Mon "device_del u$n"; Start-Sleep 4 }
 Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("user32")] public static extern bool ShowWindow(System.IntPtr h, int n);'
-[void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 6)
+[void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
 Windows start; $sh = New-Object -ComObject Shell.Application
 if ($mode -eq 'gui') {
 foreach ($n in 'FATBAD2', 'GUIPROP', 'GUI2') { Plug $n; Mon 'sendkey esc'
@@ -87,7 +89,7 @@ if ($mode -eq 'gui2') { foreach ($n in 'FATOK', 'FATBAD', 'GUIOK', 'GUILIVE', 'G
 $h = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'
 foreach ($k in 'UserChosenExecuteHandlers', 'EventHandlersDefaultSelection') { $x = "$h\$k\StorageOnArrival"; New-Item $x -Force | Out-Null; Set-Item $x MSOpenFolder }
 foreach ($n in 'FATOK3', 'FATBAD3', 'GUIOK3', 'GUIBAD3') { Look $n default on } }
-if ($mode -eq 'gui3') {
+if ($mode -eq 'gui3') { [void][N.W]::ShowWindow([N.W]::GetConsoleWindow(), 0)
   Add-Type -Name T -Namespace N -MemberDefinition '[DllImport("user32", CharSet=CharSet.Unicode)] static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string t); [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out int v, int s); [DllImport("user32")] static extern bool IsWindowVisible(System.IntPtr h);
     public static bool Toast() { System.IntPtr h = System.IntPtr.Zero; while ((h = FindWindowEx(System.IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", "New notification")) != System.IntPtr.Zero) { int c = 0; DwmGetWindowAttribute(h, 14, out c, 4); if (c == 0 && IsWindowVisible(h)) return true; } return false; }'
   function Attach($n, $rm) { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
