@@ -1,0 +1,17 @@
+. C:\t\note.ps1; . C:\t\driver.ps1
+trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
+Start-Ext2Fsd; $sha = [Security.Cryptography.SHA256]::Create(); $enc = 'encrypted'
+# the Win32 error of what is done, 0 if it was possible
+function Try-It($b) { try { $null = & $b; 0 } catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; Note "   $($x.Message)"; if (($x.HResult -band 0xffff0000L) -eq 0x80070000L) { $x.HResult -band 0xffff } else { "$($x.GetType().Name) $('{0:x}' -f $x.HResult)" } } }
+foreach ($n in 'CRYPT', 'LIVE') { On $n; $f = try { [IO.DriveInfo]::new('X').DriveFormat } catch { "$_" }; check "$n file system" $f EXT4; if ($f -ne 'EXT4') { cmd /c 'dir X:\ 2>&1' | % { Note "   $_" }; Off; continue }
+  Note "names: $((Get-ChildItem X:\ -Force | % { "$($_.Name) [$($_.Attributes)]" }) -join ', ')"; if ($n -eq 'CRYPT') { check 'files in clair' (@([IO.Directory]::GetFiles('X:\clair')).Count) 30 }
+  $k0 = 0; if (Test-Path X:\sums.txt) { foreach ($x in [IO.File]::ReadAllLines('X:\sums.txt')) { $h, $p = $x -split '  ', 2; $s = [IO.File]::OpenRead('X:\' + $p.Substring(2).Replace('/', '\')); if ([BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '') -ne $h) { $k0++ }; $s.Close() } } else { $k0 = 'no list' }; if ($n -eq 'CRYPT') { check 'normal files that differ' $k0 0 } else { Note "LIVE normal files that differ: $k0" }
+  foreach ($d in 'prive', 'clair\dedans') { check "$n list $d" (Try-It { [IO.Directory]::GetFileSystemEntries("X:\$d") }) 6002; check "$n attributes of $d" ([IO.File]::GetAttributes("X:\$d") -band 16) 16; check "$n read in $d" (Try-It { [IO.File]::ReadAllBytes("X:\$d\secret 1.bin") }) 6002 }
+  cmd /c 'dir X:\prive 2>&1' | % { if ("$_".Trim()) { Note "   dir: $_" } }
+  if ($n -eq 'CRYPT') { check 'read sorti.bin' (Try-It { [IO.File]::ReadAllBytes('X:\sorti.bin') }) 6002; check 'copy sorti.bin' (Try-It { [IO.File]::Copy('X:\sorti.bin', 'C:\t\s.bin') }) 6002; Note 'link lien'; Note "lien: $(Try-It { [IO.File]::ReadAllBytes('X:\lien') })"; check 'link bon-lien' (Try-It { [IO.File]::ReadAllBytes('X:\bon-lien') }) 0
+    Note "map: $(Try-It { $m = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile('X:\sorti.bin', 'Open', $null, 0, 'Read'); $m.CreateViewAccessor(0, 0, 'Read').ReadByte(0) })" }
+  # nothing can be changed (19: write protected)
+  check 'new file' (Try-It { [IO.File]::WriteAllText('X:\x.txt', 'x') }) 19; check 'new file in an encrypted directory' (Try-It { [IO.File]::WriteAllText('X:\prive\x.txt', 'x') }) 6002; check 'new directory' (Try-It { [IO.Directory]::CreateDirectory('X:\x') }) 19
+  foreach ($w in @('delete a file', { [IO.File]::Delete('X:\clair\a1.bin') }), @('delete sorti.bin', { [IO.File]::Delete('X:\sorti.bin') }), @('rename a file', { [IO.File]::Move('X:\clair\a1.bin', 'X:\clair\b.bin') }), @('rename an encrypted directory', { [IO.Directory]::Move('X:\prive', 'X:\prive2') }), @('delete an encrypted directory', { [IO.Directory]::Delete('X:\prive') }), @('write in a file', { $s = [IO.File]::Open('X:\clair\a1.bin', 'Open', 'ReadWrite'); $s.WriteByte(1); $s.Close() }), @('change a time', { [IO.File]::SetLastWriteTime('X:\clair\a1.bin', '2001-01-01') })) { $e = Try-It $w[1]; if ("$e" -eq '0') { Note "FAIL $($w[0]) was possible"; $bad++ } else { Note "OK   $($w[0]) refused: $e" } }
+  check "$n still there" ((Test-Path X:\prive) -and (Test-Path X:\clair\a1.bin)) $true; Off }
+Note "failed: $bad"; Note ' FIN'
