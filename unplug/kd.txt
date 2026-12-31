@@ -1,0 +1,9 @@
+.reload /f Ext2Fsd.sys
+vertarget
+!analyze -v
+!locks
+!stacks 2 Ext2Fsd
+dps @rsp L380
+lm t n u
+!running -it
+q

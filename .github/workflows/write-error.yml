@@ -1,0 +1,47 @@
+name: write-error
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'write-error/**', '.github/workflows/write-error.yml' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy: { matrix: { include: [ { n: fixed, ref: next/119-data-loss }, { n: lazy, ref: test/next } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          git log -1 --oneline
+          msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir up | Out-Null; $s = Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1; Copy-Item $s.FullName up\Ext2Fsd.sys
+          Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | select -First 1 | Copy-Item -Destination up
+          if ('${{ matrix.n }}' -eq 'v071') {
+            Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile s.exe; 7z x -aou -ox071 s.exe | Out-Null; Remove-Item up\*
+            foreach ($f in Get-ChildItem x071 -Recurse -Filter 'Ext2Fsd*.sys') { $b = [IO.File]::ReadAllBytes($f.FullName); if ([BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) -eq 0x8664) { Copy-Item $f.FullName up\Ext2Fsd.sys } }
+            (Get-Item up\Ext2Fsd.sys).VersionInfo | fl FileVersion
+          }
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
+          [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
+          if ('${{ matrix.n }}' -ne 'v071') { Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage }
+          if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }; dir up
+      - uses: actions/upload-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: up, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy: { fail-fast: false, matrix: { n: [ fixed, lazy ], rep: [ dm ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: write-error/sys }
+      - run: sudo -E bash run.sh ${{ matrix.n }} ${{ matrix.rep }}
+        working-directory: write-error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "result-${{ matrix.n }}-${{ matrix.rep }}", path: write-error/out, retention-days: 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "dump-${{ matrix.n }}-${{ matrix.rep }}", path: write-error/dump, if-no-files-found: ignore, compression-level: 0, retention-days: 1 }

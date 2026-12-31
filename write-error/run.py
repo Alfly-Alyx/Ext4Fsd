@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""run.py NAME : tests one build of the driver in the VM, with real unplugs of an emulated USB key."""
+import base64, hashlib, json, lzma, os, queue, re, shutil, socket, struct, subprocess, sys, threading, time
+W, OUT, NAME = '/mnt/w', 'out', sys.argv[1]
+VAR = sys.argv[2] if len(sys.argv) > 2 else ''
+T0 = time.time(); results = []; resets = 0
+
+def say(*a):
+    l = '%7.1f ' % (time.time() - T0) + ' '.join(str(x) for x in a); print(l, flush=True); open(OUT + '/log.txt', 'a').write(l + '\n')
+def sh(*c): return subprocess.run(c, capture_output=True, text=True, errors='replace')
+class Hang(Exception): pass
+
+# ---- disks: MBR, one partition at 1 MiB, some sectors refuse to be written
+import numpy as np
+MB = 1 << 20; SIZE = 256; FILE = 15 * MB
+def data(seed, n): i = np.arange(n, dtype=np.int64); return ((i * 31 + seed * 7 + (i >> 8) * 13 + (i >> 16)) & 255).astype(np.uint8).tobytes()
+def disk(serial, kind, zones, sig):
+    f = '%s/%s.raw' % (W, serial); p = W + '/fs'; typ = 7  # diskpart gives no letter to 0x83
+    if os.path.exists(p): os.remove(p)
+    with open(p, 'wb') as g: g.truncate(SIZE * MB)
+    c = ['mkntfs', '-F', '-Q', '-q', '-p', '2048', '-H', '255', '-S', '63', p] if kind == 'ntfs' else ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-O', '^metadata_csum_seed,^orphan_file' + (',^has_journal' if kind == 'ext4-nojournal' else ''), p]
+    r = sh(*c); assert r.returncode == 0, r.stderr
+    b = bytearray(512); b[440:444] = struct.pack('<I', 0x5E580000 + sig); b[446:462] = struct.pack('<B3sB3sII', 0, b'\x20\x21\x00', typ, b'\xfe\xff\xff', 2048, SIZE * 2048); b[510:] = b'\x55\xaa'
+    with open(f, 'wb') as g: g.write(b); g.seek(MB); g.write(open(p, 'rb').read()); g.truncate((SIZE + 4) * MB)
+    if zones == 'meta': zones = [(16384 + 64 * 1024, 65536)] if kind == 'ntfs' else [(4096 * inode_block(p), 4096)]
+    with open('%s/%s.conf' % (W, serial), 'w') as g:
+        for off, n in zones:
+            for q in range((MB + off) // 512, (MB + off + n) // 512, 8): g.write('[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "%d"\nonce = "off"\n\n' % q)
+    if VAR == 'dm': dm(serial, f, zones)
+    say('disk', serial, kind, 'refused zones (KiB in the partition):', ' '.join('%d+%d' % (a // 1024, n // 1024) for a, n in zones))
+TABLE = {}
+def dm(serial, f, zones):
+    """The kernel of the host refuses the writes, once arm() was called: Windows mounts some disks at the first start already."""
+    lo = sh('losetup', '-f', '--show', f).stdout.strip(); t = []; pos = 0; size = os.path.getsize(f) // 512
+    for off, n in zones:
+        a = (MB + off) // 512; t += ['%d %d linear %s %d' % (pos, a - pos, lo, pos), '%d %d flakey %s %d 0 1 1 error_writes' % (a, n // 512, lo, a)]; pos = a + n // 512
+    t.append('%d %d linear %s %d' % (pos, size - pos, lo, pos)); TABLE[serial] = ('0 %d linear %s 0\n' % (size, lo), '\n'.join(t) + '\n')
+    r = subprocess.run(['dmsetup', 'create', serial], input=TABLE[serial][0], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+def arm(serial, on=1):
+    for c in (['suspend', '--noflush', '--nolockfs', serial], ['load', serial], ['resume', serial]):
+        r = subprocess.run(['dmsetup'] + c, input=TABLE[serial][on] if c[0] == 'load' else '', capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    say('refuse' if on else 'accept', serial)
+def inode_block(p): return int(re.search(r'located at block (\d+)', sh('debugfs', '-R', 'imap <12>', p).stdout)[1])
+DATA = [(m * MB, 65536) for m in range(46, 250, 8) if not 124 <= m <= 132]
+def check(serial, kind, files):
+    """What is really on the disk, read by Linux after the volume was dismounted."""
+    p = W + '/fs'
+    with open('%s/%s.raw' % (W, serial), 'rb') as a, open(p, 'wb') as b: a.seek(MB); b.write(a.read(SIZE * MB))
+    res = []; r = sh('ntfsfix', '-n', p) if kind == 'ntfs' else sh('e2fsck', '-fn', p); res.append('%s=%d' % ('ntfsfix' if kind == 'ntfs' else 'e2fsck', r.returncode))
+    for path, seed, n in files:
+        x = W + '/x'; open(x, 'wb').close()
+        if kind == 'ntfs': subprocess.run(['ntfscat', p, path], stdout=open(x, 'wb'), stderr=subprocess.DEVNULL)
+        else: sh('debugfs', '-R', 'dump /%s %s' % (path, x), p)
+        got = np.fromfile(x, np.uint8); want = np.frombuffer(data(seed, n), np.uint8)
+        if len(got) != n: res.append('%s:%s' % (path, 'absent' if not len(got) else 'size %d instead of %d' % (len(got), n))); continue
+        k = np.unique(np.nonzero(got != want)[0] // 4096); res.append('%s:%s' % (path, 'intact' if not len(k) else 'DAMAGED %d KiB' % (4 * len(k))))
+    rec('on the disk %s' % serial, ', '.join(res))
+def rec(what, value): say('##', what, ':', value); results.append((what, value))
+
+# ---- virtual machine
+def mon(cmd):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(W + '/mon'); o = b''
+    try:
+        while not o.endswith(b'(qemu) '): o += s.recv(4096)
+        s.sendall(cmd.encode() + b'\n'); o = b''
+        while not o.endswith(b'(qemu) '): o += s.recv(4096)
+    except socket.timeout: pass
+    s.close(); t = o.decode(errors='replace').split('\n', 1)[-1].replace('(qemu) ', '').strip()
+    if t and not cmd.startswith('info'): say('monitor', cmd, '->', t)
+    return t
+def screen(tag): mon('screendump %s/s.ppm' % W); time.sleep(1); sh('convert', W + '/s.ppm', '-resize', '60%', '%s/screen-%s.png' % (OUT, tag))
+replies = {}; hello = queue.Queue(); cv = threading.Condition(); ser = None; num = 0
+def reader():
+    b = b''
+    while True:
+        try: d = ser.recv(4096)
+        except OSError: return
+        if not d: return
+        b += d
+        while b'\n' in b:
+            l, b = b.split(b'\n', 1); l = l.decode(errors='replace').strip(); i = l.find('HELLO')
+            if i >= 0: say(l[i:]); hello.put(l)
+            m = re.search(r'R\|(\d+)\|(.*)', l)
+            if m:
+                with cv: replies[int(m[1])] = m[2]; cv.notify_all()
+def start(*c):
+    global num; num += 1; ser.sendall(('%d|' % num + '|'.join(str(x) for x in c) + '\n').encode()); return num
+def wait(n, sec, what):
+    with cv:
+        if not cv.wait_for(lambda: n in replies, sec): raise Hang('%s: no answer after %d s' % (what, sec))
+        return replies.pop(n)
+def do(*c, t=60, quiet=False):
+    what = ' '.join(str(x) for x in c)[:80]; t1 = time.time(); r = wait(start(*c), t, what)
+    if not quiet: say(what, '->', r, '(%.1f s)' % (time.time() - t1))
+    return r
+def ps(script, t=90): return do('ps', base64.b64encode(("$ProgressPreference='SilentlyContinue';" + script).encode('utf-16le')).decode(), t=t, quiet=True)
+def recover(tag):
+    """After a hang: keep the screen, force a memory dump, then start Windows again."""
+    global resets; resets += 1; screen(tag + '-hang'); mon('nmi'); last = None; same = 0
+    for i in range(40):
+        time.sleep(10); mon('screendump %s/s.ppm' % W); time.sleep(1); h = hashlib.md5(open(W + '/s.ppm', 'rb').read()).hexdigest(); same = same + 1 if h == last else 0; last = h
+        if same >= 5: break
+    screen(tag + '-after-nmi'); 
+    while not hello.empty(): hello.get()
+    for k in list(plugged): mon('device_del ' + k); plugged.discard(k)
+    if resets > 5: raise SystemExit('too many hangs')
+    mon('system_reset'); hello.get(timeout=900); time.sleep(5)
+plugged = set(); nplug = 0
+def plug(serial, letter):
+    global nplug; nplug += 1; k = 'u%d' % nplug
+    mon('drive_add 0 if=none,id=d%s,format=raw,file=%s/%s.raw,cache=writeback' % (k, W, serial)); mon('device_add usb-storage,bus=xhci.0,id=%s,drive=d%s,serial=%s,removable=on' % (k, k, serial)); plugged.add(k)
+    attach(serial, letter); return k
+def pull(k): mon('device_del ' + k); plugged.discard(k); say('PULLED', k)
+def attach(serial, letter):
+    o = ps("""$ErrorActionPreference='SilentlyContinue'; foreach($i in 1..30){ $d = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq '%s' }; if ($d) { break }; Start-Sleep 1 }
+if (!$d) { 'no disk: ' + ((Get-Disk | %% { "$($_.Number)/$($_.SerialNumber)/$($_.BusType)" }) -join ' '); exit }
+if ($d.IsOffline) { Set-Disk $d.Number -IsOffline $false }; if ($d.IsReadOnly) { Set-Disk $d.Number -IsReadOnly $false }; Start-Sleep 1
+"select disk $($d.Number)", 'select partition 1', 'remove all noerr', 'assign letter=%s' | Set-Content C:\\t\\dp-%s.txt; $o = diskpart /s C:\\t\\dp-%s.txt | Select -Last 2
+"disk=$($d.Number) bus=$($d.BusType) $($o -join ' ')" """ % (serial, letter, letter, letter), 400)
+    say('attach', serial, o); m = re.search(r'disk=(\d+)', o)
+    if not m: raise Exception('attach %s: %s' % (serial, o))
+    f = do('format', letter, t=60)
+    if not f.upper().startswith(('EXT', 'NTFS')): raise Exception('attach %s: file system %s' % (serial, f))
+    return m[1]
+def scenario(name, f, *a):
+    say('=====', name)
+    try: f(*a); rec(name, 'finished')
+    except Hang as e: rec(name, 'HANG ' + str(e)); recover(re.sub(r'\W+', '-', name))
+    except Exception as e: rec(name, 'STOPPED %s: %s' % (type(e).__name__, e))
+def events(tag):
+    """Everything Windows told since the last call: event log (26 = message on the screen), and what is on the screen now."""
+    o = ps("""$f = 'C:\\t\\since.txt'; $t = if (Test-Path $f) { [datetime](Get-Content $f) } else { (Get-Date).AddMinutes(-2) }; (Get-Date).ToString('o') | Set-Content $f
+Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $t } -EA SilentlyContinue | ? { $_.Level -le 3 -or $_.Id -in 26, 50, 98 } | ? { $_.ProviderName -notmatch 'DistributedCOM|Service Control|Time-Service|DNS|Dhcp|Kernel-Boot' } | Group { "$($_.ProviderName) $($_.Id): " + ("$($_.Message)" -replace '\\s+', ' ' -replace '(LBA|address|block) 0x\\w+', '$1 ..') } | % { "[$($_.Count)x $($_.Name)]" }""", 120)
+    rec('events ' + tag, o or 'NONE'); screen(re.sub(r'\W+', '-', tag))
+def state(l): rec('dirty ' + l, ps('fsutil dirty query %s: ; "mounted: " + (Test-Path %s:\\)' % (l, l)))
+def end(serial, l, kind, files): state(l); rec('dismount ' + serial, do('dismount', l, t=900)); time.sleep(2); events(serial + ' end'); check(serial, kind, files)
+def copies(serial, l, kind):
+    attach(serial, l); events(serial + ' before'); arm(serial); rec('copy ' + serial, do('copy', l, 13, FILE, t=900)); time.sleep(45); events(serial + ' after the copies'); time.sleep(120); events(serial + ' two minutes later'); end(serial, l, kind, [('c%d' % i, i, FILE) for i in range(1, 14)])
+def calls(serial, l, kind):
+    attach(serial, l); events(serial + ' before'); arm(serial); fs = []
+    for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
+    end(serial, l, kind, fs)
+def meta(serial, l, kind):
+    attach(serial, l); events(serial + ' before'); arm(serial); fs = []
+    for i in range(1, 25): fs.append(('m%d' % i, i, 50000)); r = do('raw', '%s:\\m%d' % (l, i), i, 50000, 'close' if i % 2 else 'flush', t=600); i > 4 and i < 23 or rec('metadata %s file %d' % (serial, i), r)
+    time.sleep(45); events(serial + ' metadata'); rec('volume flush ' + serial, do('volflush', l, t=600)); end(serial, l, kind, fs)
+
+THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
+LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W')]
+for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
+c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
+     '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
+if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
+def back(x): return '/dev/mapper/' + x if VAR == 'dm' else '%s/%s.raw' % (W, x) if VAR == 'plain' else 'blkdebug:%s/%s.conf:%s/%s.raw' % (W, x, W, x)
+for i, x in enumerate(LIST): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s,cache=%s,werror=report,rerror=report' % (i, back(x[0]), 'none' if VAR == 'dm' else 'writeback'), '-device', 'ide-hd,bus=ahci%d.%d,drive=s%d,serial=%s' % (i // 6, i % 6, i, x[0])]
+q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
+ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(target=reader, daemon=True).start()
+code = 0
+try:
+    for i in range(80):
+        try: hello.get(timeout=30); break
+        except queue.Empty: i % 4 or screen('boot-%02d' % i)
+    else: raise SystemExit('Windows did not start')
+    time.sleep(10); do('ping')
+    if os.environ.get('PROBE'):
+        for x in ('Get-Date', '(Get-PhysicalDisk | Out-String)', '(Get-Disk | Out-String)', "'list disk' | Set-Content C:\\t\\l.txt; (diskpart /s C:\\t\\l.txt | Out-String)", "Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2, 3 } | Group ProviderName, Id | % { \"$($_.Count) $($_.Name) $($_.Group[0].Message)\" }"):
+            t = time.time()
+            try: r = ps(x, 400)
+            except Hang as e: r = 'HANG'
+            rec('probe %.0f s: %s' % (time.time() - t, x[:40]), re.sub(r'\s+', ' ', r))
+        screen('probe'); LIST = LIST[:1]
+    for s, k, z, f, l in LIST: scenario('%s on %s' % (f.__name__, s), f, s, l, k); arm(s, 0)
+except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
+screen('end')
+try: ps('Stop-Computer -Force', 20)
+except Exception: pass
+try: q.wait(90)
+except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
+json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)

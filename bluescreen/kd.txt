@@ -1,0 +1,12 @@
+.reload /f Ext2Fsd.sys
+.echo ==LOCKS
+!locks
+.echo ==STACKS
+!stacks 2 Ext2Fsd
+.echo ==MOUNT
+!stacks 2 IopMountVolume
+.echo ==PNP
+!stacks 2 PnpDeviceEventWorker
+.echo ==VCB
+dt Ext2Fsd!_EXT2_VCB Flags ReferenceCount MainResource
+q

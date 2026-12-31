@@ -1,0 +1,78 @@
+name: defrag
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'defrag/**', '.github/workflows/defrag.yml' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: feature/trim-defrag }
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - shell: powershell
+        run: Add-Type -Path ci\defrag\guest\agent.cs -ReferencedAssemblies System.dll, System.Core.dll; [Agent].FullName
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          git log -1 --oneline; $bad = 0
+          foreach ($c in 'Release', 'Debug') {
+            msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=$c /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m /nologo; if ($LASTEXITCODE) { $bad++; "FAILED driver $c" }
+            msbuild Ext2Defrag\Ext2Defrag.vcxproj /p:Configuration=$c /p:Platform=x64 "/p:SolutionDir=$pwd\" /v:m /nologo; if ($LASTEXITCODE) { $bad++; "FAILED tool $c" } }
+          foreach ($x in @('Ext2Defrag','Win32'), @('Ext2Defrag','ARM64'), @('Ext2Mgr','x64')) {
+            msbuild "$($x[0])\$($x[0]).vcxproj" /p:Configuration=Release "/p:Platform=$($x[1])" "/p:SolutionDir=$pwd\" /v:m /nologo; if ($LASTEXITCODE) { $bad++; "FAILED $x" } }
+          if ($bad) { exit 1 }
+          mkdir up | Out-Null; Copy-Item (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | ? FullName -match 'Release' | select -First 1).FullName up\Ext2Fsd.sys
+          Copy-Item Ext2Defrag\Release\x64\Ext2Defrag.exe up
+          git clone -q --depth 1 https://github.com/Alfly-Alyx/VolFormat vf; git -C vf log -1 --format=%h
+          $v = (Get-ChildItem vf -Recurse -Filter defrag.vcxproj | select -First 1).FullName; $v; msbuild $v "/p:SolutionDir=$pwd\vf\" /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          Copy-Item (Get-ChildItem vf -Recurse -Filter defrag.com | select -First 1).FullName up\volformat.com
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
+          [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
+          Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage
+          if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }; dir up
+      - shell: pwsh
+        run: Copy-Item (Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | ? FullName -match 'Release' | select -First 1).FullName up; dir up
+      - uses: actions/upload-artifact@v4
+        with: { name: sys, path: up, retention-days: 1 }
+  alone:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { b: [ next/118-file-data ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.b }}" }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          git log -1 --oneline; $bad = 0
+          foreach ($c in 'Release', 'Debug') { msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=$c /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m /nologo; if ($LASTEXITCODE) { $bad++; "FAILED driver $c" } }
+          exit $bad
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { n: [ hdd, busy, task, task2 ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sys, path: defrag/sys }
+      - run: sudo -E bash run.sh ${{ matrix.n }}
+        working-directory: defrag
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "dump-${{ matrix.n }}", path: defrag/dump, retention-days: 1, if-no-files-found: ignore }
+  kd:
+    needs: vm
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: d }
+      - shell: pwsh
+        run: |
+          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'; Test-Path $kd; $y = "$pwd\d\sys;srv*C:\sym*https://msdl.microsoft.com/download/symbols"; $n = 0
+          foreach ($z in Get-ChildItem d -Recurse -Filter MEMORY.DMP.zst) { if ($n++ -ge 3) { break }; $m = "$($z.DirectoryName)\MEMORY.DMP"; zstd -q -d $z.FullName -o $m; "##### $($z.Directory.Name)"
+            & $kd -z $m -y $y -i "$pwd\d\sys" -cf defrag\kd.txt | Select -First 2500; Remove-Item $m }

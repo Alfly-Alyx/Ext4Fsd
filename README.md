@@ -2,8 +2,15 @@
 
 One directory for each test, with its workflow in `.github/workflows`. A push only
 starts the tests whose directory or workflow has changed. Take the last version of
-this branch before you push, and only change the directory of your test.
+this branch before you push, and only change the directory of your test. Put
+`[skip ci]` in the message of a commit that must not start anything.
 
 | Directory | Test |
 |---|---|
 | `build` | compiles the branches of `build/refs.txt`, nothing is kept |
+| `bluescreen` | disks set online, formatted again and removed, blue screens of issues 97 and 107 |
+| `defrag` | Ext2Defrag, the automatic task, cuts while files are moved |
+| `journal` | journal of ext3 and ext4, cuts, USB key that is reset |
+| `unplug` | USB key removed after it was dismounted, compared with NTFS |
+| `write-error` | disk that refuses to write |
+| `symlink` | symbolic links, junctions, hard links |

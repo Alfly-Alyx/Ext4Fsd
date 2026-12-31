@@ -1,0 +1,38 @@
+name: symlink
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'symlink/**', '.github/workflows/symlink.yml' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { include: [ { n: allprs, ref: f42c5d894b46b2e10d63ed0c45a672d1f4ed55ae }, { n: longfix, ref: feature/names-and-links } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          git log -1 --oneline
+          msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir up | Out-Null; $s = Get-ChildItem Ext4Fsd -Recurse -Filter *.sys | select -First 1; Copy-Item $s.FullName up\Ext2Fsd.sys
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
+          [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
+          Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage
+          if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: up, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { n: [ allprs, longfix ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: symlink/sys }
+      - run: sudo -E bash run.sh ${{ matrix.n }}
+        working-directory: symlink
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "result-${{ matrix.n }}", path: symlink/out }

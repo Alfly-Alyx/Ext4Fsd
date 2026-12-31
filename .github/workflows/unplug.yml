@@ -1,0 +1,51 @@
+name: unplug
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'unplug/**', '.github/workflows/unplug.yml' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { include: [ { n: master, b: master }, { n: all, b: feature/trim-defrag } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.b }}" }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          git log -1 --oneline; msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
+          mkdir up | Out-Null; Copy-Item (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | ? FullName -match 'Release' | select -First 1).FullName up\Ext2Fsd.sys
+          Copy-Item (Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | ? FullName -match 'Release' | select -First 1).FullName up
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
+          [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
+          Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage
+          if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }; dir up
+      - uses: actions/upload-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: up, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy: { fail-fast: false, matrix: { n: [ all, master, ntfs ], i: [ 1, 2 ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "sys-${{ matrix.n == 'master' && 'master' || 'all' }}", path: unplug/sys }
+      - run: sudo -E bash run.sh ${{ matrix.n }}
+        working-directory: unplug
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "dump-${{ matrix.n }}-${{ matrix.i }}", path: unplug/dump, retention-days: 1, if-no-files-found: ignore }
+  kd:
+    needs: vm
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: d }
+      - shell: pwsh
+        run: |
+          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'; Test-Path $kd; $y = "$pwd\d\sys-all;$pwd\d\sys-master;srv*C:\sym*https://msdl.microsoft.com/download/symbols"; $n = 0
+          foreach ($z in Get-ChildItem d -Recurse -Filter MEMORY.DMP.zst) { if ($n++ -ge 3) { break }; $m = "$($z.DirectoryName)\MEMORY.DMP"; zstd -q -d $z.FullName -o $m; "##### $($z.Directory.Name)"
+            & $kd -z $m -y $y -i "$pwd\d\sys-all" -cf unplug\kd.txt | Select -First 2500; Remove-Item $m }
