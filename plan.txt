@@ -41,3 +41,22 @@ v1 n114-vpb vpb n114
 v1 next-vpb vpb next
 v2 n114-vpb vpb n114
 v2 next-vpb vpb next
+p1 all-repair repair all
+p1 all-repair-limited repair all limited
+p1 all-ext234 ext234 all
+p1 all-dataloss dataloss all
+p1 all-journaling journal all
+p1 all-churn churn all
+p1 all-trim trim all
+p2 all-letters letters all new
+p2 all-ext2mgr ext2mgr all new
+p2 all-links links all all
+p2 all-copy copy all
+p2 all-bluescreen bluescreen all
+p2 all-automount automount all
+p2 all-internal internal all loop
+p2 all-format format all
+p2 all-damaged damaged all
+p2 all-damaged-use damaged all gui5
+p2 all-raid raid all
+p2 all-fskey fskey all
