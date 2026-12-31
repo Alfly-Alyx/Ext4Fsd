@@ -708,6 +708,7 @@ Ext2WriteSync(
 )
 {
     PIRP            Irp;
+    BOOLEAN         Again = FALSE;
     KEVENT          Event;
     IO_STATUS_BLOCK IoStatus;
     LARGE_INTEGER   ByteOffset;
@@ -716,6 +717,8 @@ Ext2WriteSync(
     ASSERT(Vcb->TargetDeviceObject != NULL);
     ASSERT((Offset & (SECTOR_SIZE - 1)) == 0);
     ASSERT((Length & (SECTOR_SIZE - 1)) == 0);
+
+again:
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     ByteOffset.QuadPart = (LONGLONG)Offset;
@@ -731,10 +734,21 @@ Ext2WriteSync(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    /* the volume isn't verified yet, but it's known to be the same */
+    if (Again) {
+        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
+    }
+
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
+    }
+
+    /* A commit must not fail because the device was only reset */
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+        Again = TRUE;
+        goto again;
     }
 
     return Status;
@@ -745,9 +759,12 @@ NTSTATUS
 Ext2FlushDisk(IN PEXT2_VCB Vcb)
 {
     PIRP            Irp;
+    BOOLEAN         Again = FALSE;
     KEVENT          Event;
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS        Status;
+
+again:
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
 
@@ -762,10 +779,19 @@ Ext2FlushDisk(IN PEXT2_VCB Vcb)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    if (Again) {
+        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
+    }
+
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
+    }
+
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+        Again = TRUE;
+        goto again;
     }
 
     /* the device has no cache to flush */
