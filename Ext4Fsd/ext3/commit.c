@@ -195,6 +195,24 @@ Ext2JournalReadCache(
     return Status;
 }
 
+/* Write metadata, or the journal. Ext2FlushDisk sets WriteFailed too. */
+static NTSTATUS
+Ext2JournalWrite(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Offset,
+    IN ULONG        Length,
+    IN PVOID        Buffer
+)
+{
+    NTSTATUS        Status = Ext2WriteSync(Vcb, Offset, Length, Buffer);
+
+    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
+        InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
+    }
+
+    return Status;
+}
+
 /* Write blocks of the journal file, that must be contiguous in the file */
 static NTSTATUS
 Ext2JournalWriteLog(
@@ -218,10 +236,10 @@ Ext2JournalWriteLog(
         Skip = LogBlock - Journal->Runs[i].LogBlock;
         Count = min(Number, Journal->Runs[i].Count - Skip);
 
-        Status = Ext2WriteSync(Vcb,
-                               (Journal->Runs[i].DiskBlock + Skip) << BLOCK_BITS,
-                               Count << BLOCK_BITS,
-                               Buffer);
+        Status = Ext2JournalWrite(Vcb,
+                                  (Journal->Runs[i].DiskBlock + Skip) << BLOCK_BITS,
+                                  Count << BLOCK_BITS,
+                                  Buffer);
         if (!NT_SUCCESS(Status)) {
             break;
         }
@@ -439,7 +457,7 @@ Ext2JournalWriteSuper(
                                                   s_checksum)));
     }
 
-    Status = Ext2WriteSync(Vcb, Start, Length, Journal->Buffer);
+    Status = Ext2JournalWrite(Vcb, Start, Length, Journal->Buffer);
     if (NT_SUCCESS(Status)) {
         RtlCopyMemory(Journal->Super, es, sizeof(*es));
     }
@@ -482,8 +500,8 @@ Ext2JournalWriteHome(
             Count = (ULONG)min(Cursor.End - Cursor.Block, BufferBlocks);
             Status = Ext2JournalReadCache(Vcb, Cursor.Block, Count, Buffer);
             if (NT_SUCCESS(Status)) {
-                Status = Ext2WriteSync(Vcb, Cursor.Block << BLOCK_BITS,
-                                       Count << BLOCK_BITS, Buffer);
+                Status = Ext2JournalWrite(Vcb, Cursor.Block << BLOCK_BITS,
+                                          Count << BLOCK_BITS, Buffer);
             }
             if (!NT_SUCCESS(Status)) {
                 break;
