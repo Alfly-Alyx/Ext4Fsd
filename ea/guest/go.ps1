@@ -30,12 +30,12 @@ foreach ($vol in $letter.Keys) { $d = "$($letter[$vol]):\ea"; New-Item $d -ItemT
   $f = "$d\size"; Step 'long value' ([E]::Set($f, 'L', 'l' * 800, 'S', 's')) $f; Step 'other changed' ([E]::Set($f, 'S', 't')) $f; Step 'long value removed' ([E]::Set($f, 'L', '')) $f
   Step 'too long for ext' ([E]::Set($f, 'H', 'h' * 5000)) $f
   $f = "$d\case"; Step 'small letters' ([E]::Set($f, 'mixed', '1')) $f; Step 'capital letters' ([E]::Set($f, 'MIXED', '2')) $f
-  $f = "$d\over"; Step 'create with' ([E]::Create($f, 'A', '1', 'B', '2')) $f; Step 'overwrite with' ([E]::Create($f, 'C', '3')) $f; Step 'overwrite without' ([E]::Create($f)) $f }
+  $f = "$d\over"; Step 'create with' ([E]::Create($f, 'A', '1', 'B', '2')) $f; Step 'overwrite with' ([E]::Create($f, 'C', '3')) $f; if ($vol -eq 'NTF') { [E]::Create("$d\two", 'A', '1', 'B', '2') | Out-Null }; Step 'overwrite without' ([E]::Create($f)) $f }
 foreach ($w in $steps) { foreach ($v in 'EA4', 'EA3') { $a = $res["$v $w"]; $b = $res["NTF $w"]; if ($a -eq $b) { Note "SAME $v $w" } else { Note "DIFFERENT $v $w : $a   NTFS: $b" } } }
 # files with attributes of Linux
 foreach ($v in 'EA4', 'EA3') { $d = "$($letter[$v]):\linux"; foreach ($n in 'plain', 'long', 'share1', 'acl') { Note "$v $n before: $([E]::List("$d\$n"))"; Note "  set $([E]::Set("$d\$n", 'win', 'w1'))  again $([E]::Set("$d\$n", 'win', 'w2'))"; Note "  after: $([E]::List("$d\$n"))" }
   Note "$v over: $([E]::Create("$d\over", 'win', 'w3')) $([E]::List("$d\over"))" }
 # copies with their attributes, from NTFS and back
-foreach ($v in 'EA4', 'EA3') { $x = "$($letter[$v]):"; Copy-Item R:\ea\over "$x\ea\copied"; Note "copied to ${v}: $([E]::List("$x\ea\copied"))"; Copy-Item "$x\linux\plain" "R:\ea\from$v"; Note "copied from ${v}: $([E]::List("R:\ea\from$v"))" }
+foreach ($v in 'EA4', 'EA3') { $x = "$($letter[$v]):"; Copy-Item R:\ea\two "$x\ea\copied"; Note "copied to ${v}: $([E]::List("$x\ea\copied"))"; Copy-Item "$x\linux\plain" "R:\ea\from$v"; Note "copied from ${v}: $([E]::List("R:\ea\from$v"))" }
 foreach ($s in $letter.Keys) { Write-VolumeCache $letter[$s] -EA 0; $p = Start-Process powershell "-c Set-Disk $($num[$s]) -IsOffline `$true" -PassThru; if (!$p.WaitForExit(60000)) { Note "TIMEOUT offline $s" } }
 Note 'FIN'

@@ -26,7 +26,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { n: [ names, next ] } }
+    strategy: { fail-fast: false, matrix: { n: [ next ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

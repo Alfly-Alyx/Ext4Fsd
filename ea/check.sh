@@ -9,4 +9,5 @@ ck "long user.long" "$(g linux/long user.long)" $L; for f in acl over; do ck "$f
 ck "over trusted" "$(g linux/over trusted.t)" "t over"; ck "over user.win" "$(g linux/over user.win)" w3; ck "over user.lin gone" "$(getfattr -d x/linux/over 2>/dev/null | grep -c user.lin)" 0
 for f in share1 share2; do ck "$f trusted" "$(g linux/$f trusted.t)" same; ck "$f long" "$(g linux/$f user.long)" $S; done; ck "share1 win" "$(g linux/share1 user.win)" w2; ck "share2 has no win" "$(getfattr -d x/linux/share2 2>/dev/null | grep -c user.win)" 0
 ck "one" "$(getfattr -d x/ea/one 2>/dev/null | grep -c '^user')" 1; ck "one E" "$(g ea/one user.E)" 7; ck "many" "$(g ea/many user.N1)" "$(printf 'a%.0s' $(seq 1 20))"
+ck "name in another case" "$(g ea/case user.mixed) $(getfattr -d x/ea/case 2>/dev/null | grep -c "^user")" "2 1"
 getfattr -d -m - x/ea/* x/linux/* 2>&1 | cut -c1-120; umount x
