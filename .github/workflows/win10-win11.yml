@@ -29,7 +29,7 @@ jobs:
         with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
-        env: { ONLY: "next vlog" }   # versions of versions.txt to build, all of them if empty
+        env: { ONLY: "next study vlog" }   # versions of versions.txt to build, all of them if empty
         run: ./build.ps1; Copy-Item e2fsck\x64\*.exe pkg
       - uses: actions/cache/save@v4
         with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }

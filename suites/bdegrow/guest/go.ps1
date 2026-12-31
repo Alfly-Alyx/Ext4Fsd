@@ -25,6 +25,11 @@ public static class Rw { [DllImport("kernel32", SetLastError = true, CharSet = C
     for (i = 0; i < 25 && !ok; i++) { ok = DeviceIoControl(h, 0x90018, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero); if (!ok) System.Threading.Thread.Sleep(200); } if (!ok) return E("lock");
     DeviceIoControl(h, 0x90083, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero); Marshal.Copy(Pattern(), 0, buf, M);
     for (i = 0; i < mb; i++) { SetFilePointerEx(h, off + (long)i * M, IntPtr.Zero, 0); if (!WriteFile(h, buf, M, out r, IntPtr.Zero)) return E("write at " + (off + (long)i * M)); } return "ok"; } }
+  // change the size of the partition while the volume is locked and dismounted
+  public static string Grow(string n, long bytes) { using (var h = CreateFileW(n, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (h.IsInvalid) return E("open"); int r, i; bool ok = false;
+    for (i = 0; i < 25 && !ok; i++) { ok = DeviceIoControl(h, 0x90018, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero); if (!ok) System.Threading.Thread.Sleep(200); } if (!ok) return E("lock");
+    if (!DeviceIoControl(h, 0x90020, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero)) return E("dismount");
+    IntPtr b = Marshal.AllocHGlobal(16); Marshal.WriteInt64(b, 0, 1); Marshal.WriteInt64(b, 8, bytes); return DeviceIoControl(h, 0x7C0D0, b, 16, IntPtr.Zero, 0, out r, IntPtr.Zero) ? "ok, locked" : E("grow"); } }
   // pages of 4 KB with the pattern
   public static string Count(string n, long off, int mb) { using (var h = CreateFileW(n, 0x80000000, 3, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero)) { if (h.IsInvalid) return E("open"); int r, c = 0, z = 0; byte[] b = new byte[M];
     for (int i = 0; i < mb; i++) { SetFilePointerEx(h, off + (long)i * M, IntPtr.Zero, 0); if (!ReadFile(h, buf, M, out r, IntPtr.Zero)) return E("read"); Marshal.Copy(buf, b, 0, r); for (int k = 0; k < r; k += 4096) { if (Encoding.ASCII.GetString(b, k, 9) == "THIS PAGE") c++; if (BitConverter.ToInt64(b, k) == 0 && BitConverter.ToInt64(b, k + 2048) == 0) z++; } } return c + " pages in clear, " + z + " with zeros, of " + mb * 256; } }
@@ -63,14 +68,20 @@ Dp 'N1 shrink' 'shrink desired=150 minimum=100'; Req 'N1 shrink'; State 'N1 smal
 Note '######## 2. NTFS, the partition first and then the file system'
 Start-Volume N2 $false $true; Note "N2 partition: $([Vol]::Grow($dev, 1, 200*$MB))"; Start-Sleep 3; Req 'N2 partition'; State 'N2 partition bigger'; Start-Sleep 20; State 'N2 partition bigger, 20 s later'
 Note "N2 file system: $([Vol]::Extend($dev, [math]::Floor([Vol]::Len($dev)/512)))"; Start-Sleep 3; Req 'N2 file system'; State 'N2 file system bigger'; Fill full 400; Clear-Pages 'N2 full'; Remove-Item X:\full; Relock 'N2 bigger'; Off
-function Ext($n, $only) {
-  Start-Volume $n $true $only; Note "$n partition: $([Vol]::Grow($dev, 1, 200*$MB))"; Start-Sleep 3; Req "$n partition"; State "$n partition bigger"; Start-Sleep 20; State "$n partition bigger, 20 s later"; Bde '-status X:'
+function Ext($n, $only, $mode, $locked) {
+  # what the driver of the study answers, see Ext2StudyMode
+  New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd\Parameters ResizeStudy -Value $mode -PropertyType DWord -Force | Out-Null; Note "$n answers $mode"
+  $chg = { param($x) if ($locked) { [Rw]::Grow($dev, $x) } else { [Vol]::Grow($dev, 1, $x) } }
+  Start-Volume $n $true $only; Note "$n partition: $(& $chg (200*$MB))"; Start-Sleep 3; Req "$n partition"; State "$n partition bigger"; Start-Sleep 20; State "$n partition bigger, 20 s later"; Bde '-status X:'
   Note "$n pattern in the new space: $([Rw]::Write($dev, 310*$MB, 100))"; Clear-Pages "$n new space, first write"
   Send "$n IOCTL_VOLUME_UPDATE_PROPERTIES" 0x560054 (New-Object byte[] 0); Req "$n update"; State "$n after update"; Bde '-resume X:'; Start-Sleep 20; State "$n after resume"; Req "$n resume"; Resume-BitLocker X: -EA 0 | Out-Null; Bde '-protectors -enable X:'
   foreach ($t in 1..60) { Start-Sleep 2; if ((Get-BitLockerVolume X:).VolumeStatus -notin 'EncryptionInProgress') { break } }; State "$n after encryption"; Clear-Pages "$n before a new write"
   Note "$n pattern in the new space: $([Rw]::Write($dev, 310*$MB, 100))"; Clear-Pages "$n new space, second write"; Relock "$n bigger"; Clear-Pages "$n after unlocking"
   Send "$n IOCTL_VOLUME_PREPARE_FOR_SHRINK 350 MB" 0x56C05C (& $l8 (350*$MB)); Req "$n prepare"; State "$n prepared"; Start-Sleep 10; State "$n prepared, 10 s later"
-  Note "$n partition smaller: $([Vol]::Grow($dev, 1, -150*$MB))"; Start-Sleep 3; Req "$n smaller"; State "$n smaller"; Relock "$n smaller"; Bde '-status X:'; Off }
-Note '######## 3. ext4, only the used space encrypted'; Ext E1 $true
-Note '######## 4. ext4, everything encrypted'; Ext E2 $false
+  Note "$n partition smaller: $(& $chg (-150*$MB))"; Start-Sleep 3; Req "$n smaller"; State "$n smaller"; Relock "$n smaller"; Bde '-status X:'; Off }
+# 128: the new space is in the bitmap, 512: the clusters of the volume, 1024: FSCTL_MARK_HANDLE
+Note '######## 3. ext4, only the used space encrypted, all answers'; Ext E1 $true 1664 $true
+Note '######## 4. ext4, everything encrypted, all answers'; Ext E2 $false 1664 $true
+Note '######## 5. ext4, only the clusters of the volume, the new space is not in the bitmap'; Ext E3 $true 512 $true
+Note '######## 6. ext4 with the present answers, the partition is changed while the volume is mounted'; Ext E4 $true 0 $false
 Note "failed: $bad"; Note ' FIN'

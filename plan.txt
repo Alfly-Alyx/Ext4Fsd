@@ -82,6 +82,6 @@ b2 bitlocker bitlocker next
 b2 bitlocker-defrag bitlocker next defrag
 b2 fve2 fve2 next
 b2 indirect-control indirect all control
-g1 study-bdegrow bdegrow next
-g2 study-bdegrow bdegrow next
+g1 study-bdegrow bdegrow study
+g2 study-bdegrow bdegrow study
 g2 crypt rcrypt next
