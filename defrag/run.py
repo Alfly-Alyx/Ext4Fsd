@@ -84,6 +84,8 @@ def compare(m, want, skip=()):
 def photo(serial, tag, skip=(), leaks=False):
     """What is on the disk now: e2fsck after the replay of the journal, contents of all files, fragments"""
     p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p, SIZE[serial]); 
+    with open(p, 'rb') as g: g.seek(1024 + 0x3A); state = struct.unpack('<H', g.read(2))[0]
+    if state & 2: rec('DAMAGE FLAG %s %s' % (serial, tag), state)
     j = 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout
     if j: sh('e2fsck', '-y', '-E', 'journal_only', p)
     r = sh('e2fsck', '-fn', p); t = r.stdout
@@ -184,6 +186,7 @@ def hdd(serial, l):
     out(EXE + ' %s: /A' % l); n = start('hashes', l + ':\\'); rec('Ext2Defrag ' + serial, out(EXE + ' %s: /V' % l)); wait(n, 200, 'reading during the defragmentation'); verify(serial, l); rec('again ' + serial, out(EXE + ' %s:' % l)); do('flush', l); photo(serial, '1-defragmented')
     rec('shuffle ' + serial, do('shuffle', l, l + ':\\', 25, 3, 0, t=200)); verify(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, '2-shuffled')
     rec('Ext2Defrag ' + serial, out(EXE + ' %s:' % l)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, '3-defragmented')
+def damage(serial, l): rec('damage reported by the driver ' + serial, ps("(fsutil dirty query %s:) + ' // events: ' + @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=55,98,130,131,140} -ErrorAction SilentlyContinue | ? { $_.Message -match 'corrupt|chkdsk' -or $_.ProviderName -match 'Ext2|Ntfs' }).Count" % l))
 def busy(serial, l):
     """The same file is moved, written, read, made longer and shorter, while others are created and deleted."""
     attach(serial, l); rec('tail ' + serial, do('tail', l + ':\\other')); rec('churn alone ' + serial, do('churn', l + ':\\big\\churn.bin', 240 if serial in ('BSY2', 'BSY3') else 45, 1, t=400)); d = 200 if serial == 'BSYN' else 40
@@ -195,6 +198,8 @@ def busy(serial, l):
     import hashlib, itertools; no = 0
     for o, cut, grow, _ in itertools.product((0, 1, 2, 3, 4), (5000, 70001, 4096), (5900, 71000, 200000), (0, 1)):
         if grow > cut: WANT[serial]['other/tail%d.bin' % no] = hashlib.sha256(b'\xaa' * cut + (b'\0' * (max(cut, grow - 5000) - cut) if o == 4 else b'\0' * (grow - cut) if o < 3 else b'\0' * (grow - cut - 10) + b'\x55' + b'\0' * 9)).hexdigest(); no += 1
+    # files that disappear while they are moved must not make the driver report a damaged volume
+    n = [start('vanish', l, 60, 9), start('load', l + ':', 60, 2, 0)]; out(EXE + ' %s:' % l); rec('vanish ' + serial, wait(n[0], 300, 'vanish')); rec('load ' + serial, wait(n[1], 300, 'load')); damage(serial, l)
     rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
 def diag(serial, l):
     attach(serial, l); do('tail', l + ':\\other'); do('churn', l + ':\\big\\churn.bin', 45, 1, t=400)

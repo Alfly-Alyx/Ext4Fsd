@@ -73,6 +73,28 @@ public static class Agent {
         var q = File.ReadAllBytes(f); int w = q.Length == end ? 0 : 1; for (int i = 0; i < q.Length; i++) if (q[i] != (opt == 2 && i == grow - 10 ? 0x55 : i < cut ? 0xAA : 0)) w++; if (w > 0) { bad++; res += " [opt " + opt.ToString("X") + " cut " + cut + " grow " + grow + " two " + two + " bad " + w + "]"; }
       } catch (Exception e) { bad++; res += " [opt " + opt.ToString("X") + " cut " + cut + " grow " + grow + " " + e.Message + "]"; } }
     return "files=" + no + " bad=" + bad + res; }
+  // the free place with the most blocks
+  static bool Largest(SafeFileHandle v, out long at, out long len) { at = len = 0; var o = new byte[2 << 20]; int n; if (!DeviceIoControl(v, 0x9006F, new byte[8], 8, o, o.Length, out n, IntPtr.Zero)) return false;
+    long total = BitConverter.ToInt64(o, 8), run = 0; for (long b = 0; b < total; b++) { if ((o[16 + b / 8] >> (int)(b & 7) & 1) != 0) { run = 0; continue; } if (++run > len) { len = run; at = b - run + 1; } } return len > 0; }
+  // a file is deleted, truncated, renamed or replaced while it is moved: this must not look like a damaged volume
+  static string Vanish(string l, int sec, int seed) { Privilege(); var r = new Random(seed); var end = DateTime.Now.AddSeconds(sec); var errs = new SortedDictionary<string, int>(); int files = 0, bad = 0, stuck = 0; string where = "";
+    string[] kinds = { "deleted, handle closed during a move", "deleted, handle still open", "truncated", "renamed", "replaced", "deleted between two moves" };
+    using (var v = Vol(l)) while (DateTime.Now < end) { int kind = files++ % kinds.Length; string f = l + ":\\other\\gone.bin", g = l + ":\\other\\gone2.bin"; byte[] want = null;
+      Action<string> count = x => { lock (errs) { int c; errs.TryGetValue(kinds[kind] + ": " + x, out c); errs[kinds[kind] + ": " + x] = c + 1; } };
+      try { int size = r.Next(2000000, 9000000); File.WriteAllBytes(f, Data(files, size)); var h = CreateFileW(f, 0x100080, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); if (h.IsInvalid) { count("open error " + Marshal.GetLastWin32Error()); continue; }
+        long raw = h.DangerousGetHandle().ToInt64(); var first = new ManualResetEvent(false);
+        var th = new Thread(() => { try { for (int i = 0; i < 6; i++) { var p = new byte[65536]; int got; long at, len; if (!DeviceIoControl(h, 0x90073, new byte[8], 8, p, p.Length, out got, IntPtr.Zero) && Marshal.GetLastWin32Error() != 234) { count("query error " + Marshal.GetLastWin32Error()); first.Set(); return; }
+            int cnt = Math.Min(BitConverter.ToInt32(p, 0), (p.Length - 16) / 16); if (cnt == 0 || !Largest(v, out at, out len)) { count("nothing to move"); first.Set(); return; } len = Math.Min(len, BitConverter.ToInt64(p, 16 * cnt));
+            var m = new byte[32]; BitConverter.GetBytes(raw).CopyTo(m, 0); BitConverter.GetBytes(at).CopyTo(m, 16); BitConverter.GetBytes((int)len).CopyTo(m, 24); if (kind != 5 || i > 0) first.Set();
+            bool ok = DeviceIoControl(v, 0x90074, m, 32, null, 0, out got, IntPtr.Zero); int e = Marshal.GetLastWin32Error(); count(ok ? "moved" : "error " + e); first.Set(); } } catch (ObjectDisposedException) { } catch (Exception e) { count(e.GetType().Name); } finally { first.Set(); } }); th.IsBackground = true; th.Start();
+        first.WaitOne(30000); if (kind != 5) Thread.Sleep(r.Next(40));
+        if (kind == 0) { File.Delete(f); h.Dispose(); } if (kind == 1 || kind == 5) File.Delete(f);
+        if (kind == 2) { int z = r.Next(3) == 0 ? 0 : r.Next(size); using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) s.SetLength(z); want = Data(files, size); Array.Resize(ref want, z); }
+        if (kind == 3) { File.Move(f, g); want = Data(files, size); } if (kind == 4) { want = Data(files + 1000, r.Next(1, 3000000)); using (var s = new FileStream(f, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) s.Write(want, 0, want.Length); }
+        if (!th.Join(60000)) { stuck++; count("STUCK"); return "stuck after " + kinds[kind]; } h.Dispose(); string q = kind == 3 ? g : f;
+        if (want == null ? File.Exists(q) : !Same(File.ReadAllBytes(q), want)) { bad++; where += " " + kinds[kind] + " file " + files; } if (want != null) File.Delete(q);
+      } catch (Exception e) { count("EXCEPTION " + e.Message); } }
+    string t = ""; foreach (var x in errs) t += "; " + x.Key + " x" + x.Value; return "files=" + files + " wrong=" + bad + where + " stuck=" + stuck + t; }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -89,6 +111,7 @@ public static class Agent {
       case "hashes": return Hashes(a[1]);
       case "shuffle": return Shuffle(a[1], a[2], int.Parse(a[3]), int.Parse(a[4]), a[5] == "1");
       case "churn": return Churn(a[1], int.Parse(a[2]), int.Parse(a[3]));
+      case "vanish": return Vanish(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
       case "ps": return Ps(a[1]);
