@@ -239,6 +239,25 @@ BEGIN
     LTEXT           "Static",IDC_PARTITION_NAME,2,3,141,12
 END
 
+IDD_RESIZE_VOLUME DIALOG  0, 0, 221, 143
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Change the size"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Size of the filesystem:",IDC_STATIC,7,9,95,8
+    LTEXT           "",IDC_RESIZE_CURRENT,106,9,108,8
+    LTEXT           "Smallest size:",IDC_STATIC,7,23,95,8
+    LTEXT           "",IDC_RESIZE_MINIMUM,106,23,108,8
+    LTEXT           "Largest size:",IDC_STATIC,7,37,95,8
+    LTEXT           "",IDC_RESIZE_MAXIMUM,106,37,108,8
+    LTEXT           "&New size, in MB:",IDC_STATIC,7,55,95,8
+    EDITTEXT        IDC_RESIZE_SIZE,106,52,56,14,ES_AUTOHSCROLL | ES_NUMBER
+    PUSHBUTTON      "&Largest",IDC_RESIZE_LARGEST,168,52,46,14
+    LTEXT           "",IDC_RESIZE_STATUS,7,75,207,34
+    DEFPUSHBUTTON   "&Change",IDOK,106,122,50,14
+    PUSHBUTTON      "Close",IDCANCEL,164,122,50,14
+END
+
 IDD_REMOVE_DEADLETTER DIALOG  0, 0, 192, 139
 STYLE DS_SETFONT | WS_POPUP | WS_CAPTION
 CAPTION "Remove Dead Driver Letter"
@@ -448,6 +467,7 @@ BEGIN
         MENUITEM "&Flush Cache to Disk\tF11",   ID_FLUSH_BUFFER
         MENUITEM "&Change Partition Type\tF12", ID_CHANGE_PARTTYPE
         MENUITEM "Chec&k and Repair...",        ID_CHECK_VOLUME
+        MENUITEM "Change Si&ze...",             ID_RESIZE_VOLUME
         MENUITEM SEPARATOR
         MENUITEM "Show &Properties\tF6",        ID_PROPERTY
     END
@@ -530,6 +550,7 @@ BEGIN
     ID_SERVICE              "Manage the ext2fsd driver startup information"
     ID_FORMAT               "Format the selected volume or parititon"
     ID_CHECK_VOLUME         "Check and repair the filesystem of the selected volume"
+    ID_RESIZE_VOLUME        "Make the selected volume bigger or smaller"
     ID_PROPERTY             "Show the information and property of the selected volume or partition"
     ID_COPY                 "Copy the only selected item to clipboard"
     ID_SHOW_MAIN            "Show the main window of Ext2Mgr"
@@ -592,6 +613,7 @@ BEGIN
     IDS_PERSTAT_PROCESSED   "Ever processed"
     IDS_DRV_QUICK_MOUNT     "Assign Drive Letter\tF4"
     IDS_CHECK_VOLUME        "Check and Repair..."
+    IDS_RESIZE_VOLUME       "Change Size..."
 END
 
 #endif    // English (U.S.) resources

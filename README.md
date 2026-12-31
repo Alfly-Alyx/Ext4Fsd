@@ -79,9 +79,19 @@ Changes to the source code in git after latest release
       the Windows Explorer. If the superblock is damaged, all of these
       refuse the volume, use "e2fsck X:" then.
 
-    - An installation program that contains e2fsck.exe must be offered
-      together with the source code of e2fsck.exe. Ext2Fsck/source.sh
-      makes the archive with it.
+    - Volumes can be made bigger or smaller, together with their
+      partition: "Change Size..." in Ext2Mgr, "Ext2Mgr /resize X:" for
+      the same window and "Ext2Mgr /resize X: SIZE" without a window,
+      with the size in MB or "max". A partition can only grow into the
+      free space directly after it. Disk Management and diskpart
+      can't be used for this: Windows only accepts NTFS there. The
+      volume can't be used while its size is changed, and an open file
+      stops it before anything is done. This needs resize2fs from
+      e2fsprogs, built for Windows by Ext2Fsck/build.sh.
+
+    - An installation program that contains e2fsck.exe or resize2fs.exe
+      must be offered together with their source code.
+      Ext2Fsck/source.sh makes the archive with it.
 
 
 About

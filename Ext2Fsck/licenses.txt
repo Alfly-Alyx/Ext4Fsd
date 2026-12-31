@@ -1,11 +1,12 @@
-Licenses and source code of e2fsck.exe
-======================================
+Licenses and source code of e2fsck.exe and resize2fs.exe
+========================================================
 
 e2fsck.exe is a separate program that checks and repairs ext2, ext3 and ext4
-filesystems. It is e2fsck 1.47.4 from e2fsprogs by Theodore Ts'o and others,
-with other code for the access to Windows volumes. It is free software, under
-the terms of the GNU General Public License version 2 (part 1 below). It comes
-with ABSOLUTELY NO WARRANTY.
+filesystems, resize2fs.exe changes their size. They are e2fsck and resize2fs
+1.47.4 from e2fsprogs by Theodore Ts'o and others, with other code for the
+access to Windows volumes. They are free software, under the terms of the GNU
+General Public License version 2 (part 1 below). They come with ABSOLUTELY NO
+WARRANTY.
 
 Source code
 -----------
@@ -13,7 +14,7 @@ Source code
 The complete source code is in e2fsck-1.47.4-ext2fsd-src.tar.gz. This file is
 offered for download in the same place as the installation program. It
 contains the sources of e2fsprogs, the added files and the script build.sh
-that builds e2fsck.exe from them.
+that builds both programs from them.
 
 The sources of e2fsprogs are not modified:
 
@@ -23,14 +24,16 @@ The sources of e2fsprogs are not modified:
 These files were added for Windows in 2026, they are in the directory Ext2Fsck
 of Ext2Fsd and are also under the GNU General Public License version 2:
 
-    build.sh        builds e2fsck.exe
+    build.sh        builds e2fsck.exe and resize2fs.exe
     volume_io.c     access to the volume, is used instead of unix_io.c
+    resize.c        functions for resize2fs that Windows does not have
     compat/         functions and header files that Windows does not have
 
-What is in e2fsck.exe
----------------------
+What is in e2fsck.exe and resize2fs.exe
+---------------------------------------
 
-    e2fsck, volume_io.c, compat     GNU GPL version 2               part 1
+    e2fsck, resize2fs, volume_io.c, GNU GPL version 2               part 1
+    resize.c, compat
     lib/support                     GNU GPL version 2, a part from  parts 1,
                                     MIT and Kazlib                  3 and 4
     lib/ext2fs, lib/e2p             GNU Library GPL version 2, some
