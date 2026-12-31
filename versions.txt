@@ -26,4 +26,4 @@ resize  feature/resize                      setup
 all     test/all-prs                        setup key
 next    test/next                           setup key defrag
 # driver of the suite resize, never to be merged: it writes the requests of Windows to the debug port
-study   test/resize-study                   sys
+study   test/resize-study                   setup

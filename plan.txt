@@ -84,3 +84,5 @@ b2 indirect-control indirect all control
 g1 study-bdegrow bdegrow study
 g2 study-bdegrow bdegrow study
 g2 crypt rcrypt next
+h1 trace-diskmgmt diskmgmt study trace
+h2 trace-diskmgmt diskmgmt study trace
