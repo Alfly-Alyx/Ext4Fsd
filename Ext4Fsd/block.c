@@ -39,6 +39,115 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
 
 /* FUNCTIONS ***************************************************************/
 
+static NTSTATUS
+Ext2CheckMediaCompletion (
+    IN PDEVICE_OBJECT   DeviceObject,
+    IN PIRP             Irp,
+    IN PVOID            Context
+)
+{
+    KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
+
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* Check if there is a media in the device, and get the number of media changes.
+   This works while the volume is being verified or mounted. */
+NTSTATUS
+Ext2CheckMedia (
+    IN PDEVICE_OBJECT   TargetDevice,
+    OUT PULONG          ChangeCount
+)
+{
+    PIRP            Irp;
+    KEVENT          Event;
+    NTSTATUS        Status = STATUS_UNSUCCESSFUL;
+    PIO_STACK_LOCATION IrpSp;
+    PULONG          Count;
+    LARGE_INTEGER   Timeout;
+    int             i;
+
+    *ChangeCount = 0;
+
+    Count = Ext2AllocatePool(NonPagedPool, sizeof(ULONG), 'EK2E');
+    if (Count == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    /* the first request after a change can fail only to report it */
+    for (i = 0; i < 3; i++) {
+
+        /* This can be called for paging requests, where a special kernel APC
+           is maybe not delivered: the event is set by a completion routine. */
+        Irp = IoAllocateIrp(TargetDevice->StackSize, FALSE);
+        if (Irp == NULL) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+        *Count = 0;
+
+        Irp->AssociatedIrp.SystemBuffer = Count;
+        Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+        Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+
+        IrpSp = IoGetNextIrpStackLocation(Irp);
+        IrpSp->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        IrpSp->Parameters.DeviceIoControl.IoControlCode = IOCTL_DISK_CHECK_VERIFY;
+        IrpSp->Parameters.DeviceIoControl.OutputBufferLength = sizeof(ULONG);
+        SetFlag(IrpSp->Flags, SL_OVERRIDE_VERIFY_VOLUME);
+
+        IoSetCompletionRoutine(Irp, Ext2CheckMediaCompletion, &Event,
+                               TRUE, TRUE, TRUE);
+        IoCallDriver(TargetDevice, Irp);
+
+        Timeout.QuadPart = (LONGLONG)-30 * 10 * 1000 * 1000; /* 30 seconds */
+        if (KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE,
+                                  &Timeout) == STATUS_TIMEOUT) {
+            IoCancelIrp(Irp);
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = STATUS_IO_TIMEOUT;
+        } else {
+            Status = Irp->IoStatus.Status;
+        }
+        IoFreeIrp(Irp);
+
+        if (Status != STATUS_VERIFY_REQUIRED) {
+            break;
+        }
+    }
+
+    if (NT_SUCCESS(Status)) {
+        *ChangeCount = *Count;
+    }
+    Ext2FreePool(Count, 'EK2E');
+
+    return Status;
+}
+
+/* A request was refused because the device was reset. Returns TRUE if the media
+   was never taken out since the volume was mounted: the request can be done again
+   without waiting until the volume is verified. The criterion is the same as in
+   Ext2VerifyVolume, but this function can be called with any lock held. */
+
+BOOLEAN
+Ext2IsSameMedia (IN PEXT2_VCB Vcb)
+{
+    ULONG   ChangeCount = 0;
+
+    if (IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) || !IsMounted(Vcb) ||
+        !NT_SUCCESS(Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount)) ||
+        ChangeCount != Vcb->ChangeCount) {
+        return FALSE;
+    }
+
+    /* the disk driver asked this thread to verify the volume */
+    IoSetDeviceToVerify(PsGetCurrentThread(), NULL);
+
+    return TRUE;
+}
+
 PMDL
 Ext2CreateMdl (
     IN PVOID Buffer,
@@ -230,8 +339,8 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-Ext2ReadWriteBlocks(
+static NTSTATUS
+Ext2SubmitBlocks(
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb,
     IN PEXT2_EXTENT         Chain,
@@ -472,6 +581,33 @@ Ext2ReadWriteBlocks(
 }
 
 NTSTATUS
+Ext2ReadWriteBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_EXTENT         Chain,
+    IN ULONG                Length
+    )
+{
+    NTSTATUS    Status;
+
+    Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+
+    /* The irp was not completed if we could wait. As NTFS, don't fail because the
+       device was only reset. */
+    if (Status == STATUS_VERIFY_REQUIRED && Ext2CanIWait() &&
+        !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ) &&
+        Ext2IsSameMedia(Vcb)) {
+
+        IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
+        SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+        Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+        ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+    }
+
+    return Status;
+}
+
+NTSTATUS
 Ext2ReadSync(
     IN PEXT2_VCB        Vcb,
     IN ULONGLONG        Offset,
@@ -552,6 +688,11 @@ Ext2ReadSync(
             Ext2FreePool(Event, 'EK2E');
             DEC_MEM_COUNT(PS_DISK_EVENT, Event, sizeof(KEVENT));
         }
+    }
+
+    /* the device was only reset */
+    if (Status == STATUS_VERIFY_REQUIRED && !bVerify && Ext2IsSameMedia(Vcb)) {
+        Status = Ext2ReadSync(Vcb, Offset, Length, Buffer, TRUE);
     }
 
     return Status;
