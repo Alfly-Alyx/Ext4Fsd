@@ -1,9 +1,7 @@
-!sym noisy
 .symopt+ 0x40
 .reload /i Ext2Fsd.sys
-lm vm Ext2Fsd
-ln fffff802668f509d
-.trap ffff928d44eeeca0
+.bugcheck
+!analyze -v
 kv 60
-dps ffff928d44eee000 ffff928d44ef0000
+lm vm Ext2Fsd
 q
