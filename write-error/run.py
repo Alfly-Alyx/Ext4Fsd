@@ -141,6 +141,26 @@ def protect(serial, l, kind):
     """The disk becomes read-only for Windows while copied data is still in the cache."""
     n = attach(serial, l); events(serial + ' before'); rec('copy ' + serial, do('copy', l, 13, FILE, t=900)); rec('read-only ' + serial, ps('Set-Disk %s -IsReadOnly $true; (Get-Disk %s).IsReadOnly' % (n, n), 200))
     time.sleep(60); events(serial + ' read-only'); end(serial, l, kind, [('c%d' % i, i, FILE) for i in range(1, 14)])
+LOAD = r'''$i = 0; while (!(Test-Path C:\t\stop)) { $i++; $d = "%s:\d$i"; try { [IO.Directory]::CreateDirectory("$d\sub") | Out-Null; foreach ($k in 1..6) { [IO.File]::WriteAllBytes("$d\f$k", (New-Object byte[] (3000 * $k))) }
+[IO.File]::Move("$d\f1", "$d\sub\moved"); [IO.File]::Delete("$d\f2"); if ($i -gt 40) { [IO.Directory]::Delete("%s:\d$($i - 40)", $true) } } catch { $_.Exception.Message | Add-Content C:\t\load.err }; Start-Sleep -Milliseconds 15 }; $i | Set-Content C:\t\load.n'''
+def refuse(serial, l, kind):
+    """All the writes are refused for a while, accepted again, and the disk is unplugged at once: what is on it then?
+    Every second round refuses nothing, to compare."""
+    import random; rnd = random.Random(5); raw = '%s/%s.raw' % (W, serial); start = open(raw, 'rb').read(); tot = {0: [0, 0], 1: [0, 0]}
+    for i in range(60):
+        on = i % 2; n = attach(serial, l)
+        ps("Remove-Item C:\\t\\stop, C:\\t\\load.err, C:\\t\\load.n -EA SilentlyContinue; '%s' | Set-Content C:\\t\\load.ps1; Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\\t\\load.ps1'" % (LOAD % (l, l)).replace("'", "''"), 60)
+        time.sleep(4 + 6 * rnd.random()); arm(serial, on); a = .5 + 6 * rnd.random(); time.sleep(a); arm(serial, 0); b = 1.5 * rnd.random(); time.sleep(b)
+        sh('dmsetup', 'suspend', '--noflush', '--nolockfs', serial); p = W + '/photo'
+        with open(raw, 'rb') as f, open(p, 'wb') as g: f.seek(MB); g.write(f.read(SIZE * MB))
+        sh('dmsetup', 'resume', serial)
+        rep = 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout; rep and sh('e2fsck', '-y', '-E', 'journal_only', p); x = sh('e2fsck', '-fn', p); dirs = len(re.findall(r'd\d+', sh('debugfs', '-R', 'ls -p /', p).stdout))
+        tot[on][0] += 1; tot[on][1] += x.returncode != 0
+        if x.returncode: open('%s/refuse-%d.fsck' % (OUT, i), 'w').write(x.stdout + x.stderr); say('e2fsck', re.sub(r'\s+', ' ', x.stdout)[:700])
+        o = ps("'x' | Set-Content C:\\t\\stop; foreach ($k in 1..60) { if (Test-Path C:\\t\\load.n) { break }; Start-Sleep 1 }; \"made $(Get-Content C:\\t\\load.n), errors: $((Get-Content C:\\t\\load.err -EA SilentlyContinue | Group | %% { \"$($_.Count)x $($_.Name -replace 'd\\d+.*', '')\" }) -join '; ')\"" .replace('%%', '%'), 200)
+        rec('round %d %s' % (i, 'refused %.1f s, unplugged %.1f s later' % (a, b) if on else 'control'), 'e2fsck=%d replayed=%s folders=%d; %s' % (x.returncode, rep, dirs, re.sub(r'\s+', ' ', o)[:300]))
+        do('dismount', l, t=900); ps('Set-Disk %s -IsOffline $true' % n, 200); open('/dev/mapper/' + serial, 'r+b').write(start); os.sync()
+    rec('unplugged after refused writes', 'not clean %d of %d; without refusal %d of %d' % (tot[1][1], tot[1][0], tot[0][1], tot[0][0]))
 def calls(serial, l, kind):
     attach(serial, l); events(serial + ' before'); arm(serial); fs = []
     for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
@@ -152,6 +172,7 @@ def meta(serial, l, kind):
 
 THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
 LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W'), ('NCOPY', 'ntfs', THREE, copies, 'N'), ('EPROT', 'ext4', [], protect, 'P'), ('NPROT', 'ntfs', [], protect, 'Q')]
+if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
