@@ -140,6 +140,12 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 Vcb->PartitionInformation.PartitionLength.QuadPart  ) {
             Irp->IoStatus.Information = 0;
             Status = STATUS_END_OF_FILE;
+
+            /* The partition is smaller than the filesystem. This must be an
+               error, or the cache would show a block that is only zeros */
+            if (PagingIo && ByteOffset.QuadPart < Vcb->Header.FileSize.QuadPart) {
+                Status = STATUS_DISK_CORRUPT_ERROR;
+            }
             __leave;
         }
 
