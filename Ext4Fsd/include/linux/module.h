@@ -847,6 +847,8 @@ struct buffer_head *__getblk(struct block_device *bdev, sector_t block,
                                          unsigned long size);
 void __brelse(struct buffer_head *);
 void __bforget(struct buffer_head *);
+void forget_freed_blocks(struct block_device *bdev, sector_t block,
+                         unsigned long count);
 void __breadahead(struct block_device *, sector_t block, unsigned int size);
 struct buffer_head *__bread(struct block_device *, sector_t block, unsigned size);
 void invalidate_bh_lrus(void);
