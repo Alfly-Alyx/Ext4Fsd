@@ -1,0 +1,49 @@
+name: leak
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'leak/**', '.github/workflows/leak.yml' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy: { matrix: { include: [ { n: next, ref: test/next }, { n: fix, ref: test/next } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: bench }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: powershell
+        run: Add-Type -Path bench\leak\guest\agent.cs, bench\leak\guest\leak.cs -ReferencedAssemblies System.dll, System.Core.dll
+      - shell: pwsh
+        run: |
+          git log -1 --oneline
+          if ('${{ matrix.n }}' -eq 'fix') { git apply --whitespace=nowarn --ignore-whitespace bench\leak\fix.patch; if ($LASTEXITCODE) { exit 1 }; git diff --stat }
+          $sd = "/p:SolutionDir=$pwd\"
+          foreach ($p in 'Ext4Fsd\Ext4Fsd.vcxproj', 'Ext2Srv\Ext2Srv.vcxproj', 'Ext2Mgr\Ext2Mgr.vcxproj') { msbuild $p /p:Configuration=Release /p:Platform=x64 $sd /p:SignMode=Off /v:m; if ($LASTEXITCODE) { exit 1 } }
+          mkdir up | Out-Null
+          foreach ($f in 'Ext2Fsd.sys', 'Ext2Fsd.pdb', 'Ext2Srv.exe', 'Ext2Mgr.exe') { Get-ChildItem . -Recurse -Filter $f | select -First 1 | Copy-Item -Destination up }
+          $redist = Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\2022\*\VC\Redist\MSVC' -Recurse -Include mfc140.dll, vcruntime140.dll, vcruntime140_1.dll | ? { $_.FullName -match '\\x64\\Microsoft' }
+          $redist | Copy-Item -Destination up
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
+          [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
+          Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage
+          if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }; dir up; if ((dir up).Count -lt 8) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: up, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    strategy: { fail-fast: false, matrix: { n: [ next ], part: [ part1, part2 ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "sys-${{ matrix.n }}", path: leak/sys }
+      - run: sudo -E bash run.sh ${{ matrix.n }} ${{ matrix.part }}
+        working-directory: leak
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "result-${{ matrix.n }}-${{ matrix.part }}", path: leak/out, retention-days: 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "dump-${{ matrix.n }}-${{ matrix.part }}", path: leak/dump, if-no-files-found: ignore, compression-level: 0, retention-days: 1 }

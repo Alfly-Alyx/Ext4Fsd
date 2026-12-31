@@ -17,3 +17,4 @@ this branch before you push, and only change the directory of your test. Put
 | `write-error` | disk that refuses to write |
 | `symlink` | symbolic links, junctions, hard links |
 | `ea` | extended attributes written by Windows and by Linux, compared with NTFS |
+| `leak` | memory kept by the driver, Ext2Srv and Ext2Mgr after repeated operations and removals, compared with NTFS |
