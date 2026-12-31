@@ -257,5 +257,13 @@ typedef struct _EXT2_MOUNT_POINT {
 #define APP_CMD_ADD_DOS_SYMLINK    0x00000001
 #define APP_CMD_DEL_DOS_SYMLINK    0x00000002
 
+/*
+ * Let the shell look at a damaged volume again, so that it asks for the repair.
+ * Used by Ext2Srv when a user logs on. Does nothing if the volume isn't damaged.
+ * The caller must be an administrator.
+ */
+#define FSCTL_EXT2_ALERT_DAMAGE \
+CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 3010, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 
 #endif /* _EXT2_COMMON_INCLUDE_ */

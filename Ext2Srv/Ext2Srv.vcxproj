@@ -295,6 +295,7 @@
     <ClCompile Include="Ext2Pipe.cpp" />
     <ClCompile Include="Ext2Srv.cpp" />
     <ClCompile Include="Mount.cpp" />
+    <ClCompile Include="RepairAlert.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Ext2Pipe.h" />

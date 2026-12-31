@@ -120,6 +120,14 @@ int Ext2StartUserTask(TCHAR *usr, TCHAR *srv, DWORD sid, BOOL);
 INT Ext2StartMgrAsUser();
 
 /*
+ * RepairAlert.cpp
+ */
+
+BOOL Ext2StartRepairAlert();
+VOID Ext2StopRepairAlert();
+VOID Ext2RequestRepairAlert();
+
+/*
  * Ext2Srv.cpp
  */
 

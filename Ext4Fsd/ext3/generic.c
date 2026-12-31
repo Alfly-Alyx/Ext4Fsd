@@ -124,11 +124,183 @@ Ext2LogDamage(
     IoWriteErrorLogEntry(Entry);
 }
 
+/* Returns the PDO of a device with a reference, or NULL. */
+static PDEVICE_OBJECT
+Ext2GetTargetPdo(IN PDEVICE_OBJECT Device)
+{
+    PDEVICE_OBJECT      Top, Pdo = NULL;
+    PDEVICE_RELATIONS   Relations;
+    PIO_STACK_LOCATION  IrpSp;
+    IO_STATUS_BLOCK     Iosb;
+    KEVENT              Event;
+    NTSTATUS            Status;
+    PIRP                Irp;
+
+    Top = IoGetAttachedDeviceReference(Device);
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Top, NULL, 0, NULL,
+                                       &Event, &Iosb);
+    if (Irp != NULL) {
+
+        Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+        IrpSp = IoGetNextIrpStackLocation(Irp);
+        IrpSp->MinorFunction = IRP_MN_QUERY_DEVICE_RELATIONS;
+        IrpSp->Parameters.QueryDeviceRelations.Type = TargetDeviceRelation;
+
+        Status = IoCallDriver(Top, Irp);
+        if (Status == STATUS_PENDING) {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = Iosb.Status;
+        }
+
+        if (NT_SUCCESS(Status) && Iosb.Information != 0) {
+            Relations = (PDEVICE_RELATIONS)Iosb.Information;
+            if (Relations->Count > 0) {
+                Pdo = Relations->Objects[0];
+            }
+            ExFreePool(Relations);
+        }
+    }
+
+    ObDereferenceObject(Top);
+    return Pdo;
+}
+
+/* Tell that the medium was removed and has come back. The volume stays mounted,
+   but the shell looks at it again and offers the repair. The device of a
+   volume isn't always a PDO, but IoReportTargetDeviceChangeAsynchronous needs
+   one. Must be called at PASSIVE_LEVEL without any locks. */
+VOID
+Ext2SendMediaEvents(IN PDEVICE_OBJECT Device)
+{
+    static const GUID Arrival = { 0xd07433c0, 0xa98e, 0x11d2,
+        { 0x91, 0x7a, 0x00, 0xa0, 0xc9, 0x06, 0x8f, 0xf3 } };
+    static const GUID Removal = { 0xd07433c1, 0xa98e, 0x11d2,
+        { 0x91, 0x7a, 0x00, 0xa0, 0xc9, 0x06, 0x8f, 0xf3 } };
+    TARGET_DEVICE_CUSTOM_NOTIFICATION   n;
+    PDEVICE_OBJECT                      Pdo;
+
+    Pdo = Ext2GetTargetPdo(Device);
+    if (Pdo == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(&n, sizeof(n));
+    n.Version = 1;
+    n.Size = sizeof(n);
+    n.NameBufferOffset = -1;
+    n.Event = Removal;
+    IoReportTargetDeviceChangeAsynchronous(Pdo, &n, NULL, NULL);
+    n.Event = Arrival;
+    IoReportTargetDeviceChangeAsynchronous(Pdo, &n, NULL, NULL);
+
+    ObDereferenceObject(Pdo);
+}
+
+typedef struct _EXT2_ALERT_CONTEXT {
+    PIO_WORKITEM        Item;
+    PEXT2_VCB           Vcb;
+} EXT2_ALERT_CONTEXT, *PEXT2_ALERT_CONTEXT;
+
+/*
+ * Damage was found while the volume is in use. Save the error flag of Linux, or
+ * it would be lost if nothing else is written, and let the shell look at the
+ * volume. Damage that is found during the mount doesn't need it, the shell asks
+ * for the state then.
+ */
+static IO_WORKITEM_ROUTINE Ext2AlertWorker;
+
+static VOID
+Ext2AlertWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Parameter)
+{
+    PEXT2_ALERT_CONTEXT Context = (PEXT2_ALERT_CONTEXT)Parameter;
+    PDEVICE_OBJECT      Device = NULL;
+    PLIST_ENTRY         Link;
+    PEXT2_VCB           Vcb;
+    LARGE_INTEGER       Delay;
+    BOOLEAN             bFound = TRUE, bDone = FALSE;
+    ULONG               i;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    Delay.QuadPart = (LONGLONG)-10 * 1000 * 200; /* 200 ms */
+
+    for (i = 0; i < 300 && bFound && !bDone; i++) {
+
+        if (i != 0) {
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        }
+
+        FsRtlEnterFileSystem();
+        ExAcquireResourceSharedLite(&Ext2Global->Resource, TRUE);
+
+        /* The volume could be gone. The memory of the Vcb is valid until the
+           work item is finished, its resources only as long as it's in the list. */
+        bFound = FALSE;
+        for (Link = Ext2Global->VcbList.Flink;
+             Link != &Ext2Global->VcbList && !bFound; Link = Link->Flink) {
+            bFound = CONTAINING_RECORD(Link, EXT2_VCB, Next) == Context->Vcb;
+        }
+
+        /* don't wait with the global lock held */
+        Vcb = Context->Vcb;
+        if (bFound && ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+
+            if (IsMounted(Vcb) &&
+                !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+                !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+                if (!IsVcbReadOnly(Vcb)) {
+                    Ext2SaveSuper(NULL, Vcb);
+                }
+                Device = Vcb->RealDevice;
+                ObReferenceObject(Device);
+            }
+
+            ExReleaseResourceLite(&Vcb->MainResource);
+            bDone = TRUE;
+        }
+
+        ExReleaseResourceLite(&Ext2Global->Resource);
+        FsRtlExitFileSystem();
+    }
+
+    if (Device != NULL) {
+        Ext2SendMediaEvents(Device);
+        ObDereferenceObject(Device);
+    }
+
+    IoFreeWorkItem(Context->Item);
+    Ext2FreePool(Context, 'TLA2');
+}
+
+static VOID
+Ext2QueueAlert(IN PEXT2_VCB Vcb)
+{
+    PEXT2_ALERT_CONTEXT Context;
+
+    Context = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_ALERT_CONTEXT), 'TLA2');
+    if (Context == NULL) {
+        return;
+    }
+
+    Context->Vcb = Vcb;
+    Context->Item = IoAllocateWorkItem(Vcb->DeviceObject);
+    if (Context->Item == NULL) {
+        Ext2FreePool(Context, 'TLA2');
+        return;
+    }
+
+    /* keeps a reference to the device object of the Vcb */
+    IoQueueWorkItem(Context->Item, Ext2AlertWorker, DelayedWorkQueue, Context);
+}
+
 /*
  * Damage was found in the metadata: ask for e2fsck. The error flag of Linux is
- * written together with the next change of the superblock, and programs that
- * have registered for it are told by FSRTL_VOLUME_NEEDS_CHKDSK. If the volume is
- * not mounted yet, Ext2MountVolume calls Ext2LogDamage.
+ * saved, programs that have registered for it are told by
+ * FSRTL_VOLUME_NEEDS_CHKDSK, and the shell tells the user. If the volume is not
+ * mounted yet, Ext2MountVolume calls Ext2LogDamage.
  */
 VOID
 Ext2ReportDamage(
@@ -146,6 +318,7 @@ Ext2ReportDamage(
         KeGetCurrentIrql() == PASSIVE_LEVEL) {
         FsRtlNotifyVolumeEvent(Vcb->Volume, FSRTL_VOLUME_NEEDS_CHKDSK);
         Ext2LogDamage(Vcb);
+        Ext2QueueAlert(Vcb);
     }
 }
 

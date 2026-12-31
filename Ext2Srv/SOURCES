@@ -9,4 +9,5 @@ TARGETLIBS=$(DDK_LIB_PATH)\WtsApi32.lib \
 USE_MSVCRT=1
 
 SOURCES=Ext2Pipe.cpp   Ext2Srv.cpp  \
-        Mount.cpp      Ext2Srv.rc
+        Mount.cpp      RepairAlert.cpp  \
+        Ext2Srv.rc

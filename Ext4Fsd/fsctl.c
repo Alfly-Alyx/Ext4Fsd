@@ -687,6 +687,33 @@ Ext2IsVolumeDirty (
     return status;
 }
 
+/* Send the events for a damaged volume again, for users that have logged on after
+   it was mounted */
+static NTSTATUS
+Ext2AlertDamagedVolume (
+    IN PEXT2_IRP_CONTEXT IrpContext
+)
+{
+    NTSTATUS            Status = STATUS_SUCCESS;
+    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
+    PEXT2_VCB           Vcb = IrpContext->DeviceObject->DeviceExtension;
+    PEXT2_CCB           Ccb = IrpSp->FileObject->FsContext2;
+
+    if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+        IrpSp->FileObject->FsContext != Vcb) {
+        Status = STATUS_INVALID_PARAMETER;
+    } else if (Ccb == NULL || !IsFlagOn(Ccb->Flags, CCB_MANAGE_VOLUME)) {
+        Status = STATUS_ACCESS_DENIED;
+    } else if (!IsMounted(Vcb)) {
+        Status = STATUS_VOLUME_DISMOUNTED;
+    } else if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+        Ext2SendMediaEvents(Vcb->RealDevice);
+    }
+
+    Ext2CompleteIrpContext(IrpContext, Status);
+    return Status;
+}
+
 /* Let the volume be checked by e2fsck, used by "fsutil dirty set" */
 NTSTATUS
 Ext2MarkVolumeDirty (
@@ -2061,6 +2088,10 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
     case FSCTL_MARK_VOLUME_DIRTY:
         Status = Ext2MarkVolumeDirty(IrpContext);
+        break;
+
+    case FSCTL_EXT2_ALERT_DAMAGE:
+        Status = Ext2AlertDamagedVolume(IrpContext);
         break;
 
     case FSCTL_QUERY_RETRIEVAL_POINTERS:

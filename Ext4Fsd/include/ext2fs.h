@@ -1760,6 +1760,11 @@ Ext2LogDamage(
 );
 
 VOID
+Ext2SendMediaEvents(
+    IN PDEVICE_OBJECT       Device
+);
+
+VOID
 Ext2ReportDamage(
     IN PEXT2_VCB            Vcb
 );
