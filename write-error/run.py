@@ -130,12 +130,17 @@ def scenario(name, f, *a):
 def events(tag):
     """Everything Windows told since the last call: event log (26 = message on the screen), and what is on the screen now."""
     o = ps("""$f = 'C:\\t\\since.txt'; $t = if (Test-Path $f) { [datetime](Get-Content $f) } else { (Get-Date).AddMinutes(-2) }; (Get-Date).ToString('o') | Set-Content $f
-Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $t } -EA SilentlyContinue | ? { $_.Level -le 3 -or $_.Id -in 26, 50, 98 } | ? { $_.ProviderName -notmatch 'DistributedCOM|Service Control|Time-Service|DNS|Dhcp|Kernel-Boot' } | Group { "$($_.ProviderName) $($_.Id): " + ("$($_.Message)" -replace '\\s+', ' ' -replace '(LBA|address|block) 0x\\w+', '$1 ..') } | % { "[$($_.Count)x $($_.Name)]" }""", 120)
+Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $t } -EA SilentlyContinue | ? { $_.Level -le 3 -or $_.Id -in 26, 50, 98, 140, 141 } | ? { $_.ProviderName -notmatch 'DistributedCOM|Service Control|Time-Service|DNS|Dhcp|Kernel-Boot' } | Group { "$($_.ProviderName) $($_.Id): " + ("$($_.Message)" -replace '\\s+', ' ' -replace '(LBA|address|block) 0x\\w+', '$1 ..') } | % { "[$($_.Count)x $($_.Name)]" }""", 120)
     rec('events ' + tag, o or 'NONE'); screen(re.sub(r'\W+', '-', tag))
 def state(l): rec('dirty ' + l, ps('fsutil dirty query %s: ; "mounted: " + (Test-Path %s:\\)' % (l, l)))
 def end(serial, l, kind, files): state(l); rec('dismount ' + serial, do('dismount', l, t=900)); time.sleep(2); events(serial + ' end'); check(serial, kind, files)
 def copies(serial, l, kind):
-    attach(serial, l); events(serial + ' before'); arm(serial); rec('copy ' + serial, do('copy', l, 13, FILE, t=900)); time.sleep(45); events(serial + ' after the copies'); time.sleep(120); events(serial + ' two minutes later'); end(serial, l, kind, [('c%d' % i, i, FILE) for i in range(1, 14)])
+    attach(serial, l); events(serial + ' before'); arm(serial); rec('copy ' + serial, do('copy', l, 13, FILE, t=900)); time.sleep(45); events(serial + ' after the copies'); a = io(serial); time.sleep(120); b = io(serial); rec('disk %s, idle for two minutes' % serial, '%d writes, %d KiB, busy %d ms' % (b[4] - a[4], (b[6] - a[6]) // 2, b[9] - a[9])); events(serial + ' two minutes later'); end(serial, l, kind, [('c%d' % i, i, FILE) for i in range(1, 14)])
+def io(serial): return [int(x) for x in open('/sys/block/%s/stat' % os.path.basename(os.path.realpath('/dev/mapper/' + serial))).read().split()]
+def protect(serial, l, kind):
+    """The disk becomes read-only for Windows while copied data is still in the cache."""
+    n = attach(serial, l); events(serial + ' before'); rec('copy ' + serial, do('copy', l, 13, FILE, t=900)); rec('read-only ' + serial, ps('Set-Disk %s -IsReadOnly $true; (Get-Disk %s).IsReadOnly' % (n, n), 200))
+    time.sleep(60); events(serial + ' read-only'); end(serial, l, kind, [('c%d' % i, i, FILE) for i in range(1, 14)])
 def calls(serial, l, kind):
     attach(serial, l); events(serial + ' before'); arm(serial); fs = []
     for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
@@ -146,7 +151,7 @@ def meta(serial, l, kind):
     time.sleep(45); events(serial + ' metadata'); rec('volume flush ' + serial, do('volflush', l, t=600)); end(serial, l, kind, fs)
 
 THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
-LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W')]
+LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W'), ('NCOPY', 'ntfs', THREE, copies, 'N'), ('EPROT', 'ext4', [], protect, 'P'), ('NPROT', 'ntfs', [], protect, 'Q')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
