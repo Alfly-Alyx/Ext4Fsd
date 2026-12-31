@@ -1,7 +1,7 @@
 ﻿. C:\t\note.ps1; . C:\t\driver.ps1
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 . C:\t\lib.ps1; . C:\t\k.ps1
-$sys = 'C:\Windows\System32'; foreach ($n in 'uext2', 'uext3', 'uext4', 'uraw') { Copy-Item C:\t\uext.dll "$sys\$n.dll" }; Copy-Item C:\t\e2fsck.exe $sys; "`r`nY`r`n" | Set-Content C:\t\yes.txt
+$sys = 'C:\Windows\System32'; "`r`nY`r`n" | Set-Content C:\t\yes.txt
 function Go($exe, $a, $t = 180) { $p = Start-Process $sys\cmd.exe "/c `"`"$exe`" $a < C:\t\yes.txt > C:\t\out.txt 2>&1`"" -PassThru -WindowStyle Hidden; $null = $p.Handle
   if (!$p.WaitForExit($t * 1000)) { Note "TIMEOUT $exe $a"; $script:rc = 'timeout'; return }; $script:rc = $p.ExitCode; Note "> $(Split-Path $exe -Leaf) $a : $rc"; (Get-Content C:\t\out.txt) -split "`r" | ? { $_.Trim() } | select -Last 9 | % { Note "   | $_" } }
 function Try-It($b) { try { $null = & $b; 0 } catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; if ($x -is [ComponentModel.Win32Exception]) { $x.NativeErrorCode } elseif (($x.HResult -band 0xffff0000L) -eq 0x80070000L) { $x.HResult -band 0xffff } else { "$($x.GetType().Name) $('{0:x}' -f $x.HResult)" } } }
@@ -52,4 +52,7 @@ Note '=== WH'; Online WH; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT WH hibernate
 
 # pulled out while files are written
 Note '=== UW'; On UW; Unlock (Item X) 'premier-mot1' 30; check 'UW unlocked' (Fs X) EXT4; $null = mkdir X:\acked, X:\storm2; [K]::Write([string[]]@('X:\acked'), 4); $t = [K]::StormLater('X:\storm2', 3, 15, 1000000); Start-Sleep 9; Note 'PULL UW'; Start-Sleep 25; Note "writers: $([K]::Stop())"; Note "ACKS UW.final UW $([K]::Counts(0))"; Note "changes: $($t.Result)"; check 'UW nothing to read' (Fs X) none; check 'UW no device left' (Letters) ''
+# with the service of the letters, then without the programs
+Note '=== service'; Run net.exe 'start Ext2Srv'; On W1; Unlock (Item X) 'premier-mot1' 30; check 'service: unlocked' (Fs X) EXT4; check 'service: files of Linux' (Differ X) 0; Lock X; check 'service: locked' (Fs X) none; Off
+Remove-Programs; check 'entries removed' (Test-Path $menuKeys) False
 check 'driver alive' (Test-Path C:\t\go.ps1) True; Note "failed: $bad"; Note ' FIN'

@@ -19,7 +19,7 @@ Note "volumes of Windows: $((mountvol | ? { $_.Trim() }) -join ' / ')"; Note "ch
 Note "dismount: $(fsutil volume dismount "${l}:" 2>&1)"; Start-Sleep 2; check 'files that differ after a dismount' (Differ $l) 0
 $f = [IO.File]::OpenRead("${l}:\big\big.bin"); (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'SHOT busy'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 4; check 'not locked, a file is open' (Fs $l) EXT4; check 'still readable' (Differ $l) 0
 (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'KEY y'; Start-Sleep 8; check 'locked anyway, no letter' (Letters) ''; check 'nothing to read' (Fs $l) none; $f.Position = 50000000; $e = try { $x = New-Object byte[] 65536; "read $($f.Read($x, 0, 65536))" } catch { 'refused' }; Note "open file after the lock: $e"; try { $f.Close() } catch { }
-check 'V1 menu locked again' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline; check 'offline once locked' (Get-Disk $k.Number).IsOffline True
+check 'V1 menu locked again' (Menu (Pc)) 'Unlock with ExtFS'; Offline; check 'offline once locked' (Get-Disk $k.Number).IsOffline True
 
 # as Debian does, with a volume in two pieces
 Online V2; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V2'; Start-Sleep 4; Test-Volumes V2 @('root', 'home', 'var')
@@ -27,11 +27,11 @@ $f = [IO.File]::OpenRead("$($at['home']):\big\big.bin"); (Item $at['root']).Invo
 $e = try { Set-Disk $k.Number -IsOffline $true -EA Stop; 'offline' } catch { 'refused' }; Note "disk offline while a file is open: $e, volumes left: $((Letters).Count)"; $f.Close(); Start-Sleep 2
 if ((Letters).Count) { (Item $at['var']).InvokeVerb('extlukslock'); Start-Sleep 9 }; check 'all locked by one of them' (Letters) ''; Set-Disk $k.Number -IsOffline $false; Start-Sleep 4
 for ($i = 1; $i -le 3; $i++) { Unlock (Pc) 'premier-mot1' 30; $at = Names; check "round $i volumes" $at.Count 3; if ($at.Count -eq 3) { check "round $i files" (Differ $at['root']) 0; (Item $at['home']).InvokeVerb('extlukslock'); Start-Sleep 9 }; check "round $i locked" (Letters) '' }
-Unlock (Pc) 'premier-mot1' 30; check 'unlocked before the disk goes away' (Letters).Count 3; Offline; check 'disk offline, nothing open' (Get-Disk $k.Number).IsOffline True; check 'its volumes are gone' (Letters) ''; Online V2; check 'locked after it was away' (Letters) ''; check 'V2 menu' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline
+Unlock (Pc) 'premier-mot1' 30; check 'unlocked before the disk goes away' (Letters).Count 3; Offline; check 'disk offline, nothing open' (Get-Disk $k.Number).IsOffline True; check 'its volumes are gone' (Letters) ''; Online V2; check 'locked after it was away' (Letters) ''; check 'V2 menu' (Menu (Pc)) 'Unlock with ExtFS'; Offline
 
 # one volume is also on a disk that isn't there
 Online V3; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V3 skipped'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; Test-Volumes V3 @('here'); (Item $at['here']).InvokeVerb('extlukslock'); Start-Sleep 9; Offline
-Online V4; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V4 nothing'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'V4 no volume' (Letters) ''; check 'V4 still locked' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline
+Online V4; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V4 nothing'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'V4 no volume' (Letters) ''; check 'V4 still locked' (Menu (Pc)) 'Unlock with ExtFS'; Offline
 Online V5; check 'LVM without LUKS: no entry' (Menu (Pc)) ''; check 'LVM without LUKS: no volume' (Letters) ''; Offline
 
 # two at once, then a USB disk pulled out while it is read

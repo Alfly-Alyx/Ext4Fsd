@@ -22,18 +22,22 @@ public static class R {
   public static string Target(string n) { var b = new System.Text.StringBuilder(500); QueryDosDeviceW(n, b, 500); return b.ToString(); }
 }
 '@
-Start-Ext2Fsd
-Copy-Item C:\t\extkey.dll C:\Windows\System32; $p = Start-Process regsvr32 '/s C:\Windows\System32\extkey.dll' -PassThru -Wait; check 'registration' $p.ExitCode 0
+$menuKeys = 'HKLM:\SOFTWARE\Classes\Drive\shellex\ContextMenuHandlers\Ext2Fsd'
+# with place.ps1: installed as INSTALL.md says; the service of the letters waits, the suite gives the letters
+if (Test-Path C:\t\place.ps1) { . C:\t\dialogs.ps1; . C:\t\place.ps1; Import-Certificate -FilePath C:\t\test.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; Place-Programs; Run net.exe 'stop Ext2Srv'; check 'driver running' (Get-Service Ext2Fsd).Status Running }
+else { Start-Ext2Fsd
+Copy-Item C:\t\extkey.dll C:\Windows\System32; $p = Start-Process regsvr32 '/s C:\Windows\System32\extkey.dll' -PassThru -Wait; check 'registration' $p.ExitCode 0 }
+check 'entries registered' (Test-Path $menuKeys) True
 $sha = [Security.Cryptography.SHA256]::Create()
 function Differ($l) { $n = 0; $c = 0; $t = Get-Date; foreach ($x in [IO.File]::ReadAllLines('C:\t\FILES.txt')) { $h, $f = $x -split '  ', 2; $c++; $g = try { $s = [IO.File]::OpenRead("${l}:\" + $f.Replace('/', '\')); [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '').ToLower(); $s.Close() } catch { "$_" }; if ($g -ne $h) { $n++; if ($n -le 2) { Note "   $f : $g" } } }; Note "$c files in $([int]((Get-Date) - $t).TotalMilliseconds) ms"; $n }
 $shell = New-Object -ComObject Shell.Application
 # Verbs() doesn't give the lists inside a menu
 . C:\t\menu.ps1; function Pc { '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' }
 function Item($l) { $shell.NameSpace(17).Items() | ? { $_.Path -eq "${l}:\" } }
-function Menu($i) { if ($i -is [string]) { $m = [M]::List($i); Note "menu: $m"; if ($m -match 'Unlock with Ext2Fsd') { return 'Unlock with Ext2Fsd' }; if ($m -match '(^|/ )Lock ') { return 'Lock' }; return '' }
+function Menu($i) { if ($i -is [string]) { $m = [M]::List($i); Note "menu: $m"; if ($m -match 'Unlock with ExtFS') { return 'Unlock with ExtFS' }; if ($m -match '(^|/ )Lock ') { return 'Lock' }; return '' }
   $t = Get-Date; $m = @($i.Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ }); Note "menu in $([int]((Get-Date) - $t).TotalMilliseconds) ms: $($m -join ' / ')"; (@($m | ? { $_ -match '^(Unlock.*|Lock)$' }) -join ' ') }
 function Type-It($s) { foreach ($c in $s.ToCharArray()) { Note "KEY $(if ($c -eq '-') { 'minus' } else { $c })"; Start-Sleep -Milliseconds 700 }; Note 'KEY ret' }
-function Ask($i) { if ($i -is [string]) { Note "chosen: $([M]::Choose($i, 'Unlock with Ext2Fsd'))" } else { $i.InvokeVerb('extluksunlock') } }
+function Ask($i) { if ($i -is [string]) { Note "chosen: $([M]::Choose($i, 'Unlock with ExtFS'))" } else { $i.InvokeVerb('extluksunlock') } }
 function Unlock($i, $s, $wait) { Ask $i; Start-Sleep 10; Type-It $s; Start-Sleep $wait }
 function Fs($l) { $f = try { [IO.DriveInfo]::new($l).DriveFormat } catch { '' }; if ($f) { $f } else { 'none' } }
 function Online($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"; Set-Disk $k.Number -IsOffline $false; Start-Sleep 4 }
