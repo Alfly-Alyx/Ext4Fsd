@@ -38,7 +38,19 @@ function Menu($i) { if ($i -is [string]) { $m = [M]::List($i); Note "menu: $m"; 
   $t = Get-Date; $m = @($i.Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ }); Note "menu in $([int]((Get-Date) - $t).TotalMilliseconds) ms: $($m -join ' / ')"; (@($m | ? { $_ -match '^(Unlock.*|Lock)$' }) -join ' ') }
 function Type-It($s) { foreach ($c in $s.ToCharArray()) { Note "KEY $(if ($c -eq '-') { 'minus' } else { $c })"; Start-Sleep -Milliseconds 700 }; Note 'KEY ret' }
 function Ask($i) { if ($i -is [string]) { Note "chosen: $([M]::Choose($i, 'Unlock with ExtFS'))" } else { $i.InvokeVerb('extluksunlock') } }
-function Unlock($i, $s, $wait) { Ask $i; Start-Sleep 10; Type-It $s; Start-Sleep $wait }
+# the window of the passphrase has to be in front
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class Win { delegate bool EP(IntPtr h, IntPtr l); [DllImport("user32")] static extern bool EnumWindows(EP f, IntPtr l); [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder b, int n); [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder b, int n);
+ [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32")] static extern void keybd_event(byte k, byte s, uint f, IntPtr x);
+ static string N(IntPtr h) { var t = new StringBuilder(200); GetWindowTextW(h, t, 200); var c = new StringBuilder(80); GetClassNameW(h, c, 80); return t + " [" + c + "]"; }
+ public static string Front() { return N(GetForegroundWindow()); }
+ // a window can only be put in front by the process that had the last input
+ public static string Raise(string title) { string r = "not found"; EnumWindows((h, l) => { if (IsWindowVisible(h) && N(h).StartsWith(title)) { keybd_event(0, 0, 0, IntPtr.Zero); r = N(h) + " " + SetForegroundWindow(h); return false; } return true; }, IntPtr.Zero); return r; } }
+'@
+function Front { $f = [Win]::Front(); if ($f -notlike 'Windows Security*') { Note "in front: $f, raise: $([Win]::Raise('Windows Security'))"; Start-Sleep 1; Note "in front: $([Win]::Front())" } }
+function Unlock($i, $s, $wait) { Ask $i; Start-Sleep 10; Front; Type-It $s; Start-Sleep $wait }
 function Fs($l) { $f = try { [IO.DriveInfo]::new($l).DriveFormat } catch { '' }; if ($f) { $f } else { 'none' } }
 function Online($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"; Set-Disk $k.Number -IsOffline $false; Start-Sleep 4 }
 function Offline { Set-Disk $k.Number -IsOffline $true; Start-Sleep 3 }
