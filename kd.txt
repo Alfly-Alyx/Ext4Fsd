@@ -1,12 +1,9 @@
-.bugcheck
-.reload /f Ext2Fsd.sys
-ln poi(nt!KiBugCheckData+8)
-!dh -s Ext2Fsd
-db poi(nt!KiBugCheckData+8)-40 L90
-u poi(nt!KiBugCheckData+8)-10 L8
-.trap poi(nt!KiBugCheckData+18)
-r
-kv 40
-!thread -1 1f
-dps poi(nt!KiBugCheckData+18) L200
+!sym noisy
+.symopt+ 0x40
+.reload /i Ext2Fsd.sys
+lm vm Ext2Fsd
+ln fffff802668f509d
+.trap ffff928d44eeeca0
+kv 60
+dps ffff928d44eee000 ffff928d44ef0000
 q
