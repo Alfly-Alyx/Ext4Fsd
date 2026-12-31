@@ -1,5 +1,7 @@
 .bugcheck
-!analyze -v
-kv 40
+!locks
+!stacks 2 Ext2Fsd
+!stacks 2 Shutdown
+!exqueue f
 lm vm Ext2Fsd
 q
