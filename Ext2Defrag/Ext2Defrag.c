@@ -107,6 +107,7 @@ static volatile LONG    Stopping;
 static ULONGLONG        MovedFiles;
 static ULONGLONG        NoSpaceFiles;
 static ULONGLONG        SkippedFiles;
+static ULONGLONG        BusyFiles;
 static ULONGLONG        FailedFiles;
 
 /* System Volume Information has the files that keep the place of the metadata of
@@ -520,6 +521,16 @@ static DWORD DefragFile(const WCHAR *Path, HANDLE File, RUNS *Runs,
         SkippedFiles++;
         if (Verbose) {
             wprintf(L"  can't be moved: %s\n", Path + 4);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (Error == ERROR_ACCESS_DENIED || Error == ERROR_SHARING_VIOLATION ||
+        Error == ERROR_BUSY || Error == ERROR_DISK_FULL) {
+        /* other programs took the free space each time, or use the file. This
+           is not a failure, the file is moved the next time. */
+        BusyFiles++;
+        if (Verbose) {
+            wprintf(L"  in use: %s (error %lu)\n", Path + 4, Error);
         }
         return ERROR_SUCCESS;
     }
@@ -999,7 +1010,7 @@ static int OptimizeVolume(WCHAR Letter, ACTION Action, BOOL Auto)
 
     Root[0] = Letter;
     Device[4] = Letter;
-    MovedFiles = NoSpaceFiles = SkippedFiles = FailedFiles = 0;
+    MovedFiles = NoSpaceFiles = SkippedFiles = BusyFiles = FailedFiles = 0;
 
     if (!GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, System,
                                ARRAYSIZE(System)) ||
@@ -1113,6 +1124,9 @@ static int OptimizeVolume(WCHAR Letter, ACTION Action, BOOL Auto)
         }
         if (SkippedFiles) {
             wprintf(L", %I64u that can't be moved", SkippedFiles);
+        }
+        if (BusyFiles) {
+            wprintf(L", %I64u in use", BusyFiles);
         }
         if (FailedFiles) {
             wprintf(L", %I64u errors", FailedFiles);
