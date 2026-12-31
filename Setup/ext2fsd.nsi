@@ -5,7 +5,7 @@
 ;
 ; To build an installation program follow these steps:
 ; 1. Install NSIS (Nullsoft Scriptable Install System)
-; 2. Compile Ext2Mgr, Ext2Srv, uext, extkey and Ext4Fsd, and build e2fsck.exe with
+; 2. Compile Ext2Mgr, Ext2Srv, uext and Ext4Fsd, and build e2fsck.exe with
 ;    Ext2Fsck/build.sh.
 ; 3. Run the command "makensis ext2fsd.nsi"
 ; This will create an install program called "Ext2Fsd-setup.exe".
@@ -47,8 +47,6 @@ LoadLanguageFile "${NSISDIR}\Contrib\Language files\${NAME}.nlf"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
-!define KEYPATH_X86 "..\Ext2Key\Release\Win32"
-!define KEYPATH_X64 "..\Ext2Key\Release\x64"
 ; VolFormat is downloaded when the installation program runs, if it is missing.
 ; Update both lines for a new version, the hash is in VolFormat-setup.exe.sha256.
 !define VOLFORMAT_URL "https://github.com/Alfly-Alyx/VolFormat/releases/download/v1.0/VolFormat-setup.exe"
@@ -198,15 +196,6 @@ install:
 
 SetOutPath $INSTDIR
 
-; the Explorer keeps extkey.dll open, so the old one is renamed before it is replaced,
-; and deleted at once or when Windows starts again.
-IfFileExists "$INSTDIR\extkey.dll" 0 nokey
-    GetTempFileName $0 "$INSTDIR"
-    Delete "$0"
-    Rename "$INSTDIR\extkey.dll" "$0"
-    Delete /REBOOTOK "$0"
-nokey:
-
 ; select the files.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ; 64-bit.
@@ -215,7 +204,6 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${MFCPATH_X64}\${MFCDLL}.dll"
     File "${MGRPATH_X64}\Ext2Mgr.exe"
     File "${SRVPATH_X64}\Ext2Srv.exe"
-    File "${KEYPATH_X64}\extkey.dll"
 ;    File "${SYSPATH_X64}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
     ; the library for format.com and chkdsk.exe, "format X: /fs:ext4" and
@@ -244,7 +232,6 @@ else:
     File "${MFCPATH_X86}\${MFCDLL}.dll"
     File "${MGRPATH_X86}\Ext2Mgr.exe"
     File "${SRVPATH_X86}\Ext2Srv.exe"
-    File "${KEYPATH_X86}\extkey.dll"
 ;    File "${SYSPATH_X86}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
     ; the library for format.com and chkdsk.exe, "format X: /fs:ext4" and
@@ -288,12 +275,6 @@ else32:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultInstall 132 $INSTDIR\${DRIVERNAME}.inf'
 endif32:
-
-; add Unlock and Lock to the menus of the Explorer.
-IfFileExists $WINDIR\SysWOW64\*.* 0 +3
-    ExecWait '"$WINDIR\sysnative\regsvr32.exe" /s "$INSTDIR\extkey.dll"'
-    Goto +2
-    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\extkey.dll"'
 
 ; add an entry to the right-click menu of the drives in the Explorer.
 WriteRegStr HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check" "" "$(MENU_CHECK)"
@@ -383,13 +364,6 @@ ExecWait '"$INSTDIR\Ext2Srv.exe" /removeservice'
 
 Delete "$INSTDIR\Documents\e2fsck-licenses.txt"
 
-; remove Unlock and Lock from the menus of the Explorer, that can keep the file open.
-IfFileExists $WINDIR\SysWOW64\*.* 0 +3
-    ExecWait '"$WINDIR\sysnative\regsvr32.exe" /s /u "$INSTDIR\extkey.dll"'
-    Goto +2
-    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\extkey.dll"'
-Delete /REBOOTOK "$INSTDIR\extkey.dll"
-
 ; uninstall the driver.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ; 64-bit
@@ -445,7 +419,7 @@ Delete "$INSTDIR\Uninstall.exe"
 
 ; the directories are kept if they contain anything else.
 RMDir "$INSTDIR\Documents"
-RMDir /REBOOTOK "$INSTDIR"
+RMDir "$INSTDIR"
 
 ; delete the entry in the right-click menu.
 DeleteRegKey HKLM "Software\Classes\Drive\shell\Ext2Fsd.Check"
