@@ -1,0 +1,38 @@
+name: speed
+on: { push: { branches: [ 'ci/speed-test' ] } }
+# The compiled files go through the cache, which only the runs of this branch can read, and the last job deletes them.
+# The machine with Windows starts after the build.
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}" }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: ./build.ps1
+      - uses: actions/cache/save@v4
+        with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true, fail-on-cache-miss: true }
+      - run: |
+          sudo apt-get update >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ntfs-3g socat imagemagick genisoimage gdisk dosfstools >/dev/null
+          sudo chmod a+rw /dev/kvm; df -h / /mnt; sudo bash windows/install.sh win10 /mnt/base.raw
+      # one after the other, on the same machine
+      - run: for v in $(cat versions-to-measure.txt); do sudo -E bash suite.sh $v $v </dev/null; done
+  clean:
+    needs: [ build, vm ]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: { actions: write }
+    steps:
+      - run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=pkg-$GITHUB_RUN_ID" --jq '"cache entries deleted: \(.total_count)"' || echo "no cache entry"

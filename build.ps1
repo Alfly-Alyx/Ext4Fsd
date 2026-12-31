@@ -3,16 +3,7 @@ $ErrorActionPreference = 'Stop'
 mkdir pkg | Out-Null; $top = "$pwd"
 $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
 [IO.File]::WriteAllBytes("$top\pkg\test.cer", $c.Export('Cert'))
-$r = (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\14.*' -Directory | ? { Test-Path "$_\x64\Microsoft.VC143.MFC" } | select -Last 1).FullName; "redist $r"
-mkdir pkg\redist | Out-Null; Copy-Item "$r\x64\Microsoft.VC143.MFC\*.dll", "$r\x64\Microsoft.VC143.CRT\*.dll" pkg\redist
-$mk = 'C:\Program Files (x86)\NSIS\makensis.exe'; if (!(Test-Path $mk)) { choco install nsis -y | Select-Object -Last 3 }
 function Build($p, $plat) { msbuild "$p.vcxproj" /p:Configuration=Release "/p:Platform=$plat" "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:q /nologo | Out-Host; if ($LASTEXITCODE) { throw "$p $plat" } }
-# nofo.sys : test driver for the blue screen of issue 97
-$kit = 'C:\Program Files (x86)\Windows Kits\10'; $v = (Get-ChildItem "$kit\Include\*\km\ntifs.h" | select -Last 1).Directory.Parent.Name
-$bin = (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' | select -Last 1).DirectoryName
-& "$bin\cl.exe" /nologo /c /kernel /GS- /W3 /O2 /D_AMD64_ /DAMD64 /D_WIN64 /D_WIN32_WINNT=0x0A00 "/I$kit\Include\$v\km" "/I$kit\Include\$v\shared" "/I$kit\Include\$v\km\crt" nofo\nofo.c; if ($LASTEXITCODE) { throw 'nofo' }
-& "$bin\link.exe" /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OUT:pkg\nofo.sys nofo.obj "$kit\Lib\$v\km\x64\ntoskrnl.lib"; if ($LASTEXITCODE) { throw 'nofo' }
-$null = Set-AuthenticodeSignature pkg\nofo.sys -Certificate $c -HashAlgorithm SHA256
 # v071 : the published version of Bo, for comparison
 mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile pkg\v071\Ext2Fsd-setup.exe
 7z x -aou -ox071 pkg\v071\Ext2Fsd-setup.exe | Out-Null; 'v0.71 published by Bo' > pkg\v071\commit.txt
