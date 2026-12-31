@@ -44,6 +44,13 @@ public static class Agent {
       if (seed[q] != 0) { SetFilePointerEx(h, (long)q * B, IntPtr.Zero, 0); if (ReadFile(h, mem, B, out r, IntPtr.Zero) && r == B) { reads++; Marshal.Copy(mem, got, 0, B); if (!Same(got, Data(seed[q], B))) wrong++; } else { fail("read"); ok = false; } }
       if (!ok) { h.Close(); h = null; Thread.Sleep(100); } var ms = (DateTime.Now - t0).TotalMilliseconds; if (ms > worst) worst = ms; }
     if (h != null) h.Close(); string o = ""; foreach (var e in err) o += ", " + e.Key + " x" + e.Value; return "reads=" + reads + " writes=" + writes + " wrong=" + wrong + " opened=" + reopen + " longest=" + (int)worst + "ms errors:" + (o == "" ? " none" : o.Substring(1)); }
+  [DllImport("ntdll")] static extern uint NtSetEaFile(SafeFileHandle h, out Iosb s, byte[] b, int n); [StructLayout(LayoutKind.Sequential)] struct Iosb { public IntPtr Status, Information; }
+  static string SetEa(string f, string name, string v) { var b = new byte[8 + name.Length + 1 + v.Length]; b[5] = (byte)name.Length; b[6] = (byte)v.Length; Encoding.ASCII.GetBytes(name).CopyTo(b, 8); Encoding.ASCII.GetBytes(v).CopyTo(b, 9 + name.Length); Iosb s;
+    using (var h = CreateFileW(f, 0x120116, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (h.IsInvalid) return "open error " + Marshal.GetLastWin32Error(); uint r = NtSetEaFile(h, out s, b, b.Length); return r == 0 ? "ok" : "status " + r.ToString("x"); } }
+  // writes a new file without the cache, 16 KiB at a time, so that each write makes it longer
+  static string Append(string f, int seed, int n) { const int B = 16384; var d = Data(seed, n * B); var mem = VirtualAlloc(IntPtr.Zero, (IntPtr)B, 0x3000, 4); int r;
+    using (var h = CreateFileW(f, 0xC0000000, 3, IntPtr.Zero, 2, 0x20000080, IntPtr.Zero)) { if (h.IsInvalid) return "open error " + Marshal.GetLastWin32Error();
+      for (int i = 0; i < n; i++) { Marshal.Copy(d, i * B, mem, B); if (!WriteFile(h, mem, B, out r, IntPtr.Zero) || r != B) return "write " + i + " error " + Marshal.GetLastWin32Error(); Thread.Sleep(8); } } return "ok"; }
   static string Small(string d, int n) { Directory.CreateDirectory(d); var b = Data(7, 2000); var t = DateTime.Now; string e1 = "", e2 = ""; int bad = 0, lost = 0;
     for (int i = 0; i < n; i++) try { File.WriteAllBytes(d + "\\p" + i, b); } catch (Exception e) { if (bad++ == 0) e1 = " first: " + e.Message; } int ms = (int)(DateTime.Now - t).TotalMilliseconds;
     for (int i = 0; i < n; i++) try { if (!Same(File.ReadAllBytes(d + "\\p" + i), b)) throw new Exception("wrong data p" + i); } catch (Exception e) { if (lost++ == 0) e2 = " first: " + e.Message; }
@@ -74,6 +81,9 @@ public static class Agent {
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
+      case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";
+      case "setea": return SetEa(a[1], a[2], a[3]);
+      case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "race": return Race(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);

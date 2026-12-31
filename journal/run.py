@@ -209,26 +209,30 @@ def gaps(t1, t2):
 stalled = threading.Event(); collisions = []
 def journal(serial, l): attach(serial, l); rec('write with a damaged journal', do('write', l + ':\\forbidden', 5, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after')
 
-usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
-sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
-cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]
-mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
-for i, (s, m) in enumerate(usb + sata + cuts): disk(s, m, i + 1)
-for s, o in mkfs.items():
-    p = W + '/new'; open(p, 'wb').truncate(48 << 20); x = sh('mkfs.ext4', '-q', '-F', *o, p); assert x.returncode == 0, x.stderr
-    os.makedirs(W + '/mp', exist_ok=True); x = sh('mount', '-o', 'loop', p, W + '/mp'); assert x.returncode == 0, x.stderr; os.mkdir(W + '/mp/linux'); sh('umount', W + '/mp')
-    say(s, sh('dumpe2fs', '-h', p).stdout.replace('\n', '; ')); 
-    with open('%s/%s.raw' % (W, s), 'r+b') as g: g.seek(1 << 20); g.write(open(p, 'rb').read())
+BLOCKS = os.path.exists('blocks-only')
+if BLOCKS: exec(open('blocks.py').read())
+else:
+    usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
+    sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
+    cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]
+    mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
+    for i, (s, m) in enumerate(usb + sata + cuts): disk(s, m, i + 1)
+    for s, o in mkfs.items():
+        p = W + '/new'; open(p, 'wb').truncate(48 << 20); x = sh('mkfs.ext4', '-q', '-F', *o, p); assert x.returncode == 0, x.stderr
+        os.makedirs(W + '/mp', exist_ok=True); x = sh('mount', '-o', 'loop', p, W + '/mp'); assert x.returncode == 0, x.stderr; os.mkdir(W + '/mp/linux'); sh('umount', W + '/mp')
+        say(s, sh('dumpe2fs', '-h', p).stdout.replace('\n', '; ')); 
+        with open('%s/%s.raw' % (W, s), 'r+b') as g: g.seek(1 << 20); g.write(open(p, 'rb').read())
 for s, _ in cuts: shutil.copy('%s/%s.raw' % (W, s), '%s/%s.start' % (W, s))
 c = ['/usr/bin/qemu-key' if os.path.exists('/usr/bin/qemu-key') else 'qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci', '-device', 'usb-ehci,id=ehci',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 for i, (s, m) in enumerate(sata): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s/%s.raw,cache=writeback' % (i, W, s), '-device', 'ide-hd,bus=ahci.%d,drive=s%d,serial=%s' % (i, i, s)]
 c += ['-msg', 'timestamp=on']
-c += ['-device', 'ich9-ahci,id=ahci2']
+c += ['-device', 'ich9-ahci,id=ahci2', '-device', 'ich9-ahci,id=ahci3']
 for i, (s, m) in enumerate(cuts): c += ['-blockdev', 'driver=file,node-name=f%d,filename=%s/%s.raw' % (i, W, s), '-blockdev', 'driver=raw,node-name=r%d,file=f%d' % (i, i), '-blockdev', 'driver=file,node-name=l%d,filename=%s/%s.log' % (i, W, s),
       '-blockdev', 'driver=blklogwrites,node-name=w%d,file=r%d,log=l%d,log-sector-size=512' % (i, i, i), '-device', 'ide-hd,bus=ahci2.%d,drive=w%d,serial=%s' % (i, i, s)]
 for s, _ in cuts: open('%s/%s.log' % (W, s), 'wb').close()
+for i, s in enumerate(lossy if BLOCKS else {}): c += ['-blockdev', 'driver=nbd,node-name=n%d,server.type=inet,server.host=127.0.0.1,server.port=%d,cache.direct=on' % (i, lossy[s].port), '-device', 'ide-hd,bus=ahci3.%d,drive=n%d,serial=%s,write-cache=on' % (i, i, s)]
 q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
 ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(target=reader, daemon=True).start()
 code = 0
@@ -242,16 +246,18 @@ try:
         for g in range(20):
             if time.time() - T0 < (3400 if NAME == 'before' else 5000): scenario('resets %d' % (g + 1), reset, 12)
         raise SystemExit('end of the short run')
-    for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
-    for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)
-    for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
-    for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
-    scenario('damaged journal', journal, 'JBAD', 'J')
-    scenario('repeated unplugs', rounds, [('RND4', 'R'), ('RND3', 'S'), ('RND2', 'T')], 6)
-    for s, l in (('BSY4', 'U'), ('BSY3', 'V'), ('BSY2', 'M')): scenario('unplug while writing ' + s, busy, s, l)
-    for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
-    for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
-    scenario('pauses', stall, 12)
+    if BLOCKS: blocks()
+    else:
+        for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
+        for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)
+        for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
+        for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
+        scenario('damaged journal', journal, 'JBAD', 'J')
+        scenario('repeated unplugs', rounds, [('RND4', 'R'), ('RND3', 'S'), ('RND2', 'T')], 6)
+        for s, l in (('BSY4', 'U'), ('BSY3', 'V'), ('BSY2', 'M')): scenario('unplug while writing ' + s, busy, s, l)
+        for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
+        for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
+        scenario('pauses', stall, 12)
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: ps('Stop-Computer -Force', 20)
