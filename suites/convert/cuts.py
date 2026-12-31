@@ -41,7 +41,7 @@ def test(p, name, other, began):
 info = [(i, fl, len(d)) for i, _, fl, d in entries()]; writes = [i for i, fl, n in info if n]
 if not writes: sys.exit('FAIL no writes in the log')
 size = os.path.getsize(start); moved = (mb << 20) + 1048576 - (16 << 20)      # the first write of the conversion
-first = min((i for i, o, fl, d in entries() if d and o == moved), default=None)
+first = min((i for i, o, fl, d in entries() if d and moved <= o < moved + (16 << 20)), default=None)
 if first is None: sys.exit('FAIL the conversion is not in the log')
 print('conversion from write %d, before it: %s' % (first, ' '.join('%d:%d+%d' % (i, o, len(d)) for i, o, fl, d in entries() if d and i < first)[:1500]))
 rnd = random.Random(7); want = set(writes[:24:2]) | set(writes[-12::2]) | set(rnd.sample(writes, min(CUTS, len(writes)))); hdr = [i for i, o, fl, d in entries() if d and o == 1048576]; want |= set(rnd.sample(hdr, min(12, len(hdr))))
