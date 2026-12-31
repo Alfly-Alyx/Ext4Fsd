@@ -2923,6 +2923,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     NTSTATUS                Status = STATUS_UNSUCCESSFUL;
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
+    PDEVICE_OBJECT          VerifyDevice;
     BOOLEAN                 VcbResourceAcquired = FALSE;
     BOOLEAN                 JournalLocked = FALSE;
     ULONG                   ChangeCount = 0;

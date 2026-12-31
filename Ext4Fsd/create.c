@@ -1493,6 +1493,19 @@ Openit:
                 }
             }
 
+            /* only the system can change the files of BitLocker */
+            if (Irp->RequestorMode != KernelMode && !bCreated && Ext2IsBitLockerFile(Mcb, FALSE) &&
+                (DeleteOnClose || CreateDisposition == FILE_SUPERSEDE ||
+                 CreateDisposition == FILE_OVERWRITE ||
+                 CreateDisposition == FILE_OVERWRITE_IF ||
+                 FlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA |
+                                       FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                                       DELETE | WRITE_DAC | WRITE_OWNER |
+                                       MAXIMUM_ALLOWED))) {
+                Status = STATUS_ACCESS_DENIED;
+                __leave;
+            }
+
             Fcb = Mcb->Fcb;
             if (Fcb == NULL) {
 
