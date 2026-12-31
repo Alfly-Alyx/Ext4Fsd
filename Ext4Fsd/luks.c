@@ -443,7 +443,7 @@ Ext2LuksCreate(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     PEXT2_LUKS_DEVICE   Luks;
     PEXT2_LUKS_THREAD   Thread;
     PDEVICE_OBJECT      Device;
-    HANDLE              Handle;
+    HANDLE              Handle = NULL;
     ULONG               Half = Request->KeySize / 2, i;
     NTSTATUS            Status;
 
@@ -877,7 +877,13 @@ Ext2LuksUnlock(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     PEXT2_LUKS_DEVICE   Luks;
     PDEVICE_OBJECT      MountManager;
     PFILE_OBJECT        File;
+<<<<<<< Updated upstream
     HANDLE              Handle;
+=======
+    HANDLE              Handle = NULL;
+    ULONG               Wanted = Request->Command == EXT2_LUKS_UNLOCK ?
+                                 EXT2_LUKS_CONTENT_EXT : EXT2_LUKS_CONTENT_LVM;
+>>>>>>> Stashed changes
     KIRQL               Irql;
     NTSTATUS            Status;
 
