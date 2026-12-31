@@ -1601,6 +1601,7 @@ Ext2SetRenameInfo(
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
 
             DbgBreak();
+            TargetDcb = NULL;
 
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
@@ -1608,6 +1609,7 @@ Ext2SetRenameInfo(
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
@@ -1625,6 +1627,30 @@ Ext2SetRenameInfo(
         }
     } else {
         bMove = TRUE;
+    }
+
+    /* a directory can't be moved below itself: it would be cut off from the
+       tree with all it's files */
+    if (S_ISDIR(Mcb->Inode.i_mode)) {
+
+        PEXT2_MCB   Above;
+
+        Status = STATUS_SUCCESS;
+        ExAcquireResourceSharedLite(&Vcb->McbLock, TRUE);
+        for (Above = TargetMcb; Above; Above = Above->Parent) {
+            if (Above->Inode.i_ino == Mcb->Inode.i_ino) {
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
+            if (Above == Above->Parent) {
+                break;
+            }
+        }
+        ExReleaseResourceLite(&Vcb->McbLock);
+
+        if (!NT_SUCCESS(Status)) {
+            goto errorout;
+        }
     }
 
     if (!bFcbLockAcquired) {
@@ -1998,12 +2024,14 @@ Ext2SetLinkInfo(
         TargetDcb = (PEXT2_FCB)(TargetObject->FsContext);
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
             DbgBreak();
+            TargetDcb = NULL;
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
         }
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
