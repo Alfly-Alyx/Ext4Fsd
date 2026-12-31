@@ -1356,7 +1356,8 @@ NTSTATUS
 Ext2CheckMedia (
     IN PDEVICE_OBJECT   TargetDevice,
     OUT PULONG          ChangeCount
-);
+);
+
 BOOLEAN
 Ext2IsSameMedia (IN PEXT2_VCB Vcb);
 
