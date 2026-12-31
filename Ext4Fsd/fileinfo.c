@@ -1689,6 +1689,11 @@ Ext2SetRenameInfo(
                 goto errorout;
             }
 
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
+                goto errorout;
+            }
+
             if ( (ExistingFcb = ExistingMcb->Fcb) && !IsMcbSymLink(ExistingMcb) ) {
 
                 Status = Ext2IsFileRemovable(IrpContext, Vcb, ExistingFcb, Ccb);
@@ -2053,6 +2058,11 @@ Ext2SetLinkInfo(
 
             /* it's already a name of this file */
             if (Ext2InodeMcb(ExistingMcb) == Ext2InodeMcb(Mcb)) {
+                goto errorout;
+            }
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
