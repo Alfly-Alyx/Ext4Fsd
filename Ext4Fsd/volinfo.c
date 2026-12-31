@@ -200,7 +200,9 @@ Ext2QueryVolumeInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
-            if (IsFlagOn(SUPER_BLOCK->s_feature_incompat, EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+            if (Ext2ResizeNtfsName(Irp, Vcb)) {
+                RtlCopyMemory(FsAttrInfo->FileSystemName,  L"NTFS\0", 10);
+            } else if (IsFlagOn(SUPER_BLOCK->s_feature_incompat, EXT4_FEATURE_INCOMPAT_EXTENTS)) {
                 RtlCopyMemory(FsAttrInfo->FileSystemName,  L"EXT4\0", 10);
             } else if (Vcb->IsExt3fs) {
                 RtlCopyMemory(FsAttrInfo->FileSystemName,  L"EXT3\0", 10);

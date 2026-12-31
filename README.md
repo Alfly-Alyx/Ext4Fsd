@@ -83,11 +83,20 @@ Changes to the source code in git after latest release
       partition: "Change Size..." in Ext2Mgr, "Ext2Mgr /resize X:" for
       the same window and "Ext2Mgr /resize X: SIZE" without a window,
       with the size in MB or "max". A partition can only grow into the
-      free space directly after it. Disk Management and diskpart
-      can't be used for this: Windows only accepts NTFS there. The
-      volume can't be used while its size is changed, and an open file
-      stops it before anything is done. Volumes in BitLocker are
-      refused. This needs resize2fs from
+      free space directly after it. The volume can't be used while its
+      size is changed, and an open file stops it before anything is
+      done. Volumes in BitLocker are refused.
+
+    - The same can be done with "Extend Volume" and "Shrink Volume" of
+      Disk Management, and with diskpart. The service Ext2Srv must run
+      for this, it changes the size of the filesystem for the driver.
+      Windows only accepts NTFS there, so the driver gives this name to
+      the services vds and defragsvc: Disk Management shows NTFS for
+      ext2, ext3 and ext4 volumes, all other programs get the real
+      name. If a file is open, a partition that was extended keeps its
+      new size: close the file and use "Ext2Mgr /resize X:". Windows has
+      no volume for a partition of the type Linux in these programs,
+      there only Ext2Mgr can be used. All of this needs resize2fs from
       e2fsprogs, built for Windows by Ext2Fsck/build.sh.
 
     - An installation program that contains e2fsck.exe or resize2fs.exe

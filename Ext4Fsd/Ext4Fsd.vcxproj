@@ -379,6 +379,7 @@
     <ClCompile Include="pnp.c" />
     <ClCompile Include="rbtree.c" />
     <ClCompile Include="read.c" />
+    <ClCompile Include="resize.c" />
     <ClCompile Include="shutdown.c" />
     <ClCompile Include="volinfo.c" />
     <ClCompile Include="write.c" />

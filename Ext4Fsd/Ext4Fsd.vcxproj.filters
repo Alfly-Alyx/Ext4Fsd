@@ -103,6 +103,9 @@
     <ClCompile Include="rbtree.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="resize.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="read.c">
       <Filter>Source Files</Filter>
     </ClCompile>

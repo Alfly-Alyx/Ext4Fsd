@@ -68,6 +68,7 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
 {
     PEXT2_FCB   Fcb;
     PLIST_ENTRY List;
+    BOOLEAN     Resize = Ext2IsResizeTool(Vcb);
 
     for ( List = Vcb->FcbList.Flink;
             List != &Vcb->FcbList;
@@ -81,7 +82,8 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
         DEBUG(DL_INF, ( "Ext2IsHandleCountZero: Inode:%xh File:%S OpenHandleCount=%xh\n",
                         Fcb->Inode->i_ino, Fcb->Mcb->ShortName.Buffer, Fcb->OpenHandleCount));
 
-        if (Fcb->OpenHandleCount) {
+        /* the windows of the Explorer have handles of directories */
+        if (Fcb->OpenHandleCount && !(Resize && IsDirectory(Fcb))) {
             return FALSE;
         }
     }
@@ -103,7 +105,9 @@ Ext2LockVcb (IN PEXT2_VCB    Vcb,
             __leave;
         }
 
-        if (Vcb->OpenHandleCount > (ULONG)(FileObject ? 1 : 0)) {
+        /* Disk Management waits for the new size with an open volume */
+        if (Vcb->OpenHandleCount > (ULONG)(FileObject ? 1 : 0) &&
+            !Ext2IsResizeTool(Vcb)) {
             DEBUG(DL_INF, ( "Ext2LockVcb: There are still opened files.\n"));
 
             Status = STATUS_ACCESS_DENIED;
@@ -2030,6 +2034,11 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
     FsControlCode = ((PEXTENDED_IO_STACK_LOCATION)
                      IoStackLocation)->Parameters.FileSystemControl.FsControlCode;
 #endif
+
+    /* Disk Management and diskpart */
+    if (Ext2ResizeFsControl(IrpContext, FsControlCode, &Status)) {
+        return Status;
+    }
 
     switch (FsControlCode) {
 

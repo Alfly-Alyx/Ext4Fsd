@@ -49,6 +49,11 @@ void Ext2StopService()
 
     Ext2StopRepairAlert();
 
+    /* a volume whose size is being changed */
+    while (!Ext2StopResize(5000)) {
+        Ext2ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+    }
+
     /* issue stop event to main thread */
     Ext2StopPipeSrv();
 
@@ -232,6 +237,7 @@ Ext2StartMain(VOID * arg)
 {
     Ext2StartPipeSrv();
     Ext2StartRepairAlert();
+    Ext2StartResize();
     Ext2ReportStatus(SERVICE_RUNNING, NO_ERROR, 0);
 }
 

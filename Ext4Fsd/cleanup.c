@@ -42,6 +42,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         DeviceObject = IrpContext->DeviceObject;
         if (IsExt2FsDevice(DeviceObject))  {
+            Ext2ResizeCleanup(IrpContext->FileObject);
             Status = STATUS_SUCCESS;
             __leave;
         }
