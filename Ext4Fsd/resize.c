@@ -346,25 +346,31 @@ Ext2ResizeInitialize(VOID)
  * Who asks
  */
 
-/* is this service in the token of the process? */
+/* S-1-5-80 and the SHA-1 of "DEFRAGSVC", as "sc showsid defragsvc" prints it.
+   ntoskrnl.lib has no RtlCreateServiceSid. */
+static const struct {
+    UCHAR                       Revision;
+    UCHAR                       SubAuthorityCount;
+    SID_IDENTIFIER_AUTHORITY    IdentifierAuthority;
+    ULONG                       SubAuthority[6];
+} Ext2DefragSid = {
+    SID_REVISION, 6, SECURITY_NT_AUTHORITY,
+    {80, 654447679, 1163530548, 981569129, 3608673666, 3128964045}
+};
+
+/* is the service defragsvc in the token of the process? */
 static BOOLEAN
-Ext2IsServiceProcess(PEPROCESS Process, PCWSTR Name)
+Ext2IsDefragService(PEPROCESS Process)
 {
-    UCHAR           Sid[SECURITY_MAX_SID_SIZE];
-    ULONG           Length = sizeof(Sid), i;
-    UNICODE_STRING  Service;
     PACCESS_TOKEN   Token;
     PTOKEN_GROUPS   Groups = NULL;
     BOOLEAN         Found = FALSE;
+    ULONG           i;
 
-    RtlInitUnicodeString(&Service, Name);
-    if (!NT_SUCCESS(RtlCreateServiceSid(&Service, (PSID)Sid, &Length))) {
-        return FALSE;
-    }
     Token = PsReferencePrimaryToken(Process);
     if (NT_SUCCESS(SeQueryInformationToken(Token, TokenGroups, (PVOID *)&Groups))) {
         for (i = 0; i < Groups->GroupCount && !Found; i++) {
-            Found = RtlEqualSid(Groups->Groups[i].Sid, (PSID)Sid);
+            Found = RtlEqualSid(Groups->Groups[i].Sid, (PSID)&Ext2DefragSid);
         }
         ExFreePool(Groups);
     }
@@ -390,7 +396,7 @@ Ext2GetDiskTool(PIRP Irp)
         return EXT2_TOOL_VDS;
     }
     if (_stricmp(Name, "svchost.exe") == 0 &&
-        Ext2IsServiceProcess(Process, L"defragsvc")) {
+        Ext2IsDefragService(Process)) {
         return EXT2_TOOL_DEFRAG;
     }
     return EXT2_TOOL_NONE;
