@@ -17,7 +17,7 @@ $null = Set-AuthenticodeSignature pkg\nofo.sys -Certificate $c -HashAlgorithm SH
 mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile pkg\v071\Ext2Fsd-setup.exe
 7z x -aou -ox071 pkg\v071\Ext2Fsd-setup.exe | Out-Null; 'v0.71 published by Bo' > pkg\v071\commit.txt
 foreach ($n in 'Ext2Fsd.sys', 'Ext2Srv.exe', 'Ext2Mgr.exe') { foreach ($f in Get-ChildItem x071 -Recurse -Filter "$([IO.Path]::GetFileNameWithoutExtension($n))*$([IO.Path]::GetExtension($n))") { $b = [IO.File]::ReadAllBytes($f.FullName); if ([BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) -eq 0x8664) { Copy-Item $f.FullName pkg\v071\$n } }; if (!(Test-Path pkg\v071\$n)) { throw "0.71 $n" } }
-foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' }) {
+foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' -and (!$env:ONLY -or ($_ -split '\s+')[0] -in ($env:ONLY -split ' ')) }) {
   $n, $ref, $what = $l -split '\s+', 3; $out = "$top\pkg\$n"; mkdir $out | Out-Null; $what = $what -split ' '
   git worktree add -q --detach "w\$n" "origin/$ref"; if ($LASTEXITCODE) { throw $ref }
   Push-Location "w\$n"; "=== $n : $ref $(git log -1 --format='%h %s')"; git log -1 --format="$ref %h" > "$out\commit.txt"

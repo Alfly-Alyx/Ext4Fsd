@@ -6,7 +6,7 @@ Say "$($v.ProductName) $($v.DisplayVersion) build $($v.CurrentBuild).$($v.UBR), 
 Say "$(bcdedit /set testsigning on)"
 bcdedit /set '{current}' bootstatuspolicy ignoreallfailures; bcdedit /set '{current}' recoveryenabled no
 powercfg /hibernate off; foreach ($x in 'standby', 'monitor', 'disk') { powercfg /change "$x-timeout-ac" 0 }
-Set-Service wuauserv -StartupType Disabled
+Set-Service wuauserv -StartupType Disabled; Set-Service DiagTrack -StartupType Disabled -EA 0
 $w = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty $w AutoAdminLogon '1'; Set-ItemProperty $w DefaultUserName Administrator; Set-ItemProperty $w DefaultDomainName $env:COMPUTERNAME; Set-ItemProperty $w DefaultPassword 'Temp-Vm-Only-1'; Remove-ItemProperty $w AutoLogonCount -EA 0
 schtasks /create /tn bench /sc onlogon /ru Administrator /it /rl HIGHEST /tr 'powershell -ExecutionPolicy Bypass -File C:\bench\start.ps1' | Out-Null
