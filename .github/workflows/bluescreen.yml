@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: all, ref: test/next }, { n: allgap, ref: test/vpb-all-gap }, { n: prsgap, ref: test/vpb-prs-gap } ] } }
+    strategy: { matrix: { include: [ { n: n114, ref: next/114-blue-screens }, { n: next, ref: test/next } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -49,11 +49,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: allgap, t: online }
-          - { n: prsgap, t: online }
-          - { n: all, t: reformat }
-          - { n: allgap, t: reformat }
-          - { n: all, t: online }
+          - { n: n114, t: media }
+          - { n: next, t: media }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
