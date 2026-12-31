@@ -42,6 +42,27 @@ static int Ext2IterateAllEa(struct ext4_xattr_ref *xattr_ref, struct ext4_xattr_
     return EXT4_XATTR_ITERATE_CONT;
 }
 
+/* The number of names of a file, as NTFS counts them: a directory has only one
+   (Linux counts it's subdirectories as well, and programs took it for a hard
+   link), and a name which is going to be deleted isn't counted any more. */
+ULONG
+Ext2GetLinkCount(
+    IN PEXT2_FCB        Fcb,
+    IN PEXT2_CCB        Ccb,
+    IN struct inode    *Inode
+)
+{
+    ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
+
+    /* the deletion of a symlink that was followed isn't the one of it's target */
+    if (Count && IsDeletePending(Fcb, Ccb) &&
+        (!Ccb || !Ccb->SymLink || Inode == &Ext2InodeMcb(Ccb->SymLink)->Inode)) {
+        Count--;
+    }
+
+    return Count;
+}
+
 NTSTATUS
 Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -173,7 +194,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             FSI = (PFILE_STANDARD_INFORMATION) Buffer;
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;
@@ -343,7 +364,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 FileBasicInformation->FileAttributes = FILE_ATTRIBUTE_NORMAL;
             }
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;

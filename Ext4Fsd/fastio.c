@@ -439,7 +439,9 @@ Ext2FastIoQueryStandardInfo (
             } FILE_STANDARD_INFORMATION, *PFILE_STANDARD_INFORMATION;
             */
 
-            Buffer->NumberOfLinks = Fcb->Inode->i_nlink;
+            Buffer->NumberOfLinks = Ext2GetLinkCount(Fcb,
+                                        (PEXT2_CCB)FileObject->FsContext2,
+                                        Fcb->Inode);
             Buffer->DeletePending = IsDeletePending(Fcb, (PEXT2_CCB)FileObject->FsContext2);
 
             if (IsDirectory(Fcb) || IsInodeSymLink(Fcb->Inode)) {

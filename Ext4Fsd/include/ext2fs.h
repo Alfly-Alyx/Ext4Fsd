@@ -2473,6 +2473,13 @@ Ext2PreAcquireForCreateSection(
 NTSTATUS
 Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext);
 
+ULONG
+Ext2GetLinkCount(
+    IN PEXT2_FCB        Fcb,
+    IN PEXT2_CCB        Ccb,
+    IN struct inode    *Inode
+);
+
 NTSTATUS
 Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext);
 
