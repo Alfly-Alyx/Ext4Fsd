@@ -480,7 +480,7 @@ Ext2LuksCreate(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     PEXT2_LUKS_DEVICE   Luks;
     PEXT2_LUKS_THREAD   Thread;
     PDEVICE_OBJECT      Device;
-    HANDLE              Handle;
+    HANDLE              Handle = NULL;
     ULONG               Half = Request->KeySize / 2, i;
     NTSTATUS            Status;
 
