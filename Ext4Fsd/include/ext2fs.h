@@ -1607,6 +1607,12 @@ Ext2ExceptionFilter (
     IN PEXCEPTION_POINTERS ExceptionPointer
 );
 
+VOID
+Ext2VerifyAndRetry (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN NTSTATUS          Status );
+
 NTSTATUS
 Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext);
 

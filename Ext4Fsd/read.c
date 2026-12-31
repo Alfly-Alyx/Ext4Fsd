@@ -753,13 +753,7 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                          TRUE,
                          NULL );
 
-            /* The device was reset. Have the volume verified, then do the
-               request again, as for cached requests. */
-            if (Status == STATUS_VERIFY_REQUIRED && !PagingIo &&
-                IrpContext->IsTopLevel && Ext2CanIWait()) {
-                IoSetHardErrorOrVerifyDevice(Irp, Vcb->Vpb->RealDevice);
-                Ext2NormalizeAndRaiseStatus(IrpContext, Status);
-            }
+            Ext2VerifyAndRetry(IrpContext, Vcb, Status);
 
             /* we need re-queue this request in case STATUS_CANT_WAIT
                and fail it in other failure cases  */

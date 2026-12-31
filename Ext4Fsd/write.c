@@ -1191,13 +1191,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
             Irp = IrpContext->Irp;
 
-            /* The device was reset. Have the volume verified, then do the
-               request again, as for cached requests. */
-            if (Status == STATUS_VERIFY_REQUIRED && !PagingIo &&
-                IrpContext->IsTopLevel && Ext2CanIWait()) {
-                IoSetHardErrorOrVerifyDevice(Irp, Vcb->Vpb->RealDevice);
-                Ext2NormalizeAndRaiseStatus(IrpContext, Status);
-            }
+            Ext2VerifyAndRetry(IrpContext, Vcb, Status);
 
             if (NT_SUCCESS(Status) && !RecursiveWriteThrough && !IsLazyWriter(Fcb)) {
 
