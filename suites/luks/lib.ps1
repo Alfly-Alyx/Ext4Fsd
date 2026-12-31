@@ -27,12 +27,15 @@ Copy-Item C:\t\extkey.dll C:\Windows\System32; $p = Start-Process regsvr32 '/s C
 $sha = [Security.Cryptography.SHA256]::Create()
 function Differ($l) { $n = 0; $c = 0; $t = Get-Date; foreach ($x in [IO.File]::ReadAllLines('C:\t\FILES.txt')) { $h, $f = $x -split '  ', 2; $c++; $g = try { $s = [IO.File]::OpenRead("${l}:\" + $f.Replace('/', '\')); [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '').ToLower(); $s.Close() } catch { "$_" }; if ($g -ne $h) { $n++; if ($n -le 2) { Note "   $f : $g" } } }; Note "$c files in $([int]((Get-Date) - $t).TotalMilliseconds) ms"; $n }
 $shell = New-Object -ComObject Shell.Application
-function Pc { $shell.NameSpace(0).ParseName('::{20D04FE0-3AEA-1069-A2D8-08002B30309D}') }
+# Verbs() doesn't give the lists inside a menu
+. C:\t\menu.ps1; function Pc { '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' }
 function Item($l) { $shell.NameSpace(17).Items() | ? { $_.Path -eq "${l}:\" } }
-function Menu($i) { $t = Get-Date; $m = @($i.Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ }); Note "menu in $([int]((Get-Date) - $t).TotalMilliseconds) ms: $($m -join ' / ')"; (@($m | ? { $_ -match '^(Unlock.*|Lock)$' }) -join ' ') }
+function Menu($i) { if ($i -is [string]) { $m = [M]::List($i); Note "menu: $m"; if ($m -match 'Unlock with Ext2Fsd') { return 'Unlock with Ext2Fsd' }; if ($m -match '(^|/ )Lock ') { return 'Lock' }; return '' }
+  $t = Get-Date; $m = @($i.Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ }); Note "menu in $([int]((Get-Date) - $t).TotalMilliseconds) ms: $($m -join ' / ')"; (@($m | ? { $_ -match '^(Unlock.*|Lock)$' }) -join ' ') }
 function Type-It($s) { foreach ($c in $s.ToCharArray()) { Note "KEY $(if ($c -eq '-') { 'minus' } else { $c })"; Start-Sleep -Milliseconds 700 }; Note 'KEY ret' }
-function Unlock($i, $s, $wait) { $i.InvokeVerb('extluksunlock'); Start-Sleep 10; Type-It $s; Start-Sleep $wait }
-function Fs($l) { try { [IO.DriveInfo]::new($l).DriveFormat } catch { 'none' } }
+function Ask($i) { if ($i -is [string]) { Note "chosen: $([M]::Choose($i, 'Unlock with Ext2Fsd'))" } else { $i.InvokeVerb('extluksunlock') } }
+function Unlock($i, $s, $wait) { Ask $i; Start-Sleep 10; Type-It $s; Start-Sleep $wait }
+function Fs($l) { $f = try { [IO.DriveInfo]::new($l).DriveFormat } catch { '' }; if ($f) { $f } else { 'none' } }
 function Online($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"; Set-Disk $k.Number -IsOffline $false; Start-Sleep 4 }
 function Offline { Set-Disk $k.Number -IsOffline $true; Start-Sleep 3 }
 # the letter of the only partition of the disk
