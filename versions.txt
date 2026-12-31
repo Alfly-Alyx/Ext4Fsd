@@ -1,3 +1,3 @@
 # name  branch  what is built
 all     test/all-prs     setup
-defrag  feature/defrag   sys dfg
+defrag  test/defrag-all-prs   sys dfg

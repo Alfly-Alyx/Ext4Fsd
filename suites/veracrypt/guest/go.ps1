@@ -33,6 +33,8 @@ function Cycle($name, $dev, $fs, $o = '') { Note "=== $name $dev $o"; Vm $dev V 
   check "$name files of Linux that differ" (Differ V sums.txt) 0; Work V; check "$name files of Windows that differ" (Differ V wsums.txt) 0; Vd V
   Vm $dev V $o; check "$name mounted again, files of Linux that differ" (Differ V sums.txt) 0; check "$name mounted again, files of Windows that differ" (Differ V wsums.txt) 0; Vd V }
 function State($l) { Note "$l type $([IO.DriveInfo]::new($l).DriveType), free $([IO.DriveInfo]::new($l).AvailableFreeSpace)" }
+# a big file is deleted: with TRIM allowed by VeraCrypt, the SSD must get its space back
+function Big($n) { Note "=== $n, a big file is deleted"; Vm (Dev $n) V; [IO.File]::WriteAllBytes('V:\gros.bin', (Bytes 90000000)); Write-VolumeCache V; Start-Sleep 3; [IO.File]::Delete('V:\gros.bin'); Write-VolumeCache V; Start-Sleep 12; State V }
 if ($two) { Note "second start, VeraCrypt driver with options $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\veracrypt).VeraCryptConfig): $(sc.exe query veracrypt | Select-String STATE)" } else { VcDriver 0 }
 $h = Dev HOST; Start-Sleep 3; $hl = (Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter; if (!$hl -or $hl -eq [char]0) { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter H; $hl = 'H' }; Note "container files on ${hl}:, $((dir "${hl}:\*.hc").Name -join ' ')"
 if (!$two) {
@@ -44,8 +46,6 @@ if ($mode -eq 'full') {
   foreach ($n in 'CBAD', 'PBAD') { Note "=== repair $n"; $d = if ($n -eq 'CBAD') { "${hl}:\CBAD.hc" } else { Dev PBAD }; Vm $d V; check "$n file system" (Fs V) EXT4; Go $sys\chkdsk.exe 'V:'; check "$n chkdsk" $rc 3; Go $sys\chkdsk.exe 'V: /f'; check "$n chkdsk /f" $rc 1; Go $sys\chkdsk.exe 'V:'; check "$n chkdsk again" $rc 0
     check "$n files of Linux that differ" (Differ V sums.txt) 0; Work V; Vd V }
   Note '=== format'; Vm "${hl}:\NEW.hc" V; Note "NEW before: $(Fs V)"; Go $sys\format.com 'V: /fs:ext4 /q /y /v:NEUF'; check 'NEW format' $rc 0; check 'NEW file system' (Fs V) EXT4; Work V; check 'NEW files that differ' (Differ V wsums.txt) 0; Go $sys\chkdsk.exe 'V:'; check 'NEW chkdsk' $rc 0; Vd V }
-# a big file is deleted: with TRIM allowed by VeraCrypt, the SSD must get its space back
-function Big($n) { Note "=== $n, a big file is deleted"; Vm (Dev $n) V; [IO.File]::WriteAllBytes('V:\gros.bin', (Bytes 90000000)); Write-VolumeCache V; Start-Sleep 3; [IO.File]::Delete('V:\gros.bin'); Write-VolumeCache V; Start-Sleep 12; State V }
 Cycle SSD0 (Dev SSD0) EXT4; Big SSD0
 if (Test-Path $df) { Go $df 'V: /A'; check 'SSD0 analyze' $rc 0; Go $df 'V: /L'; Go $df 'V:'; Go $df '/AUTO' }; check 'SSD0 files that differ' (Differ V sums.txt) 0; Vd V
 if (Test-Path $df) { Note '=== hard disk, defragmentation'; Vm (Dev HDD) V; Go $df 'V: /A'; Go $df '/AUTO'; Go $df 'V:' 600; check 'HDD defragmentation' $rc 0; Go $df 'V: /A'; check 'HDD files of Linux that differ' (Differ V sums.txt) 0; check 'HDD files of Windows that differ' (Differ V wsums.txt) 0; Vd V

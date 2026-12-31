@@ -1,2 +1,1 @@
-a veracrypt-all veracrypt all full
 a veracrypt-defrag veracrypt defrag full
