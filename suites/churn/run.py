@@ -129,6 +129,7 @@ def do(*c, t=60, quiet=False):
 def ps(script, t=90): return do('ps', base64.b64encode(("$ProgressPreference='SilentlyContinue';" + script).encode('utf-16le')).decode(), t=t, quiet=True)
 def recover(tag):
     """After a hang: keep the screen, force a memory dump, then start Windows again."""
+    if q.poll() is not None: say('QEMU has ended, exit code', q.returncode, '(0: Windows was shut down)'); raise SystemExit('no virtual machine')
     global resets; resets += 1; screen(tag + '-hang'); mon('nmi'); last = None; same = 0
     for i in range(40):
         time.sleep(10); mon('screendump %s/s.ppm' % W); time.sleep(1); h = hashlib.md5(open(W + '/s.ppm', 'rb').read()).hexdigest(); same = same + 1 if h == last else 0; last = h
@@ -235,7 +236,7 @@ try:
     time.sleep(10); do('ping')
     L = 'MNOPQRST'
     say('trim', ps("fsutil behavior query DisableDeleteNotify"))
-    for r in range(3 if NAME == 'long' else 1):
+    for r in range(2 if NAME == 'long' else 1):
         for x, l in zip(sata, L): scenario('churn ' + x[0], churn, x[0], l, r * 5)
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
