@@ -1253,8 +1253,13 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     __leave;
                 }
 
+                /* not enough space: don't write only a part of the data, many
+                   programs don't notice that. Cleanup frees the new blocks. */
                 if (ByteOffset.QuadPart + Length > Fcb->Header.AllocationSize.QuadPart) {
-                    Length = (ULONG)(Fcb->Header.AllocationSize.QuadPart - ByteOffset.QuadPart);
+                    if (NT_SUCCESS(Status)) {
+                        Status = STATUS_DISK_FULL;
+                    }
+                    __leave;
                 }
 
                 Fcb->Header.FileSize.QuadPart = Fcb->Inode->i_size = ByteOffset.QuadPart + Length;
