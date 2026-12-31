@@ -2833,7 +2833,7 @@ NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                 IN BOOLEAN  FlushBeforePurge )
 {
-    IO_STATUS_BLOCK    IoStatus;
+    IO_STATUS_BLOCK    IoStatus = {0};
 
     ASSERT(Fcb != NULL);
 
@@ -2847,6 +2847,12 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+        /* what could not be written is thrown away below */
+        if (!NT_SUCCESS(IoStatus.Status) &&
+            !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
+            Ext2ReportLostWrite(Fcb->Vcb, Fcb, IoStatus.Status);
+        }
     }
 
     if (Fcb->SectionObject.ImageSectionObject) {

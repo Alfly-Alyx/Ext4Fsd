@@ -38,7 +38,8 @@ Ext2FlushCompletionRoutine (
  * Tell the user and the system log that cached data could not be written, as
  * the cache manager and NTFS do ("Delayed Write Failed"). It is needed when the
  * driver flushes the cache itself and there is no caller to return the error
- * to. Without Fcb, metadata was lost: this is reported once for each mount.
+ * to. A file is reported once, until it is written again. Without Fcb, metadata
+ * was lost: this is reported once for each mount.
  */
 VOID
 Ext2ReportLostWrite (
@@ -63,6 +64,11 @@ Ext2ReportLostWrite (
             return;
         }
         SetLongFlag(Vcb->Flags, VCB_METADATA_LOST);
+    } else {
+        if (IsFlagOn(Fcb->Flags, FCB_LOST_WRITE)) {
+            return;
+        }
+        SetLongFlag(Fcb->Flags, FCB_LOST_WRITE);
     }
 
     DEBUG(DL_ERR, ( "Ext2ReportLostWrite: %xh %wZ\n", Status,
@@ -210,11 +216,15 @@ Ext2FlushFiles(
         ExAcquireResourceExclusiveLite(
             &Fcb->MainResource, TRUE);
         rc = Ext2FlushFile(IrpContext, Fcb, NULL);
-        ExReleaseResourceLite(&Fcb->MainResource);
 
-        /* go on with the other files, but report the first error */
-        if (NT_SUCCESS(Status) && !NT_SUCCESS(rc) && rc != STATUS_FILE_DELETED)
-            Status = rc;
+        /* go on with the other files, but report the first error. The program
+           which wrote the file can't be told: it may have closed it. */
+        if (!NT_SUCCESS(rc) && rc != STATUS_FILE_DELETED) {
+            Ext2ReportLostWrite(Vcb, Fcb, rc);
+            if (NT_SUCCESS(Status))
+                Status = rc;
+        }
+        ExReleaseResourceLite(&Fcb->MainResource);
     }
 
     return Status;
