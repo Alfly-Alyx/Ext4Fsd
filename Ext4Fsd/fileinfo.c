@@ -1594,7 +1594,8 @@ Ext2SetRenameInfo(
 
         } else {
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
@@ -1935,7 +1936,8 @@ Ext2SetLinkInfo(
 
         } else {
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
