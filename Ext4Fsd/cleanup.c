@@ -280,6 +280,8 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (!IsDirectory(Fcb)) {
 
+            IO_STATUS_BLOCK FlushIoStatus = {0};
+
             if ( IsFlagOn(FileObject->Flags, FO_CACHE_SUPPORTED) &&
                     (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) &&
                     (Fcb->SectionObject.DataSectionObject != NULL)) {
@@ -291,7 +293,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) ||
                      IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) ||
                      Fcb->NonCachedOpenCount > 0)) {
-                    CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                 }
 
@@ -317,7 +319,13 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 /* the file is still opened by others, but the device could be
                    removed before the last handle is closed */
-                CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
+            }
+
+            /* closing a file can't return an error to the program */
+            if (!NT_SUCCESS(FlushIoStatus.Status) &&
+                !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
+                Ext2ReportLostWrite(Vcb, Fcb, FlushIoStatus.Status);
             }
 
             CcUninitializeCacheMap(FileObject, NULL, NULL);
@@ -406,6 +414,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             if (!NT_SUCCESS(FlushStatus)) {
                 DEBUG(DL_ERR, ( "Ext2Cleanup: failed to flush metadata: %xh\n",
                                 FlushStatus));
+                Ext2ReportLostWrite(Vcb, NULL, FlushStatus);
             }
         }
 
