@@ -1,5 +1,3 @@
 # name  branch  what is built
-master  master                      sys
 small   fix/partition-too-small     sys
-all     test/all-prs                setup
 allfix  test/partition-size-all     setup

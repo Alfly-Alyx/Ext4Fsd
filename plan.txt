@@ -1,4 +1,2 @@
-p1 fixed partsize small
 p1 all-fixed partsize allfix
-p1 control-master partsize master
-p1 control-all partsize all
+p1 fixed partsize small
