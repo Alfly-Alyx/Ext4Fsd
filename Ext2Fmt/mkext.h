@@ -22,6 +22,13 @@ extern "C" {
 #define MKEXT_ERR_SMALL     (-2)    /* the volume is too small */
 #define MKEXT_ERR_LARGE     (-3)    /* the volume is too large */
 #define MKEXT_ERR_MEMORY    (-4)
+#define MKEXT_ERR_RESERVED  (-5)    /* the reserved parts are in the way */
+
+/* a part of the volume that can't be written to, in bytes */
+typedef struct _MKEXT_RANGE {
+    uint64_t    Offset;
+    uint64_t    Length;
+} MKEXT_RANGE;
 
 typedef struct _MKEXT_PARAMS {
 
@@ -34,6 +41,10 @@ typedef struct _MKEXT_PARAMS {
     uint8_t     HashSeed[16];       /* must be random */
     uint64_t    Now;                /* seconds since 1970 */
     int         ZeroAll;            /* overwrite the whole volume first */
+
+    /* parts that nothing may use, only zeroes are ever written there */
+    const MKEXT_RANGE *Reserved;
+    uint32_t    ReservedCount;
 
     /* Offset and Length are always multiples of SectorSize */
     int       (*Write)(void *Context, uint64_t Offset,

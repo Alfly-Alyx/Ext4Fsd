@@ -19,6 +19,7 @@ Mettez ces fichiers dans un nouveau dossier `C:\Program Files\Ext2Fsd`. Les proj
 | `uext.dll` | `Ext2Fmt` | permet à `format` et `chkdsk` de Windows de traiter ext2, ext3 et ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | vérifie et répare les volumes |
 | `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renommé | licences de `e2fsck.exe` et adresse de son code source, à garder avec le programme |
+| `extkey.dll` | `Ext2Key` | ajoute Déverrouiller et Verrouiller au clic droit |
 
 `Ext2Srv.exe` et `Ext2Mgr.exe` ont aussi besoin du [Visual C++ Redistributable pour x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) de Microsoft. Installez-le d'abord.
 
@@ -65,7 +66,17 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFi
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
 ```
 
-### 5. VolFormat (facultatif)
+### 5. Les entrées Déverrouiller et Verrouiller (facultatif)
+
+Elles ouvrent et referment, avec leur mot de passe, les dossiers chiffrés d'un volume ext4 et les volumes chiffrés avec LUKS. Cette commande inscrit `extkey.dll`, qui doit rester dans ce dossier :
+
+```bat
+regsvr32 "%ProgramFiles%\Ext2Fsd\extkey.dll"
+```
+
+Les entrées sont dans le clic droit des lecteurs qui ont des dossiers chiffrés. Pour un volume LUKS, « Déverrouiller avec ExtFS » est dans le clic droit de « Ce PC », et dans celui du lecteur si le volume a une lettre. Sous Windows 11, choisissez d'abord « Afficher plus d'options ». Le mot de passe n'est enregistré nulle part.
+
+### 6. VolFormat (facultatif)
 
 [VolFormat](https://github.com/Alfly-Alyx/VolFormat/releases) est un programme séparé qui formate les lecteurs depuis le clic droit. Installez-le, puis ajoutez ext2, ext3 et ext4 à sa liste, et aux systèmes de fichiers que son `uraw.dll` sait vérifier :
 
@@ -92,17 +103,24 @@ net stop Ext2Srv
 fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
 ```
 
-Copiez ensuite les nouveaux fichiers à la place des anciens, refaites les étapes 1 à 3, puis redémarrez Windows. L'ancien pilote reste chargé jusque-là.
+Si vous avez fait l'étape 5, l'Explorateur peut garder `extkey.dll` ouverte. Renommez l'ancienne, et supprimez-la après le redémarrage de Windows :
+
+```bat
+ren "%ProgramFiles%\Ext2Fsd\extkey.dll" extkey.old
+```
+
+Copiez ensuite les nouveaux fichiers à la place des anciens, refaites les étapes 1 à 3, et la 5 si vous l'aviez faite, puis redémarrez Windows. L'ancien pilote reste chargé jusque-là.
 
 ## Désinstallation
 
-Fermez Ext2Mgr. `reg delete` affiche une erreur pour les étapes facultatives que vous n'avez pas faites, c'est normal.
+Fermez Ext2Mgr. `reg delete` et `regsvr32` affichent une erreur pour les étapes facultatives que vous n'avez pas faites, c'est normal.
 
 ```bat
 net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
 reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /f
+regsvr32 /u "%ProgramFiles%\Ext2Fsd\extkey.dll"
 reg delete "HKLM\Software\VolFormat\FileSystems\ext4" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext3" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext2" /f

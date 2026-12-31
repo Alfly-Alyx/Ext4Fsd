@@ -263,6 +263,11 @@ Ext2ClearFlag(PULONG Flags, ULONG FlagBit)
 #define IsSpecialFile(Fcb)  IsMcbSpecialFile((Fcb)->Mcb)
 #define IsSymLink(Fcb)      IsMcbSymLink((Fcb)->Mcb)
 #define IsInodeSymLink(I)   S_ISLNK((I)->i_mode)
+
+/* names and data of these inodes can't be used without the key (fscrypt) */
+#define IsInodeEncrypted(Vcb, Inode)                                        \
+    (IsFlagOn((Inode)->i_flags, EXT4_ENCRYPT_FL) &&                         \
+     EXT3_HAS_INCOMPAT_FEATURE(&(Vcb)->sb, EXT4_FEATURE_INCOMPAT_ENCRYPT))
 #define IsRoot(Fcb)         IsMcbRoot((Fcb)->Mcb)
 
 //
@@ -436,7 +441,9 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = ':BCC',
     EXT2ICX  = ':XCI',
     EXT2FSD  = ':DSF',
-    EXT2MCB  = ':BCM'
+    EXT2MCB  = ':BCM',
+    EXT2LUK  = ':KUL',
+    EXT2LVD  = ':DVL'
 #else
     EXT2FGD  = 0xE2FD0001,
     EXT2VCB  = 0xE2FD0002,
@@ -444,7 +451,9 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = 0xE2FD0004,
     EXT2ICX  = 0xE2FD0005,
     EXT2FSD  = 0xE2FD0006,
-    EXT2MCB  = 0xE2FD0007
+    EXT2MCB  = 0xE2FD0007,
+    EXT2LUK  = 0xE2FD0008,
+    EXT2LVD  = 0xE2FD0009
 #endif
 } EXT2_IDENTIFIER_TYPE;
 
@@ -462,6 +471,8 @@ typedef struct _EXT2_IDENTIFIER {
 #define NodeType(Ptr) (*((EXT2_IDENTIFIER_TYPE *)(Ptr)))
 
 typedef struct _EXT2_MCB  EXT2_MCB, *PEXT2_MCB;
+typedef struct _EXT2_CRYPT_INFO EXT2_CRYPT_INFO, *PEXT2_CRYPT_INFO;
+typedef struct _EXT2_LUKS_DEVICE EXT2_LUKS_DEVICE, *PEXT2_LUKS_DEVICE;
 
 
 typedef PVOID   PBCB;
@@ -862,6 +873,14 @@ typedef struct _EXT2_VCB {
     ULONG                       max_data_blocks;
     loff_t                      max_bitmap_bytes;
     loff_t                      max_bytes;
+
+    /* keys of encrypted directories given by the user */
+    ERESOURCE                   CryptLock;
+    LIST_ENTRY                  CryptKeys;
+    ULONG                       CryptKeyCount;
+
+    /* if TargetDeviceObject is the one of an unlocked LUKS volume */
+    PEXT2_LUKS_DEVICE           Luks;
 } EXT2_VCB, *PEXT2_VCB;
 
 //
@@ -965,6 +984,7 @@ typedef struct _EXT2_FCB {
 
 #define FCB_FROM_POOL               0x00000001
 #define FCB_PAGE_FILE               0x00000002
+#define FCB_MAPPED_TO_WRITE         0x00000010  /* by a program, now or before */
 #define FCB_FILE_MODIFIED           0x00000020
 
 #define FCB_ALLOC_IN_CREATE         0x00000080
@@ -1036,6 +1056,9 @@ struct _EXT2_MCB {
 
     struct inode                    Inode;
     struct dentry                  *de;
+
+    // Key of an encrypted inode
+    PEXT2_CRYPT_INFO                Crypt;
 };
 
 //
@@ -1293,6 +1316,7 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
     NTSTATUS                efc_status;
     FILE_INFORMATION_CLASS  efc_fi;
     BOOLEAN                 efc_single;
+    PUCHAR                  efc_name;       /* for a decrypted name */
 } EXT2_FILLDIR_CONTEXT, *PEXT2_FILLDIR_CONTEXT;
 
 //
@@ -1302,6 +1326,13 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
 
 int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
+
+//
+// bitlocker.c
+//
+
+BOOLEAN
+Ext2IsBitLockerUnsafe(PEXT2_VCB Vcb);
 
 //
 // Block.c
@@ -3290,6 +3321,134 @@ NTSTATUS
 Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
 
 //
+// crypt.c
+//
+
+VOID
+Ext2CryptInitVcb(PEXT2_VCB Vcb);
+
+VOID
+Ext2CryptDestroyVcb(PEXT2_VCB Vcb);
+
+ULONG
+Ext2CryptForgetKeys(PEXT2_VCB Vcb, PUCHAR Identifier);
+
+VOID
+Ext2CryptFreeInfo(PEXT2_CRYPT_INFO Info);
+
+NTSTATUS
+Ext2CryptPrepare(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb
+);
+
+BOOLEAN
+Ext2CryptDecryptName(PEXT2_MCB Mcb, const char *Name, ULONG Size, PUCHAR Out, PULONG OutSize);
+
+BOOLEAN
+Ext2CryptMatchName(PEXT2_MCB Mcb, const char *Name, ULONG Size,
+                   struct ext3_dir_entry_2 *de, const char *Limit);
+
+NTSTATUS
+Ext2CryptReadLink(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    OUT POEM_STRING         Target
+);
+
+NTSTATUS
+Ext2CryptReadFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptWriteFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer OPTIONAL,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptCheckDirectory(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir
+);
+
+NTSTATUS
+Ext2CryptCheckMove(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN PEXT2_MCB            Mcb
+);
+
+NTSTATUS
+Ext2CryptNewInode(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN OUT struct inode    *Inode
+);
+
+NTSTATUS
+Ext2CryptEncryptEntry(PEXT2_MCB Dir, struct dentry *de);
+
+NTSTATUS
+Ext2CryptEncryptLink(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN PCHAR        Target,
+    IN ULONG        Length,
+    OUT PCHAR      *Data,
+    OUT PULONG      Size
+);
+
+NTSTATUS
+Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// luks.c
+//
+
+VOID
+Ext2LuksInitialize(VOID);
+
+VOID
+Ext2LuksUnload(VOID);
+
+BOOLEAN
+Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+
+PEXT2_LUKS_DEVICE
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice);
+
+VOID
+Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksForget(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksDereference(PEXT2_LUKS_DEVICE Luks);
+
+NTSTATUS
+Ext2LuksControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
 // ext3\recover.c
 //
 
@@ -3376,6 +3535,12 @@ Ext2ZeroCache (
     IN PLARGE_INTEGER End,
     IN BOOLEAN Wait,
     OUT PBOOLEAN Done );
+
+VOID
+Ext2FlushMappedData (
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          Offset
+);
 
 BOOLEAN
 Ext2ZeroData (

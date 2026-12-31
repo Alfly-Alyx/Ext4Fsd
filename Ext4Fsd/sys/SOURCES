@@ -21,7 +21,8 @@ USER_C_FLAGS = $(USER_C_FLAGS) /D__KERNEL__
 !ENDIF
 
 INCLUDES=..\include;
-TARGETLIBS= $(TARGETPATH)\*\nlssup.lib \
+TARGETLIBS= $(DDK_LIB_PATH)\cng.lib     \
+            $(TARGETPATH)\*\nlssup.lib \
             $(TARGETPATH)\*\jbd2.lib    \
             $(TARGETPATH)\*\ext3.lib   \
             $(TARGETPATH)\*\ext4.lib
@@ -41,6 +42,7 @@ SOURCES=    ..\Ext4Fsd.rc   \
             ..\except.c     \
             ..\read.c       \
             ..\misc.c       \
+            ..\bitlocker.c  \
             ..\devctl.c     \
             ..\volinfo.c    \
             ..\lock.c       \
@@ -60,4 +62,6 @@ SOURCES=    ..\Ext4Fsd.rc   \
             ..\shutdown.c   \
             ..\nls.c        \
             ..\linux.c      \
-            ..\ea.c
+            ..\ea.c         \
+            ..\crypt.c      \
+            ..\fscrypt.c

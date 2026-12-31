@@ -1578,7 +1578,7 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_NOT_A_REPARSE_POINT;
             __leave;
         }
-        
+
         OutputBuffer  = (PVOID)Irp->AssociatedIrp.SystemBuffer;
         OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
 
@@ -1592,34 +1592,45 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        /* the path can't be longer than one block */
-        OemNameLength = (ULONG)Mcb->Inode.i_size;
-        if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
-            Mcb->Inode.i_size >= USHRT_MAX) {
-            Status = STATUS_INVALID_PARAMETER;
-            __leave;
-        }
-        OemName.Length = (USHORT)OemNameLength;
-        OemName.MaximumLength = OemNameLength + 1;
-        OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
-                                          OemName.MaximumLength,
-                                          'NL2E');
-        if (!OemNameBuffer) {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            __leave;
-        }
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
 
-        Status = Ext2ReadSymlink(IrpContext,
-                                 Vcb,
-                                 Mcb,
-                                 OemNameBuffer,
-                                 OemNameLength,
-                                 &BytesRead
-                                );
-        if (!NT_SUCCESS(Status)) {
-            __leave;
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            OemNameBuffer = OemName.Buffer;
+
+        } else {
+
+            /* the path can't be longer than one block */
+            OemNameLength = (ULONG)Mcb->Inode.i_size;
+            if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
+                Mcb->Inode.i_size >= USHRT_MAX) {
+                Status = STATUS_INVALID_PARAMETER;
+                __leave;
+            }
+            OemName.Length = (USHORT)OemNameLength;
+            OemName.MaximumLength = OemNameLength + 1;
+            OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
+                                              OemName.MaximumLength,
+                                              'NL2E');
+            if (!OemNameBuffer) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
+
+            Status = Ext2ReadSymlink(IrpContext,
+                                     Vcb,
+                                     Mcb,
+                                     OemNameBuffer,
+                                     OemNameLength,
+                                     &BytesRead
+                                    );
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            OemName.Buffer[OemName.Length] = '\0';
         }
-        OemName.Buffer[OemName.Length] = '\0';
         for (i = 0;i < OemName.Length;i++) {
             if (OemName.Buffer[i] == '/') {
                 OemName.Buffer[i] = '\\';
@@ -1682,8 +1693,21 @@ Ext2WriteSymlink (
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PUCHAR   Data = (PUCHAR)(&Mcb->Inode.i_block[0]);
+    PUCHAR   Block = NULL;
 
     if (Size >= EXT2_LINKLEN_IN_INODE) {
+
+        if (Size >= BLOCK_SIZE) {
+            return STATUS_NAME_TOO_LONG;
+        }
+
+        /* the rest of the block has to be zero */
+        Block = Ext2AllocatePool(PagedPool, BLOCK_SIZE, 'NL2E');
+        if (!Block) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(Block, BLOCK_SIZE);
+        RtlCopyMemory(Block, Buffer, Size);
 
         /* initialize inode i_block[] */
         if (0 == Mcb->Inode.i_blocks || Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
@@ -1692,10 +1716,14 @@ Ext2WriteSymlink (
             Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
         }
 
+        /* nothing is written after the end of the file */
+        Mcb->Inode.i_size = Size;
+
         Status = Ext2WriteInode(IrpContext, Vcb, Mcb,
-                                0, Buffer, Size,
+                                0, Block, BLOCK_SIZE,
                                 FALSE, BytesWritten);
         if (!NT_SUCCESS(Status)) {
+            Mcb->Inode.i_size = 0;
             goto out;
         }
 
@@ -1720,6 +1748,9 @@ Ext2WriteSymlink (
     }
 
 out:
+    if (Block) {
+        Ext2FreePool(Block, 'NL2E');
+    }
     return Status;
 }
 
@@ -1854,6 +1885,23 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             if (OemName.Buffer[i] == '\\') {
                 OemName.Buffer[i] = '/';
             }
+        }
+
+        /* the target of a link is encrypted too */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            PCHAR Raw = NULL;
+
+            Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+            if (NT_SUCCESS(Status)) {
+                Status = Ext2CryptEncryptLink(Vcb, Mcb, OemNameBuffer,
+                                              (ULONG)OemNameLength, &Raw,
+                                              (PULONG)&OemNameLength);
+            }
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            Ext2FreePool(OemNameBuffer, 'NL2E');
+            OemNameBuffer = Raw;
         }
 
         /* free all data blocks of the inode (to be set as symlink) */
@@ -2174,6 +2222,10 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2TrimFreeSpace(IrpContext);
         break;
 
+    case FSCTL_EXT2_ENCRYPTION_KEY:
+        Status = Ext2CryptControl(IrpContext);
+        break;
+
     default:
 
         DEBUG(DL_INF, ( "Ext2UserFsRequest: Invalid User Request: %xh.\n", FsControlCode));
@@ -2331,7 +2383,8 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN                     GlobalDataResourceAcquired = FALSE;
     PIRP                        Irp;
     PIO_STACK_LOCATION          IoStackLocation;
-    PDEVICE_OBJECT              TargetDeviceObject;
+    PDEVICE_OBJECT              TargetDeviceObject, MountDeviceObject;
+    PEXT2_LUKS_DEVICE           Luks = NULL;
     NTSTATUS                    Status = STATUS_UNRECOGNIZED_VOLUME;
     PDEVICE_OBJECT              VolumeDeviceObject = NULL;
     PEXT2_VCB                   Vcb = NULL, OldVcb = NULL;
@@ -2390,6 +2443,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         ClearFlag(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice->Flags,
                   DO_VERIFY_VOLUME);
+
+        /* the decrypted device, if it is a LUKS volume that the user unlocked */
+        MountDeviceObject = TargetDeviceObject;
+        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                 &TargetDeviceObject);
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -2526,10 +2584,15 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             SetLongFlag(Vcb->Flags, VCB_MOUNTED);
             SetFlag(Vcb->Vpb->Flags, VPB_MOUNTED);
+            Vcb->Luks = Luks;
+            if (Luks) {
+                Ext2LuksMounted(Luks);
+                Luks = NULL;
+            }
             Ext2InsertVcb(Vcb);
             Vcb = NULL;
             Vpb = NULL;
-            ObDereferenceObject(TargetDeviceObject);
+            ObDereferenceObject(MountDeviceObject);
 
         } else {
 
@@ -2561,6 +2624,10 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                     DEC_MEM_COUNT(PS_VCB, VolumeDeviceObject, sizeof(EXT2_VCB));
                 }
             }
+        }
+
+        if (Luks) {
+            Ext2LuksDereference(Luks);
         }
 
         if (!IrpContext->ExceptionInProgress) {
@@ -2863,6 +2930,7 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Ext2PurgeVolume(Vcb, TRUE);
         Ext2JournalSync(Vcb, TRUE);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        Ext2CryptForgetKeys(Vcb, NULL);
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
         Status = STATUS_SUCCESS;
