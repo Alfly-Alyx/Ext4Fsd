@@ -187,6 +187,21 @@ try:
             P('write 512 MB, 1 MiB blocks', 'seqw', f, 512, 1024, 0); do('del', f); P('write 512 MB, no cache', 'seqw', f, 512, 1024, 1); do('del', f); P('write 128 MB, 4 KiB blocks', 'seqw', f, 128, 4, 0); do('del', f)
             P('create 1000 small files', 'small', 'create', d, 1000, 4096); do('flush', l); remount(l); P('read 1000 small files', 'small', 'read', d, 1000, 4096); P('delete 1000 small files', 'small', 'delete', d, 1000, 4096)
         for v in vols: guard(v[2], prof, *v)
+        def pressure(g, fs, s, l):
+            """Small files are closed while the memory of the cache is taken back: e2fsck at the end tells if old metadata came back."""
+            d = l + ':\\p'; a = stats(s); r = set(); bad = 0
+            for i in range(40):
+                do('small', 'create', d + str(i), 60, 4096); r.add(do('empty'))
+                if i % 4 == 3: do('small', 'delete', d + str(i - 2), 60, 4096); do('empty')
+                if i % 10 == 9: time.sleep(6)
+            for i in range(40):
+                if i % 4 == 1: continue
+                try: do('small', 'read', d + str(i), 60, 4096)
+                except Hang: raise
+                except Exception as e: bad += 1; say(e)
+            b = stats(s); print('PRESSURE;%s;%s;%s; folders not readable: %d of 30; %d reads; %s' % (NAME, g, fs, bad, b[2] - a[2], r), flush=True)
+        for v in vols:
+            if v[0] == 'usb': guard(v[2], pressure, *v)
     for g, fss, opt, mb, n, rn, rounds in GROUPS:
         for rep in range(rounds):
             for v in vols:

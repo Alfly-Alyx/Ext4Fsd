@@ -11,6 +11,12 @@ public static class Agent {
   [DllImport("kernel32", SetLastError=true)] static extern IntPtr VirtualAlloc(IntPtr a, IntPtr n, uint t, uint p);
   static SerialPort port; static object wl = new object(); static IntPtr buf;
   static void Say(string s) { s = s.Replace("\r", " ").Replace("\n", " "); lock (wl) port.Write(s + "\n"); }
+  [DllImport("ntdll")] static extern int NtSetSystemInformation(int c, ref int v, int n);
+  [DllImport("ntdll")] static extern int RtlAdjustPrivilege(int p, bool on, bool thread, out bool old);
+  [DllImport("kernel32", SetLastError=true)] static extern bool SetSystemFileCacheSize(IntPtr min, IntPtr max, int f);
+  // the memory of the cache is written, then taken back: what is needed again must be read from the disk
+  static string Empty() { bool o; var s = ""; foreach (int p in new[] { 5, 13 }) s += RtlAdjustPrivilege(p, true, false, out o).ToString("x") + " "; s += SetSystemFileCacheSize((IntPtr)(-1), (IntPtr)(-1), 0);
+    foreach (int c in new[] { 2, 3, 4 }) { int v = c; s += " " + NtSetSystemInformation(80, ref v, 4).ToString("x"); } return s; }
   static Exception Err(string w) { return new Exception(w + " error " + Marshal.GetLastWin32Error()); }
   static SafeFileHandle Open(string f, bool write, bool create, bool nobuf) { var h = CreateFileW(f, write ? 0xC0000000 : 0x80000000, 1, IntPtr.Zero, create ? 2u : 3u, nobuf ? 0x20000080u : 0x80u, IntPtr.Zero); if (h.IsInvalid) throw Err("open " + f); return h; }
   static SafeFileHandle Vol(string l) { var h = CreateFileW(@"\\.\" + l + ":", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h.IsInvalid) throw Err("open volume"); return h; }
@@ -45,6 +51,7 @@ public static class Agent {
       case "small": return Small(a[1], a[2], int.Parse(a[3]), int.Parse(a[4]));
       case "keep": return Keep(a[1], int.Parse(a[3]), int.Parse(a[4]));
       case "closekept": foreach (var h in kept) h.Close(); kept.Clear(); return "ok";
+      case "empty": return Empty();
       case "del": File.Delete(a[1]); return "ok";
       case "flush": { var t = Stopwatch.StartNew(); using (var h = Vol(a[1])) if (!FlushFileBuffers(h)) throw Err("flush"); return Ms(t.Elapsed.TotalMilliseconds); }
       case "dismount": using (var h = Vol(a[1])) { FlushFileBuffers(h); Ctl(h, "lock", 0x90018); Ctl(h, "dismount", 0x90020); return "ok"; }
