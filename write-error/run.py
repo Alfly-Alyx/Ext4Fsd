@@ -18,7 +18,7 @@ def disk(serial, kind, zones, sig):
     f = '%s/%s.raw' % (W, serial); p = W + '/fs'; typ = 7  # diskpart gives no letter to 0x83
     if os.path.exists(p): os.remove(p)
     with open(p, 'wb') as g: g.truncate(SIZE * MB)
-    c = ['mkntfs', '-F', '-Q', '-q', '-p', '2048', '-H', '255', '-S', '63', p] if kind == 'ntfs' else ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-O', '^metadata_csum_seed,^orphan_file' + (',^has_journal' if kind == 'ext4-nojournal' else ''), p]
+    c = ['mkntfs', '-F', '-Q', '-q', '-p', '2048', '-H', '255', '-S', '63', p] if kind == 'ntfs' else ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-O', '^metadata_csum_seed,^orphan_file' + (',^has_journal' if kind == 'ext4-nojournal' else ',^extent,^64bit,^metadata_csum' if kind == 'ext3' else ''), p]
     r = sh(*c); assert r.returncode == 0, r.stderr
     b = bytearray(512); b[440:444] = struct.pack('<I', 0x5E580000 + sig); b[446:462] = struct.pack('<B3sB3sII', 0, b'\x20\x21\x00', typ, b'\xfe\xff\xff', 2048, SIZE * 2048); b[510:] = b'\x55\xaa'
     with open(f, 'wb') as g: g.write(b); g.seek(MB); g.write(open(p, 'rb').read()); g.truncate((SIZE + 4) * MB)
@@ -161,6 +161,9 @@ def refuse(serial, l, kind):
         rec('round %d %s' % (i, 'refused %.1f s, unplugged %.1f s later' % (a, b) if on else 'control'), 'e2fsck=%d replayed=%s folders=%d; %s' % (x.returncode, rep, dirs, re.sub(r'\s+', ' ', o)[:300]))
         do('dismount', l, t=900); ps('Set-Disk %s -IsOffline $true' % n, 200); open('/dev/mapper/' + serial, 'r+b').write(start); os.sync()
     rec('unplugged after refused writes', 'not clean %d of %d; without refusal %d of %d' % (tot[1][1], tot[1][0], tot[0][1], tot[0][0]))
+def append(serial, l, kind):
+    """Noncached writes that extend a file: the refused part must not become a part of it."""
+    attach(serial, l); events(serial + ' before'); arm(serial); rec('nobuf ' + serial, do('raw', '%s:\\nobuf' % l, 54, FILE, 'nobuf', t=600)); end(serial, l, kind, [('nobuf', 54, FILE)])
 def calls(serial, l, kind):
     attach(serial, l); events(serial + ' before'); arm(serial); fs = []
     for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
@@ -173,6 +176,7 @@ def meta(serial, l, kind):
 THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
 LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W'), ('NCOPY', 'ntfs', THREE, copies, 'N'), ('EPROT', 'ext4', [], protect, 'P'), ('NPROT', 'ntfs', [], protect, 'Q')]
 if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
+if NAME == 'n118': LIST = [('EAPP', 'ext4', DATA, append, 'R'), ('TAPP', 'ext3', DATA, append, 'S'), ('NAPP', 'ntfs', DATA, append, 'N')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
