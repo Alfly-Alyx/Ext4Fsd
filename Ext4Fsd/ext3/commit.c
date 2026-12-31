@@ -302,7 +302,7 @@ Ext2JournalReadJsb(IN PEXT2_VCB Vcb)
     NTSTATUS                Status;
 
     Status = Ext2ReadSync(Vcb, Journal->Runs[0].DiskBlock << BLOCK_BITS,
-                          BLOCK_SIZE, Journal->Jsb);
+                          BLOCK_SIZE, Journal->Jsb, FALSE);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
@@ -406,7 +406,7 @@ Ext2JournalWriteSuper(
     Length = CEILING_ALIGNED(ULONG, SUPER_BLOCK_OFFSET +
                              (ULONG)sizeof(EXT2_SUPER_BLOCK) - Start, SECTOR_SIZE);
 
-    Status = Ext2ReadSync(Vcb, Start, Length, Journal->Buffer);
+    Status = Ext2ReadSync(Vcb, Start, Length, Journal->Buffer, FALSE);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
