@@ -26,7 +26,7 @@ foreach ($d in @('L2', 'premier-mot1', 'EXT4', 45), @('L3', 'deux-mot2', 'EXT3',
 
 # what this driver doesn't read stays locked
 Online LX; Unlock (Pc) 'premier-mot1' 25; Note 'SHOT content'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'LX still locked' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline
-Online LC; (Pc).InvokeVerb('extluksunlock'); Start-Sleep 10; Note 'SHOT cipher'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'LC still locked' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline
+Online LC; Ask (Pc); Start-Sleep 10; Note 'SHOT cipher'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'LC still locked' (Menu (Pc)) 'Unlock with Ext2Fsd'; Offline
 # two at once, and the real menu
 Online L2; Online L3; Note '=== the Explorer'; $null = Start-Process explorer 'shell:Desktop' -PassThru; Start-Sleep 10; $win = $shell.Windows() | select -Last 1; $win.Navigate('::{20D04FE0-3AEA-1069-A2D8-08002B30309D}'); Start-Sleep 5; Note 'SHOT computer'; Start-Sleep 3; try { $win.Quit() } catch { }
 foreach ($d in 'L2', 'L3') { $k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Offline }
