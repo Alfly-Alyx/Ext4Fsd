@@ -1,0 +1,16 @@
+name: install
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'install/**', '.github/workflows/install.yml' ] } }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { ref: [ test/all-prs, test/next ], doc: [ INSTALL.md, INSTALL.fr.md ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: ./ci/install/test.ps1 ${{ matrix.doc }}
