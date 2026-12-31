@@ -164,6 +164,7 @@ protected:
 	afx_msg void OnFormat();
 	afx_msg void OnCheckVolume();
 	afx_msg void OnDefragment();
+	afx_msg void OnResizeVolume();
 	afx_msg void OnService();
 	virtual void OnCancel();
 	afx_msg void OnAbout();

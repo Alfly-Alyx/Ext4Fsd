@@ -6,6 +6,7 @@
 #include "Ext2MgrDlg.h"
 #include "Splash.h"
 #include "CheckVolume.h"
+#include "ResizeVolume.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -225,6 +226,18 @@ BOOL CExt2MgrApp::InitInstance()
         _stricmp(&__argv[1][1], "check") == 0 &&
         isalpha((UCHAR)__argv[2][0]) && __argv[2][1] == ':') {
         Ext2CheckDrive(__argv[2][0]);
+        return FALSE;
+    }
+
+    /* "/resize X:" shows a window, "/resize X: SIZE" doesn't */
+    if ((__argc == 3 || __argc == 4) &&
+        (__argv[1][0] == '/' || __argv[1][0] == '-') &&
+        _stricmp(&__argv[1][1], "resize") == 0 &&
+        isalpha((UCHAR)__argv[2][0]) && __argv[2][1] == ':') {
+        if (__argc == 4) {
+            ExitProcess(Ext2ResizeSilent(__argv[2][0], __argv[3]));
+        }
+        Ext2ResizeDrive(NULL, __argv[2][0]);
         return FALSE;
     }
 

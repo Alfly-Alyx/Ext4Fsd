@@ -1,15 +1,14 @@
 #!/bin/sh
 #
-# build.sh: builds e2fsck.exe from the sources of e2fsprogs.
+# build.sh: builds e2fsck.exe and resize2fs.exe from the sources of e2fsprogs.
 #
 # Works on Linux and in MSYS2 with git, make and mingw-w64. On Debian and
 # Ubuntu: apt install git make gcc-mingw-w64
 #
 # usage: ./build.sh [x64|x86]
 #
-# The result is Release/x64/e2fsck.exe or Release/x86/e2fsck.exe, it does not
-# need any other files. The same sources and the same versions of the compiler
-# give the same file.
+# The results are in Release/x64 or Release/x86, they do not need any other files.
+# The same sources and the same versions of the compiler give the same files.
 #
 # If the directory e2fsprogs exists beside this script, like in the archive made
 # by source.sh, it is used and nothing is downloaded.
@@ -91,3 +90,19 @@ WRAP=-Wl,--wrap=malloc,--wrap=open,--wrap=check_plausibility
     ../lib/libuuid.a ../lib/libcom_err.a -lws2_32 -lpthread)
 
 echo "$OUT/e2fsck.exe"
+
+# resize2fs, with the same access to the volume. online.c is only for Linux, see
+# resize.c
+OBJS="main.o extent.o resize2fs.o sim_progress.o resource_track.o"
+rm -f resize/*.o
+make -j$JOBS -C resize CFLAGS="$FLAGS" $OBJS
+$HOST-gcc -O2 -Wall -DHAVE_CONFIG_H -I lib \
+    -I "$SRC/lib" -I "$SRC/lib/ext2fs" -I lib/ext2fs \
+    -c "$TOP/resize.c" -o resize/resize.o
+(cd resize && $HOST-gcc -static -s -Wl,--no-insert-timestamp $WRAP \
+    -Wl,--wrap=ext2fs_open_file -o "$OUT/resize2fs.exe" \
+    $OBJS resize.o ../e2fsck/volume_io.o ../e2fsck/compat.o \
+    ../lib/libsupport.a ../lib/libext2fs.a ../lib/libe2p.a ../lib/libblkid.a \
+    ../lib/libuuid.a ../lib/libcom_err.a -lws2_32 -lpthread)
+
+echo "$OUT/resize2fs.exe"

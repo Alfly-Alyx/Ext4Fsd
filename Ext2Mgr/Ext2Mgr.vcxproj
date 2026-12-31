@@ -385,6 +385,10 @@
     <ClCompile Include="Ext2MgrDlg.cpp" />
     <ClCompile Include="Ext2Pipe.cpp" />
     <ClCompile Include="CheckVolume.cpp" />
+    <ClCompile Include="ResizeEngine.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ResizeVolume.cpp" />
     <ClCompile Include="HyperLink.cpp" />
     <ClCompile Include="MountPoints.cpp" />
     <ClCompile Include="PartBox.cpp" />
@@ -409,6 +413,8 @@
     <ClInclude Include="Ext2Mgr.h" />
     <ClInclude Include="Ext2MgrDlg.h" />
     <ClInclude Include="CheckVolume.h" />
+    <ClInclude Include="ResizeEngine.h" />
+    <ClInclude Include="ResizeVolume.h" />
     <ClInclude Include="HyperLink.h" />
     <ClInclude Include="MountPoints.h" />
     <ClInclude Include="ntdll.h" />
