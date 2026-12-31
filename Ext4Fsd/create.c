@@ -820,9 +820,10 @@ Ext2OverwriteEa(
         XattrRefAcquired = TRUE;
 
         //
-        // Remove all existing EA entries.
+        // Remove the existing EA entries. The attributes that Windows doesn't
+        // know, as the access rights of Linux, are kept.
         //
-        ext4_xattr_purge_items(&xattr_ref);
+        ext4_xattr_remove_user_items(&xattr_ref);
         xattr_ref.dirty = TRUE;
         Status = STATUS_SUCCESS;
 
@@ -852,36 +853,28 @@ Ext2OverwriteEa(
                 &EaBuffer[EaBufferLength] :
                 (PCHAR)FullEa + FullEa->NextEntryOffset)) {
 
-            int ret;
             OEM_STRING EaName;
 
             EaName.MaximumLength = EaName.Length = FullEa->EaNameLength;
             EaName.Buffer = &FullEa->EaName[0];
 
-            Status = Ext2WinntError(ret =
-                ext4_fs_set_xattr(&xattr_ref,
+            if (FullEa->EaValueLength == 0) {
+                ext4_fs_remove_xattr(&xattr_ref,
+                    EXT4_XATTR_INDEX_USER,
+                    EaName.Buffer,
+                    EaName.Length);
+                continue;
+            }
+
+            Status = Ext2WinntError(
+                ext4_fs_replace_xattr(&xattr_ref,
                     EXT4_XATTR_INDEX_USER,
                     EaName.Buffer,
                     EaName.Length,
                     &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                    FullEa->EaValueLength,
-                    TRUE));
-            if (!NT_SUCCESS(Status) && ret != -ENODATA)
+                    FullEa->EaValueLength));
+            if (!NT_SUCCESS(Status))
                 __leave;
-
-            if (ret == -ENODATA) {
-                Status = Ext2WinntError(
-                    ext4_fs_set_xattr(&xattr_ref,
-                        EXT4_XATTR_INDEX_USER,
-                        EaName.Buffer,
-                        EaName.Length,
-                        &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                        FullEa->EaValueLength,
-                        FALSE));
-                if (!NT_SUCCESS(Status))
-                    __leave;
-
-            }
         }
     }
     __finally {
