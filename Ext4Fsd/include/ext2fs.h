@@ -666,6 +666,10 @@ typedef struct _EXT2_JOURNAL {
     LONG                        DataWrites;
     KEVENT                      DataWritten;
 
+    // The disk refused a write or a flush: what it had accepted before could
+    // be lost, so nothing can be committed until the volume is mounted again
+    LONG                        WriteFailed;
+
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
 
