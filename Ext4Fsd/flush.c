@@ -186,6 +186,49 @@ Ext2FlushFile (
     return IoStatus.Status;
 }
 
+/*
+ * All Fcbs of the volume, each with a reference. The list can only be read with
+ * FcbLock: Ext2QueryUnusedFcb moves Fcbs to a list of its own thread and frees
+ * them, and it changes the order of the others. FcbLock can't be kept while a
+ * file is flushed. Drop the references with Ext2DerefXcb, then free the array.
+ */
+static PEXT2_FCB *
+Ext2ReferenceFcbs(
+    IN PEXT2_VCB            Vcb,
+    OUT PULONG              Count
+)
+{
+    PEXT2_FCB      *Fcbs;
+    PLIST_ENTRY     ListEntry;
+    ULONG           Total = 0;
+
+    *Count = 0;
+
+    ExAcquireResourceSharedLite(&Vcb->FcbLock, TRUE);
+
+    for (ListEntry = Vcb->FcbList.Flink;
+            ListEntry != &Vcb->FcbList;
+            ListEntry = ListEntry->Flink ) {
+        Total++;
+    }
+
+    Fcbs = Ext2AllocatePool(PagedPool, (Total + 1) * sizeof(PEXT2_FCB),
+                            EXT2_FLIST_MAGIC);
+    if (Fcbs) {
+        for (ListEntry = Vcb->FcbList.Flink;
+                ListEntry != &Vcb->FcbList;
+                ListEntry = ListEntry->Flink ) {
+            Fcbs[*Count] = CONTAINING_RECORD(ListEntry, EXT2_FCB, Next);
+            Ext2ReferXcb(&Fcbs[*Count]->ReferenceCount);
+            (*Count)++;
+        }
+    }
+
+    ExReleaseResourceLite(&Vcb->FcbLock);
+
+    return Fcbs;
+}
+
 NTSTATUS
 Ext2FlushFiles(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -195,8 +238,8 @@ Ext2FlushFiles(
 {
     NTSTATUS        Status = STATUS_SUCCESS, rc;
 
-    PEXT2_FCB       Fcb;
-    PLIST_ENTRY     ListEntry;
+    PEXT2_FCB       Fcb, *Fcbs;
+    ULONG           Count, i;
 
     if (IsVcbReadOnly(Vcb)) {
         return STATUS_SUCCESS;
@@ -204,12 +247,15 @@ Ext2FlushFiles(
 
     DEBUG(DL_INF, ( "Flushing Files ...\n"));
 
-    // Flush all Fcbs in Vcb list queue.
-    for (ListEntry = Vcb->FcbList.Flink;
-            ListEntry != &Vcb->FcbList;
-            ListEntry = ListEntry->Flink ) {
+    Fcbs = Ext2ReferenceFcbs(Vcb, &Count);
+    if (Fcbs == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
-        Fcb = CONTAINING_RECORD(ListEntry, EXT2_FCB, Next);
+    // Flush all Fcbs in Vcb list queue.
+    for (i = 0; i < Count; i++) {
+
+        Fcb = Fcbs[i];
         ExAcquireResourceExclusiveLite(
             &Fcb->MainResource, TRUE);
         rc = Ext2FlushFile(IrpContext, Fcb, NULL);
@@ -222,7 +268,9 @@ Ext2FlushFiles(
                 Status = rc;
         }
         ExReleaseResourceLite(&Fcb->MainResource);
+        Ext2DerefXcb(&Fcb->ReferenceCount);
     }
+    Ext2FreePool(Fcbs, EXT2_FLIST_MAGIC);
 
     return Status;
 }
