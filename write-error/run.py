@@ -176,7 +176,7 @@ def meta(serial, l, kind):
 THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
 LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W'), ('NCOPY', 'ntfs', THREE, copies, 'N'), ('EPROT', 'ext4', [], protect, 'P'), ('NPROT', 'ntfs', [], protect, 'Q')]
 if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
-if NAME == 'n118': LIST = [('EAPP', 'ext4', DATA, append, 'R'), ('TAPP', 'ext3', DATA, append, 'S'), ('NAPP', 'ntfs', DATA, append, 'N')]
+if NAME == 'n118': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
@@ -190,7 +190,7 @@ try:
     for i in range(80):
         try: hello.get(timeout=30); break
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
-    else: raise SystemExit('Windows did not start')
+    else: screen('no-start'); raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
     if os.environ.get('PROBE'):
         for x in ('Get-Date', '(Get-PhysicalDisk | Out-String)', '(Get-Disk | Out-String)', "'list disk' | Set-Content C:\\t\\l.txt; (diskpart /s C:\\t\\l.txt | Out-String)", "Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2, 3 } | Group ProviderName, Id | % { \"$($_.Count) $($_.Name) $($_.Group[0].Message)\" }"):

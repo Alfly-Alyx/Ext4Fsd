@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: next, ref: test/next }, { n: n118, ref: next/118-file-data } ] } }
+    strategy: { matrix: { include: [ { n: n119, ref: next/119-data-loss }, { n: n118, ref: next/118-file-data } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -32,7 +32,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 110
-    strategy: { fail-fast: false, matrix: { n: [ next, n118 ], rep: [ dm ] } }
+    strategy: { fail-fast: false, matrix: { n: [ n119, n118 ], rep: [ dm ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
