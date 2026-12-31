@@ -15,7 +15,7 @@ if [ -f stall-only ]; then
   (cd $W/src/q && ./configure --python=/usr/bin/python3 --prefix=/usr --target-list=x86_64-softmmu --enable-kvm --disable-install-blobs --disable-docs --disable-tools --disable-werror --firmwarepath=/usr/share/qemu:/usr/share/seabios:/usr/lib/ipxe/qemu >/dev/null && ninja -C build qemu-system-x86_64 | tail -1 && cp build/qemu-system-x86_64 /usr/bin/qemu-key) || exit 1
   rm -rf $W/src
 fi
-L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
+L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 3; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* sys/Ext2Fsd.sys sys/test.cer m/t/; mkdir -p m/Windows/Panther; cp guest/unattend.xml m/Windows/Panther/; [ -d m/Windows/System32/Sysprep ] && cp guest/unattend.xml m/Windows/System32/Sysprep/
 umount m; losetup -d $L; sync

@@ -179,11 +179,11 @@ def stall(n):
 def reset(n):
     """The key stops answering during a load, until Windows resets it."""
     for i in range(1, n + 1):
-        nt = i % 4 == 0; s = ('NTF%d' if nt else 'RST%d') % i; disk(s, 'NT' if nt else 'E4' if i % 3 == 0 else 'E3', 200 + i); k = plug(s, 'V'); j = start('load', 'V:', 32, 4, 0); time.sleep(3 + i % 5 * .37)
+        nt = i % 4 == 0; s = ('NTF%d' if nt else 'RST%d') % i; disk(s, 'NT' if nt else 'E4' if i % 3 == 0 else 'E3', 200 + i); k = plug(s, 'V'); j = start('load', 'V:', 32, 3, 0); c = start('nocache', 'V:\\nocache.bin', 32); time.sleep(3 + i % 5 * .37)
         open('/tmp/drop', 'w').close(); t = time.time()
         while os.path.exists('/tmp/drop') and time.time() - t < 20: time.sleep(.01)
         say('answer dropped' if not os.path.exists('/tmp/drop') else 'nothing to drop')
-        r = wait(j, 150, 'load, round %d %s' % (i, s)); rec('round %d %s' % (i, s), r)
+        r = wait(j, 150, 'load, round %d %s' % (i, s)); rec('round %d %s' % (i, s), r); rec('no cache %d %s' % (i, s), wait(c, 60, 'no cache, round %d %s' % (i, s)))
         try: rec('write after ' + s, do('write', 'V:\\after%d' % i, 9, 5000, 'close', t=60))
         except Hang: raise Hang('write after the reset, round %d' % i)
         pull(k); wait_gone('V')

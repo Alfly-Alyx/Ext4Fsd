@@ -29,6 +29,21 @@ public static class Agent {
     while (DateTime.Now < end) { Thread.Sleep(100); for (int t = 0; t < nt; t++) if ((DateTime.Now - since[t]).TotalMilliseconds > 3000 && !told) { told = true; Say("STALL thread " + t + " rounds=" + ops); } }
     int stuck = 0; foreach (var th in ts) if (!th.Join(Math.Max(1, (int)(end.AddSeconds(60) - DateTime.Now).TotalMilliseconds))) stuck++;
     lock (err) return "rounds=" + ops + " wrong=" + bad + " stuck threads=" + stuck + " longest=" + (int)worst + "ms errors=" + err.Count + (err.Count > 0 ? " first: " + err[0] : ""); }
+  // reads and writes blocks of 64 KiB without the cache, on one handle; every request that fails is counted with its error
+  [DllImport("kernel32", SetLastError=true)] static extern bool ReadFile(SafeFileHandle h, IntPtr b, int n, out int r, IntPtr ov);
+  [DllImport("kernel32", SetLastError=true)] static extern bool WriteFile(SafeFileHandle h, IntPtr b, int n, out int r, IntPtr ov);
+  [DllImport("kernel32", SetLastError=true)] static extern bool SetFilePointerEx(SafeFileHandle h, long p, IntPtr np, uint m);
+  [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr a, IntPtr n, uint t, uint p);
+  static string NoCache(string f, int sec) { const int B = 65536; int reads = 0, writes = 0, wrong = 0, reopen = 0; double worst = 0; var err = new SortedDictionary<string, int>(); var seed = new int[64]; var mem = VirtualAlloc(IntPtr.Zero, (IntPtr)B, 0x3000, 4); var got = new byte[B];
+    Action<string> fail = w => { string k = w + " error " + Marshal.GetLastWin32Error(); err[k] = err.ContainsKey(k) ? err[k] + 1 : 1; }; SafeFileHandle h = null; var end = DateTime.Now.AddSeconds(sec); int r, i = 0;
+    while (DateTime.Now < end) { var t0 = DateTime.Now;
+      if (h == null) { h = CreateFileW(f, 0xC0000000, 3, IntPtr.Zero, 4, 0x20000080, IntPtr.Zero); if (h.IsInvalid) { fail("open"); h = null; Thread.Sleep(200); continue; } reopen++; }
+      int b = i % 64, q = (i * 7) % 64; i++; bool ok = true;
+      Marshal.Copy(Data(i, B), 0, mem, B); seed[b] = 0; SetFilePointerEx(h, (long)b * B, IntPtr.Zero, 0);
+      if (WriteFile(h, mem, B, out r, IntPtr.Zero) && r == B) { writes++; seed[b] = i; } else { fail("write"); ok = false; }
+      if (seed[q] != 0) { SetFilePointerEx(h, (long)q * B, IntPtr.Zero, 0); if (ReadFile(h, mem, B, out r, IntPtr.Zero) && r == B) { reads++; Marshal.Copy(mem, got, 0, B); if (!Same(got, Data(seed[q], B))) wrong++; } else { fail("read"); ok = false; } }
+      if (!ok) { h.Close(); h = null; Thread.Sleep(100); } var ms = (DateTime.Now - t0).TotalMilliseconds; if (ms > worst) worst = ms; }
+    if (h != null) h.Close(); string o = ""; foreach (var e in err) o += ", " + e.Key + " x" + e.Value; return "reads=" + reads + " writes=" + writes + " wrong=" + wrong + " opened=" + reopen + " longest=" + (int)worst + "ms errors:" + (o == "" ? " none" : o.Substring(1)); }
   static string Small(string d, int n) { Directory.CreateDirectory(d); var b = Data(7, 2000); var t = DateTime.Now; string e1 = "", e2 = ""; int bad = 0, lost = 0;
     for (int i = 0; i < n; i++) try { File.WriteAllBytes(d + "\\p" + i, b); } catch (Exception e) { if (bad++ == 0) e1 = " first: " + e.Message; } int ms = (int)(DateTime.Now - t).TotalMilliseconds;
     for (int i = 0; i < n; i++) try { if (!Same(File.ReadAllBytes(d + "\\p" + i), b)) throw new Exception("wrong data p" + i); } catch (Exception e) { if (lost++ == 0) e2 = " first: " + e.Message; }
@@ -58,6 +73,7 @@ public static class Agent {
       case "flush": return Flush(a[1]);
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
+      case "nocache": return NoCache(a[1], int.Parse(a[2]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "race": return Race(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
