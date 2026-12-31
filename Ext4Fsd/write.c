@@ -1589,10 +1589,13 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             IrpContext->MajorFunction -= IRP_MJ_MAXIMUM_FUNCTION;
 
         /* The disk refused the data: the file must not keep its new size, it
-           would show what deleted files have left in the new blocks. */
+           would show what deleted files have left in the new blocks. If the
+           volume has to be verified, the request will be done again later and
+           extends the file again. */
         if (Irp && MainResourceAcquired && OldFileSize >= 0 &&
-            !IrpContext->ExceptionInProgress && !NT_SUCCESS(Status) &&
-            Status != STATUS_CANT_WAIT) {
+            (IrpContext->ExceptionInProgress ?
+             IrpContext->ExceptionCode == STATUS_VERIFY_REQUIRED :
+             !NT_SUCCESS(Status) && Status != STATUS_CANT_WAIT)) {
 
             LARGE_INTEGER   Size;
 
@@ -1611,12 +1614,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
                 Fcb->Header.AllocationSize = Size;
                 Ext2SaveInode(IrpContext, Vcb, Fcb->Inode);
+                if (CcIsFileCached(FileObject)) {
+                    CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
+                }
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 /* cleanup will free the blocks */
                 SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_WRITE);
-            }
-            if (CcIsFileCached(FileObject)) {
-                CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
             }
         }
 
