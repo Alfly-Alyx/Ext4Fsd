@@ -92,3 +92,9 @@ m1 n120-logon damaged n120 gui6
 m2 n119-mark dataloss n119 mark
 m2 n120-logon damaged n120 gui6
 u1 n119-dataloss dataloss n119
+s1 next-damaged damaged next
+s1 next-raid raid next
+s1 next-use damaged next gui5
+s2 next-damaged damaged next
+s2 next-raid raid next
+s2 next-use damaged next gui5

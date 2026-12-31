@@ -99,7 +99,7 @@ if ($mode -in 'gui3', 'gui4', 'gui5', 'gui6', 'gui7') { [void][N.W]::ShowWindow(
   function Toast-Text { $h = [N.T]::Toast(); if ($h -eq [IntPtr]::Zero) { return '' }; try { return 'toast: ' + ((Texts ($ae::FromHandle($h)) 0) -join ' | ') } catch { return 'toast' } }
   function Attach($n, $rm, $snap = 'off') { $script:v0 = @(Get-Volume | ? DriveLetter | % DriveLetter); $script:t0 = Get-Date; Mon "drive_add 0 if=none,id=$n,format=raw,file=/mnt/usb/$n.raw,snapshot=$snap"; Mon "device_add usb-storage,bus=xhci.0,drive=$n,id=u$n,removable=$rm" }
   function Age { [int]((Get-Date) - $t0).TotalSeconds }
-  function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; "'$l' $((Get-Volume $l -EA 0).DriveType) $([IO.DriveInfo]::new("$l").DriveFormat) $(Dirty $l)" }
+  function Letter { $script:l = Get-Volume | ? { $_.DriveLetter -and $_.DriveLetter -notin $v0 } | % DriveLetter | select -First 1; if (!$l) { return 'no letter' }; "'$l' $((Get-Volume $l -EA 0).DriveType) $([IO.DriveInfo]::new("$l").DriveFormat) $(Dirty $l)" }
   function Events { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 55; StartTime = $t0 } -EA 0 | ? ProviderName -eq 'Ext2Fsd').Count }
   function Others { $r = foreach ($w in $ae::RootElement.FindAll('Children', $all)) { try { $k = $w.Current; if ($k.ClassName -notin 'ConsoleWindowClass', 'Shell_TrayWnd', 'Progman', 'WorkerW', 'CASCADIA_HOSTING_WINDOW_CLASS', 'Windows.UI.Core.CoreWindow') { "[$($k.ClassName)] $($k.Name)" } } catch { } }; @($r) -join ', ' }
   function Wait-Toast($s) { $x = ''; while ((Age) -lt $s) { $x = Toast-Text; if ($x) { break }; Start-Sleep -Milliseconds 300 }; if ($x) { Start-Sleep 1; $y = Toast-Text; if ($y) { $x = $y } }; $x }
