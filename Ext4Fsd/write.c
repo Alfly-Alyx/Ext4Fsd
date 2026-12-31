@@ -1592,6 +1592,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         Status = Ext2ZeroDiskRange(IrpContext, Vcb, Fcb->Mcb,
                                         Fcb->Header.ValidDataLength.QuadPart,
                                         ByteOffset.QuadPart, TRUE);
+                        Ext2VerifyAndRetry(IrpContext, Vcb, Status);
                         if (!NT_SUCCESS(Status)) {
                             __leave;
                         }
@@ -1599,6 +1600,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                     Status = Ext2ZeroNewBlocks(IrpContext, Vcb, Fcb->Mcb,
                                                ByteOffset.QuadPart, Length);
+                    Ext2VerifyAndRetry(IrpContext, Vcb, Status);
                     if (!NT_SUCCESS(Status)) {
                         __leave;
                     }
@@ -1629,6 +1631,8 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                      );
 
             Irp = IrpContext->Irp;
+
+            Ext2VerifyAndRetry(IrpContext, Vcb, Status);
 
             if (NT_SUCCESS(Status) && !CacheWriter) {
 

@@ -785,6 +785,9 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
+            /* a request done again has the status of the first try */
+            Irp->IoStatus.Status = STATUS_SUCCESS;
+
             Status = Ext2ReadInode(
                          IrpContext,
                          Vcb,
@@ -794,6 +797,8 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                          BytesRead,
                          TRUE,
                          NULL );
+
+            Ext2VerifyAndRetry(IrpContext, Vcb, Status);
 
             /* we need re-queue this request in case STATUS_CANT_WAIT
                and fail it in other failure cases  */
