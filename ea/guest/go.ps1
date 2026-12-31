@@ -24,9 +24,9 @@ foreach ($vol in $letter.Keys) { $d = "$($letter[$vol]):\ea"; New-Item $d -ItemT
   Step 'remove one' ([E]::Set($f, 'BB', '')) $f; Step 'remove one that is not there' ([E]::Set($f, 'ZZ', '')) $f
   Step 'invalid second name' ([E]::Set($f, 'A', 'bad', 'q*r', '1')) $f
   Step 'remove all' ([E]::Set($f, 'A', '', 'C', '', 'D', '')) $f; Step 'again after remove all' ([E]::Set($f, 'E', '7')) $f
-  $f = "$d\many"; $a = 1..20 | % { "N$_"; [string][char](96 + $_) * 20 }; Step 'twenty' ([E]::Set($f, $a)) $f
+  $f = "$d\many"; $a = 1..20 | % { "N$_"; [string][char](96 + $_) * 20 }; Step 'twenty' ([E]::Set($f, [string[]]$a)) $f
   Step 'change the tenth' ([E]::Set($f, 'N10', 'Z' * 50)) $f; Step 'shorten the tenth' ([E]::Set($f, 'N10', 'z')) $f
-  $a = 2..20 | % { "N$_"; '' }; Step 'keep the first' ([E]::Set($f, $a)) $f
+  $a = 2..20 | % { "N$_"; '' }; Step 'keep the first' ([E]::Set($f, [string[]]$a)) $f
   $f = "$d\size"; Step 'long value' ([E]::Set($f, 'L', 'l' * 800, 'S', 's')) $f; Step 'other changed' ([E]::Set($f, 'S', 't')) $f; Step 'long value removed' ([E]::Set($f, 'L', '')) $f
   Step 'too long for ext' ([E]::Set($f, 'H', 'h' * 5000)) $f
   $f = "$d\case"; Step 'small letters' ([E]::Set($f, 'mixed', '1')) $f; Step 'capital letters' ([E]::Set($f, 'MIXED', '2')) $f

@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: before, ref: 3acd7886ea9e70edab9ac3cfcb975dd573ff4918 }, { n: names, ref: feature/names-and-links } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: names, ref: feature/names-and-links }, { n: next, ref: test/next } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -26,7 +26,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { n: [ before, names ] } }
+    strategy: { fail-fast: false, matrix: { n: [ names, next ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
