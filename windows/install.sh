@@ -14,7 +14,7 @@ cp -r $H/cd $D/cd; case $OS in *fr) sed -i 's/en-US/fr-FR/g; s/Administrators/Ad
 genisoimage -quiet -J -r -o $D/cd.iso $D/cd; truncate -s 40G $RAW
 grep -m1 'model name' /proc/cpuinfo
 # On machines with an AMD processor, the setup of Windows 10 often stays at its logo if QEMU has several processors and the
-# hv_ options: 6 of 12 starts, never without one of both (0 of 6), and never on Intel (0 of 36). It writes to the disk after
+# hv_ options: 7 of 12 starts, never without one of both (0 of 6), and never on Intel (0 of 36). It writes to the disk after
 # 90 s if it runs: if the disk is still empty later, start again.
 # So the suites don't use the hv_ options either: Windows also stayed at its logo when a suite started it again.
 HV=hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time; C=("host,pmu=off -smp 4" "host,pmu=off,$HV -smp 1" "host,pmu=off -smp 4" "host,pmu=off,$HV -smp 1")
