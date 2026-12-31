@@ -27,6 +27,10 @@ public static class Agent {
     for (int i = 0; i < count; i++) { string f = d + "\\file" + i + ".txt"; if (op == "delete") { File.Delete(f); continue; }
       using (var h = Open(f, op == "create", op == "create", false)) if (!(op == "create" ? WriteFile(h, buf, size, out r, IntPtr.Zero) : ReadFile(h, buf, size, out r, IntPtr.Zero)) || r != size) throw Err(f); }
     if (op == "delete") Directory.Delete(d); return Ms(t.Elapsed.TotalMilliseconds); }
+  // writes blocks, and leaves the file opened (kb = 0: blocks of 1000 bytes)
+  static System.Collections.Generic.List<SafeFileHandle> kept = new System.Collections.Generic.List<SafeFileHandle>();
+  static string Keep(string f, int kb, int count) { int n = kb == 0 ? 1000 : kb * 1024, r; var b = new byte[n]; for (int i = 0; i < n; i++) b[i] = (byte)(i * 31 + (i >> 8) + 1); Marshal.Copy(b, 0, buf, n);
+    var t = Stopwatch.StartNew(); var h = Open(f, true, true, false); for (int i = 0; i < count; i++) if (!WriteFile(h, buf, n, out r, IntPtr.Zero)) throw Err("write"); kept.Add(h); return Ms(t.Elapsed.TotalMilliseconds); }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] + " WriteCacheEnableOverride=" + b[7] : "error " + Marshal.GetLastWin32Error(); } }
   // IOCTL_DISK_GET_CACHE_INFORMATION: is the write cache of the disk enabled
@@ -39,6 +43,8 @@ public static class Agent {
       case "rndw": return Rnd(true, a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "rndr": return Rnd(false, a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "small": return Small(a[1], a[2], int.Parse(a[3]), int.Parse(a[4]));
+      case "keep": return Keep(a[1], int.Parse(a[3]), int.Parse(a[4]));
+      case "closekept": foreach (var h in kept) h.Close(); kept.Clear(); return "ok";
       case "del": File.Delete(a[1]); return "ok";
       case "flush": { var t = Stopwatch.StartNew(); using (var h = Vol(a[1])) if (!FlushFileBuffers(h)) throw Err("flush"); return Ms(t.Elapsed.TotalMilliseconds); }
       case "dismount": using (var h = Vol(a[1])) { FlushFileBuffers(h); Ctl(h, "lock", 0x90018); Ctl(h, "dismount", 0x90020); return "ok"; }
