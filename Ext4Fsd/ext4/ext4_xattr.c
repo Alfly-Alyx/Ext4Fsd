@@ -476,6 +476,42 @@ ext4_xattr_lookup_item(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
 	return ext4_xattr_item_search(xattr_ref, &tmp);
 }
 
+/*
+ * Windows doesn't distinguish capital and small letters in the names of
+ * attributes. The same name is preferred, as Linux can create both.
+ */
+static struct ext4_xattr_item *
+ext4_xattr_lookup_any_case(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
+			   const char *name, size_t name_len)
+{
+	struct ext4_xattr_item *item =
+		ext4_xattr_lookup_item(xattr_ref, name_index, name, name_len);
+
+	if (item || name_index != EXT4_XATTR_INDEX_USER)
+		return item;
+
+	list_for_each_entry(item, &xattr_ref->ordered_list, struct ext4_xattr_item, list_node) {
+		size_t i;
+
+		if (item->name_index != name_index || item->name_len != name_len)
+			continue;
+
+		for (i = 0; i < name_len; i++) {
+			char a = item->name[i], b = name[i];
+
+			if (a >= 'a' && a <= 'z')
+				a -= 'a' - 'A';
+			if (b >= 'a' && b <= 'z')
+				b -= 'a' - 'A';
+			if (a != b)
+				break;
+		}
+		if (i == name_len)
+			return item;
+	}
+	return NULL;
+}
+
 static struct ext4_xattr_item *
 ext4_xattr_insert_item(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
 		       const char *name, size_t name_len, const void *data,
@@ -1090,15 +1126,23 @@ Finish:
 
 /*
  * Adds an attribute, or replaces it if the file already has it. The others are
- * not changed.
+ * not changed. An attribute that is replaced keeps its name as it was written,
+ * so that Linux still finds it.
  */
 int ext4_fs_replace_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 	const char *name, size_t name_len, const void *data,
 	size_t data_size)
 {
 	int ret = 0;
+	char old_name[256];
+	struct ext4_xattr_item *item =
+		ext4_xattr_lookup_any_case(ref, name_index, name, name_len);
 
-	ext4_xattr_remove_item(ref, name_index, name, name_len);
+	if (item) {
+		memcpy(old_name, item->name, name_len);
+		name = old_name;
+		ext4_xattr_remove_item(ref, name_index, name, name_len);
+	}
 	ext4_xattr_insert_item(ref, name_index, name, name_len,
 		data, data_size, &ret);
 	return ret;
@@ -1107,7 +1151,13 @@ int ext4_fs_replace_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 int ext4_fs_remove_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 			 const char *name, size_t name_len)
 {
-	return ext4_xattr_remove_item(ref, name_index, name, name_len);
+	struct ext4_xattr_item *item =
+		ext4_xattr_lookup_any_case(ref, name_index, name, name_len);
+
+	if (!item)
+		return -ENOENT;
+
+	return ext4_xattr_remove_item(ref, name_index, item->name, name_len);
 }
 
 int ext4_fs_get_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
@@ -1117,7 +1167,7 @@ int ext4_fs_get_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 	int ret = 0;
 	size_t item_size = 0;
 	struct ext4_xattr_item *item =
-	    ext4_xattr_lookup_item(ref, name_index, name, name_len);
+	    ext4_xattr_lookup_any_case(ref, name_index, name, name_len);
 
 	if (!item) {
 		ret = -ENODATA;
