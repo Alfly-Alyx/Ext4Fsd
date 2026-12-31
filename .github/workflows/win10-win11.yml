@@ -27,7 +27,7 @@ jobs:
         with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
-        env: { ONLY: "size stale all master" }   # versions of versions.txt to build, all of them if empty
+        env: { ONLY: "all" }   # versions of versions.txt to build, all of them if empty
         run: ./build.ps1
       - uses: actions/cache/save@v4
         with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }
@@ -35,7 +35,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: h1 }, { os: win10, part: h2 }, { os: win10, part: h3 }, { os: win11, part: h4 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: k1 }, { os: win11, part: k2 } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4

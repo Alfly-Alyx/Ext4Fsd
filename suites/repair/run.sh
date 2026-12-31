@@ -5,7 +5,7 @@ W=/mnt/w; mkdir -p $W; bash mkdisks.sh $W || exit 1
 cp --sparse=always ${BASE:-/mnt/base.raw} $W/win.raw || exit 1
 L=$(losetup -fP --show $W/win.raw); udevadm settle; sleep 2; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
-mkdir m/t; cp guest/* pkg/* $TOP/suites/dialogs.ps1 m/t/
+mkdir m/t; cp guest/* pkg/* $TOP/suites/dialogs.ps1 $TOP/suites/place.ps1 m/t/
 [ "$1" = limited ] && touch m/t/limited.txt
 umount m; losetup -d $L; sync
 D=; i=0; for s in GPT GPTFMT RO ROFMT JNL GUI; do D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device ide-hd,bus=ahci.$i,drive=d$i,serial=$s"; i=$((i+1)); done

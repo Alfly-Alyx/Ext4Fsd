@@ -1,4 +1,4 @@
-# dot-sourced by go.ps1 : the windows opened by the installer, also when they are behind other windows
+# dot-sourced by go.ps1 : the windows opened by the programs, also when they are behind other windows
 Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class Dlg { delegate bool EP(IntPtr h, IntPtr l); [DllImport("user32")] static extern bool EnumWindows(EP f, IntPtr l); [DllImport("user32")] static extern bool EnumChildWindows(IntPtr p, EP f, IntPtr l);

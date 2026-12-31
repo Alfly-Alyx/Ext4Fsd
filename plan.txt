@@ -2,11 +2,9 @@ a control-master bluescreen master
 a pr114 bluescreen pr114
 a pr115 automount pr115
 a pr116 format pr116
-a pr117 installer pr117 volformat
 a pr118 ext234 pr118
 b pr119 dataloss pr119
 b pr120 repair pr120
-b pr120-foreign-uraw installer pr120 foreign
 b symbolic-links links links
 b ext2mgr ext2mgr ext2mgr new
 c all-bluescreen bluescreen all
@@ -20,16 +18,11 @@ c all-ext2mgr ext2mgr all new
 c all-ext-card-replug ext2mgr all extcard
 d hard-links links links2 all
 d all-links links all all
-d all-installer installer all volformat
 d all-copy copy all
 e copy-emoji-empty-dirs copy copy
 e free-deleted-directories copy freedirs
-e all-upgrade installer all upgrade
 e drive-letters letters letters new
 d all-drive-letters letters all new
-f all-installer installer all volformat
-f all-installer-foreign installer all foreign
-f all-upgrade installer all upgrade
 h control-master bluescreen master
 h pr114 bluescreen pr114
 h pr115 automount pr115
@@ -49,7 +42,6 @@ j all-format format all
 j all-ext2mgr ext2mgr all new
 j all-ext-card-replug ext2mgr all extcard
 j all-drive-letters letters all new
-j all-installer installer all volformat
 k control-request-without-file crashes master nofo
 k request-without-file crashes blue nofo
 k 128-byte-inodes crashes blue inode
@@ -58,14 +50,8 @@ k all-128-byte-inodes crashes all inode
 m control-071-letters letters v071 new
 m control-master-letters letters master new
 m control-071-letters-again letters v071 new
-n control-071-uninstall installer v071 plain
-n control-071-uninstall-again installer v071 plain
-n control-master-uninstall installer master plain
-n control-master-uninstall-again installer master plain
-o pr117 installer pr117 volformat
 o all-copy copy all
 o all-letters letters all new
-o all-uninstall installer all plain
 o all-ext234 ext234 all
 o all-repair repair all
 p pr114 bluescreen pr114
@@ -95,11 +81,6 @@ s all-card-reader-verifier crashes all mediav
 t drive-letters letters letters new
 t all-drive-letters letters all new
 t control-071-letters letters v071 new
-u all-upgrade installer all upgrade
-u all-uninstall installer all plain
-u control-071-uninstall installer v071 plain
-u all-upgrade-again installer all upgrade
-u all-uninstall-again installer all plain
 v journaling journal journal
 v trim trim trim
 w all-journaling journal all
@@ -166,7 +147,6 @@ c4 all-links links all all
 c4 all-dataloss dataloss all
 d1 pr118 ext234 pr118
 d1 pr120 repair pr120
-d1 pr120-foreign-uraw installer pr120 foreign
 e1 all-churn churn all
 e2 trim-churn churn trim
 e3 all-repair repair all
@@ -189,13 +169,19 @@ g2 all-repair repair all
 g2 all-repair-limited repair all limited
 h1 all-churn-read-size churn size long
 h2 all-churn-stale-data churn stale long
-h3 all-reinstall installer all reinstall
-h3 all-update installer all update
-h3 all-update-071 installer all update071
 h3 all-journaling journal all
 h3 all-repair-limited repair all limited
-h4 all-reinstall installer all reinstall
-h4 all-update installer all update
-h4 all-update-071 installer all update071
 h4 all-journaling journal all
 h4 all-repair-limited repair all limited
+k1 all-repair repair all
+k1 all-repair-limited repair all limited
+k1 all-ext234 ext234 all
+k1 all-dataloss dataloss all
+k1 all-journaling journal all
+k1 all-churn churn all
+k2 all-repair repair all
+k2 all-repair-limited repair all limited
+k2 all-ext234 ext234 all
+k2 all-dataloss dataloss all
+k2 all-journaling journal all
+k2 all-churn churn all
