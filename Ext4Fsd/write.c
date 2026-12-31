@@ -205,6 +205,17 @@ Ext2ZeroData (
     return rc;
 }
 
+/* If the device can be unplugged, its own cache must not keep what is written by
+   the user or by a flush. As in fastfat, only the lazy writer doesn't care. */
+static VOID
+Ext2SetWriteThrough(IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb)
+{
+    if (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) &&
+        IoGetTopLevelIrp() != (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP) {
+        SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH);
+    }
+}
+
 VOID
 Ext2DeferWrite(IN PEXT2_IRP_CONTEXT IrpContext, PIRP Irp)
 {
@@ -276,6 +287,10 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (PagingIo) {
             ASSERT(Nocache);
+        }
+
+        if (Nocache) {
+            Ext2SetWriteThrough(IrpContext, Vcb);
         }
 
         DEBUG(DL_INF, ("Ext2WriteVolume: Off=%I64xh Len=%xh Paging=%xh Nocache=%xh\n",
@@ -798,6 +813,10 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (PagingIo) {
             ASSERT(Nocache);
+        }
+
+        if (Nocache) {
+            Ext2SetWriteThrough(IrpContext, Vcb);
         }
 
         DEBUG(DL_INF, ("Ext2WriteFile: %wZ Offset=%I64xh Length=%xh Paging=%xh Nocache=%xh\n",
