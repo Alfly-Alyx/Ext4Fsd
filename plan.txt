@@ -55,7 +55,7 @@ p2 all-bluescreen bluescreen all
 p2 all-automount automount all
 p2 all-internal internal all loop
 p2 all-format format all
-v1 all-format format all
+rp all-format format all
 p2 all-damaged damaged all
 p2 all-damaged-use damaged all gui5
 p2 all-raid raid all
