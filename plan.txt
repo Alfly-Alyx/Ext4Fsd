@@ -65,3 +65,5 @@ n2 names-links links names all
 y1 next-resized resized next
 y1 next-partsize partsize next
 y2 next-resized resized next
+z1 study-wintools wintools study
+z2 study-wintools wintools study
