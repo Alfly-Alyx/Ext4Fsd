@@ -755,6 +755,9 @@ cv_start(struct cv *c, const struct lk_kdf *kdf, const char *pass, size_t pass_s
     /* only free places are written until cv_install */
     if (!rc)
         rc = cv_read(c, 0, data, (size_t)c->shift);
+    /* what the file system wrote last can still be in the cache of the disk */
+    if (!rc)
+        rc = cv_flush(c);
     if (!rc)
         rc = cv_write(c, c->disk->size - c->shift, data, (size_t)c->shift, buffer);
     if (!rc) {
