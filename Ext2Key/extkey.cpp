@@ -73,7 +73,7 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"de passe.",
       L"Les dossiers sont verrouill\x00e9s, mais des fichiers sont encore ouverts : %u. Ils "
       L"restent lisibles jusqu'\x00e0 la fermeture des programmes qui les utilisent.",
-      L"L'op\x00e9ration a \x00e9chou\x00e9 (erreur %u). Rien n'a chang\x00e9 sur le disque." }
+      L"L'op\x00e9ration a \x00e9" L"chou\x00e9 (erreur %u). Rien n'a chang\x00e9 sur le disque." }
 };
 
 static const WCHAR *
