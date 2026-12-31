@@ -1,2 +1,3 @@
 # name  branch  what is built
+all     test/all-prs                       sys
 final   test/microsoft-settings             sys

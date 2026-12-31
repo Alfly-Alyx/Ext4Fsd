@@ -99,12 +99,61 @@ def pulled(g, fs, s, l):
         # same data as in agent.cs: byte i of a block is (i * 31 + i / 256 + 1) & 255
         unit = 1 << 20 if n == 'large' else 1000; ref = bytes((i * 31 + (i >> 8) + 1) & 255 for i in range(unit)); good = sum(b[i * unit:(i + 1) * unit] == ref for i in range(size // unit)); res.append('%s: %d bytes of %d, %d good blocks of %d' % (n, len(b), size, good, size // unit))
     print('PULLED;%s;%s;%s; e2fsck %d' % (NAME, fs, '; '.join(res), f.returncode), flush=True)
+# profile: where the time goes. The registers of the processors are read many times by qemu while Windows works.
+def loadmap():
+    f = 'sys/Ext2Fsd.map'
+    if not os.path.exists(f): return []
+    t = open(f, errors='replace').read(); base = int(re.search(r'Preferred load address is ([0-9a-f]+)', t)[1], 16)
+    return sorted((int(m[2], 16) - base, m[1]) for m in re.finditer(r'^ [0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})', t, re.M))
+def modules():
+    o = ps('''Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class D { [DllImport("psapi")] public static extern bool EnumDeviceDrivers(IntPtr[] a, int cb, out int n); [DllImport("psapi", CharSet=CharSet.Unicode)] public static extern int GetDeviceDriverBaseNameW(IntPtr a, StringBuilder b, int n); }'
+$a = New-Object IntPtr[] 1024; $n = 0; [void][D]::EnumDeviceDrivers($a, 8192, [ref]$n); (0..($n / 8 - 1) | % { $b = New-Object Text.StringBuilder 200; [void][D]::GetDeviceDriverBaseNameW($a[$_], $b, 200); '{0:x}={1}' -f $a[$_].ToInt64(), $b }) -join ' ' ''')
+    return sorted((int(x.split('=')[0], 16), x.split('=')[1]) for x in o.split() if '=' in x)
+def where(a, short=False):
+    import bisect
+    if a < 1 << 47: return 'user'
+    i = bisect.bisect(MODS, (a, '~')) - 1
+    if i < 0 or a - MODS[i][0] > 0x2000000: return 'kernel ?'
+    base, n = MODS[i]; t = MAP if n.lower() == 'ext2fsd.sys' else []; j = bisect.bisect(t, (a - base, '~')) - 1
+    if t and a - base > t[-1][0] + 0x20000: return 'kernel ?'
+    return n + ('!' + t[j][1] if j >= 0 else '')
+def profile(serial, fs, what, *c):
+    from collections import Counter
+    done = []; th = threading.Thread(target=lambda: done.append(do(*c))); flat = Counter(); incl = Counter(); n = 0; th.start()
+    while th.is_alive():
+        r = mon('info registers -a'); n += 1
+        for cpu, b in enumerate(re.split(r'CPU#\d+', r)[1:]):
+            m = re.search(r'RIP=([0-9a-f]+).*?HLT=(\d)', b, re.S); sp = re.search(r'RSP=([0-9a-f]+)', b)
+            if not m or m[2] == '1': flat['idle'] += 1; continue
+            w = where(int(m[1], 16)); flat[w] += 1
+            if fs.startswith('ext') and w != 'user' and int(sp[1], 16) >> 47:
+                mon('cpu %d' % cpu); x = mon('x/160gx 0x' + sp[1]); names = {where(int(v, 16)) for v in re.findall(r' 0x([0-9a-f]{16})', x)}; incl.update(y for y in names if y.lower().startswith('ext2fsd.sys!'))
+    print('PROFILE;%s;%s;%s; %s ms, %d samples; %s' % (NAME, fs, what, done, n, ', '.join('%s %d' % x for x in flat.most_common(25))), flush=True)
+    if incl: print('PROFILE-STACK;%s;%s;%s; %s' % (NAME, fs, what, ', '.join('%s %d' % x for x in incl.most_common(40))), flush=True)
+def requests(serial, fs, what, *c):
+    """Every request which reaches the disk, with the kind of block for ext."""
+    L = W + '/trace'; at = os.path.getsize(L) if os.path.exists(L) else 0; kinds = []
+    if fs.startswith('ext'):
+        P = '%s/%s.raw?offset=1048576' % (W, serial); t = subprocess.run(['dumpe2fs', P], capture_output=True, text=True).stdout
+        for k, x in (('group descriptors', r'Group descriptors at (\d+)-(\d+)'), ('block bitmap', r'lock bitmap at (\d+)()'), ('inode bitmap', r'node bitmap at (\d+)()'), ('inodes', r'Inode table at (\d+)-(\d+)')): kinds += [(int(m[1]), int(m[2] or m[1]), k) for m in re.finditer(x, t)]
+        j = subprocess.run(['debugfs', '-R', 'blocks <8>', P], capture_output=True, text=True).stdout.split(); kinds += [(int(b), int(b), 'journal') for b in j]; kinds.append((0, 0, 'superblock'))
+    for e in ('blk_co_pwritev', 'blk_co_preadv'): mon('trace-event %s on' % e)
+    r = do(*c); time.sleep(0.3)
+    for e in ('blk_co_pwritev', 'blk_co_preadv'): mon('trace-event %s off' % e)
+    o = []
+    with open(L, errors='replace') as f:
+        f.seek(at)
+        for m in re.finditer(r'blk_co_p(write|read)v .*?offset (\d+) bytes (\d+)', f.read()):
+            b = (int(m[2]) - 1048576) // 4096; o.append('%s %d+%d%s' % (m[1][0], b, int(m[3]) // 4096, ''.join(' ' + k for x, y, k in kinds if x <= b <= y)[:20]))
+    print('REQUESTS;%s;%s;%s; %d; %s' % (NAME, fs, what, len(o), ' | '.join(o[:90])), flush=True)
 FS = ['ntfs', 'exfat', 'ext4', 'ext3', 'ext2']
 # group, file systems, options of the disk, MiB of the big file, small files, random transfers, rounds
 GROUPS = [('sata', FS, '', 512, 1000, 3000, 3), ('usb', FS, '', 512, 1000, 3000, 3), ('slow', FS[:3], ',throttling.iops-total=300,throttling.bps-total=120000000', 256, 300, 600, 2)]
+PROF = os.environ.get('MODE') == 'profile'
+if PROF: GROUPS = [('usb', ['ntfs', 'ext4', 'ext3', 'ext2'], '', 512, 1000, 3000, 0), ('sata', ['ntfs', 'ext4', 'ext2'], '', 512, 1000, 3000, 0)]
 vols = []; letters = iter('GHIJKLMNOPQRS'); k = 0; ahci = 0
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'qemu-xhci,id=xhci,p2=8,p3=8', '-global', 'scsi-hd.dpofua=on',
-     '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off' % W, '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
+     '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off' % W, '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime', '-D', W + '/trace']
 for g, fss, opt, *a in GROUPS:
     if g != 'usb': c += ['-device', 'ich9-ahci,id=ahci-%s' % g]
     for i, fs in enumerate(fss):
@@ -130,12 +179,20 @@ try:
             if f is attach: dead.add(s)
     freeletters()
     for g, fs, s, l in vols: guard(s, attach, s, fs, l)
+    if PROF:
+        MAP = loadmap(); MODS = modules(); say(len(MAP), 'functions,', [hex(a) for a, n in MODS if n.lower() == 'ext2fsd.sys'])
+        def prof(g, fs, s, l):
+            f = l + ':\\big'; d = l + ':\\small'; P = lambda what, *c: profile(s, g + ' ' + fs if not fs.startswith('ext') else fs + ' ' + g, what, *c)
+            requests(s, fs, g + ' warm up', 'small', 'create', l + ':\\few', 3, 4096); requests(s, fs, g + ' create 3 small files', 'small', 'create', l + ':\\few2', 3, 4096); requests(s, fs, g + ' delete 3 small files', 'small', 'delete', l + ':\\few2', 3, 4096)
+            P('write 512 MB, 1 MiB blocks', 'seqw', f, 512, 1024, 0); do('del', f); P('write 512 MB, no cache', 'seqw', f, 512, 1024, 1); do('del', f); P('write 128 MB, 4 KiB blocks', 'seqw', f, 128, 4, 0); do('del', f)
+            P('create 1000 small files', 'small', 'create', d, 1000, 4096); do('flush', l); remount(l); P('read 1000 small files', 'small', 'read', d, 1000, 4096); P('delete 1000 small files', 'small', 'delete', d, 1000, 4096)
+        for v in vols: guard(v[2], prof, *v)
     for g, fss, opt, mb, n, rn, rounds in GROUPS:
         for rep in range(rounds):
             for v in vols:
                 if v[0] == g: guard(v[2], one, *v, rep, mb, n, rn)
     for g, fs, s, l in vols:
-        if g != 'slow': guard(s, kept, g, fs, s, l, '16 MB, 1 MiB blocks', 0, 1024, 16); guard(s, kept, g, fs, s, l, '4 MB, 4 KiB blocks', 0, 4, 1024); guard(s, kept, g, fs, s, l, '3 blocks of 1000 bytes', 0, 0, 3)
+        if g != 'slow' and not PROF: guard(s, kept, g, fs, s, l, '16 MB, 1 MiB blocks', 0, 1024, 16); guard(s, kept, g, fs, s, l, '4 MB, 4 KiB blocks', 0, 4, 1024); guard(s, kept, g, fs, s, l, '3 blocks of 1000 bytes', 0, 0, 3)
     if OLD:   # locking a volume can block this version: only at the end
         for g, fs, s, l in vols:
             def last():
@@ -143,7 +200,7 @@ try:
                 for what, *x in (('read big, 1 MiB blocks', 'seqr', f, mb, 1024, 0), ('read small files', 'small', 'read', l + ':\\small', 300, 4096)): remount(l); measure(g + ' end', fs, s, l, 0, what, *x)
             guard(s, last)
     for g, fs, s, l in vols:
-        if g == 'usb' and fs.startswith('ext'): guard(s, pulled, g, fs, s, l)
+        if g == 'usb' and fs.startswith('ext') and not PROF: guard(s, pulled, g, fs, s, l)
 except (SystemExit, Hang) as e: say('END', repr(e)); code = 1; img('end')
 try: ps('Stop-Computer -Force', 30)
 except Exception: pass
