@@ -5,7 +5,7 @@
 ;
 ; To build an installation program follow these steps:
 ; 1. Install NSIS (Nullsoft Scriptable Install System)
-; 2. Compile Ext2Mgr, Ext2Srv and Ext4Fsd.
+; 2. Compile Ext2Mgr, Ext2Srv, extkey and Ext4Fsd.
 ; 3. Run the command "makensis ext2fsd.nsi"
 ; This will create an install program called "Ext2Fsd-setup.exe".
 ; (for compatibility reasons the install program, install direcory and
@@ -28,6 +28,8 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
+!define KEYPATH_X86 "..\Ext2Key\Release\Win32"
+!define KEYPATH_X64 "..\Ext2Key\Release\x64"
 !define SYSPATH_X86 "..\drivers\Release\x86"
 !define SYSPATH_X64 "..\drivers\Release\x64"
 !define MSVPATH_X86 "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\14.42.34433\x86\Microsoft.VC143.CRT"
@@ -86,6 +88,15 @@ install:
 
 SetOutPath $INSTDIR
 
+; the Explorer keeps extkey.dll open, so the old one is renamed before it is replaced,
+; and deleted at once or when Windows starts again.
+IfFileExists "$INSTDIR\extkey.dll" 0 nokey
+    GetTempFileName $0 "$INSTDIR"
+    Delete "$0"
+    Rename "$INSTDIR\extkey.dll" "$0"
+    Delete /REBOOTOK "$0"
+nokey:
+
 ; select the files.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ; 64-bit.
@@ -94,6 +105,7 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${MFCPATH_X64}\${MFCDLL}.dll"
     File "${MGRPATH_X64}\Ext2Mgr.exe"
     File "${SRVPATH_X64}\Ext2Srv.exe"
+    File "${KEYPATH_X64}\extkey.dll"
 ;    File "${SYSPATH_X64}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
     Goto endif
@@ -103,6 +115,7 @@ else:
     File "${MFCPATH_X86}\${MFCDLL}.dll"
     File "${MGRPATH_X86}\Ext2Mgr.exe"
     File "${SRVPATH_X86}\Ext2Srv.exe"
+    File "${KEYPATH_X86}\extkey.dll"
 ;    File "${SYSPATH_X86}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
 endif:
@@ -125,6 +138,12 @@ else32:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultInstall 132 $INSTDIR\${DRIVERNAME}.inf'
 endif32:
+
+; add Unlock and Lock to the menus of the Explorer.
+IfFileExists $WINDIR\SysWOW64\*.* 0 +3
+    ExecWait '"$WINDIR\sysnative\regsvr32.exe" /s "$INSTDIR\extkey.dll"'
+    Goto +2
+    ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\extkey.dll"'
 
 ; create the uninstaller.
 WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
@@ -172,6 +191,13 @@ SetShellVarContext all
 ExecWait '"net.exe" stop ext2srv'
 ExecWait '"$INSTDIR\Ext2Srv.exe" /removeservice'
 
+; remove Unlock and Lock from the menus of the Explorer, that can keep the file open.
+IfFileExists $WINDIR\SysWOW64\*.* 0 +3
+    ExecWait '"$WINDIR\sysnative\regsvr32.exe" /s /u "$INSTDIR\extkey.dll"'
+    Goto +2
+    ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\extkey.dll"'
+Delete /REBOOTOK "$INSTDIR\extkey.dll"
+
 ; uninstall the driver.
 IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ; 64-bit
@@ -210,7 +236,7 @@ Delete $INSTDIR\Ext2Srv.exe"
 Delete $INSTDIR\Uninstall.exe
 
 RMDir $INSTDIR\Documents
-RMDir $INSTDIR
+RMDir /REBOOTOK $INSTDIR
 
 ; delete the reg key for the uninstaller.
 DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}"
