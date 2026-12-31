@@ -18,6 +18,18 @@ if ($phase -lt 3) { # stopped by the power cut
   Note "parts done $c, still running $(!$p.HasExited)"; Note 'the power is: CUT'; Start-Sleep 60; Note 'FAIL no power cut' }
 Conv encrypt X: $pass; check 'C2 finished' $code 0; State 'C2 after' 2; Off
 foreach ($d in 'C1', 'C2') { On $d; Note "menu: $(Menu (Item X))"; Unlock (Item X) $pass 25; Note "SHOT $d"; Start-Sleep 4; check "$d unlocked by the driver" (Fs X) EXT4; check "$d files that differ" (Differ X) 0; Off }
+# the menu: CM is made smaller first, CN was stopped after some parts and is continued by "Unlock"
+Copy-Item C:\t\e2fsck.exe, C:\t\resize2fs.exe C:\Windows\System32
+function Raise($t) { if ([Win]::Front() -notlike "$t*") { Note "raise ${t}: $([Win]::Raise($t))"; Start-Sleep 1 }; Note "in front: $([Win]::Front())" }
+function Finish($d) { Start-Sleep 60; foreach ($t in 1..30) { Conv state X:; if ($code -eq 2) { break }; Start-Sleep 10 }; Start-Sleep 5; Note "SHOT $d-end"; Start-Sleep 3; Raise 'Encrypt with'; Note 'KEY ret'; Start-Sleep 5
+  check "$d state at the end" $code 2; check "$d window closed" @(Get-Process rundll32 -EA 0).Count 0; Get-Process rundll32 -EA 0 | Stop-Process -Force }
+On CM; check 'CM files that differ' (Differ X) 0; $m = @((Item X).Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ -like 'Encrypt*' }); check 'CM menu' $m 'Encrypt with Ext2Fsd...'
+$shell.MinimizeAll(); Start-Sleep 2; (Item X).InvokeVerb('extluksencrypt'); Start-Sleep 8; Note 'SHOT warning'; Start-Sleep 3; Raise 'Encrypt with'; Note 'KEY n'; Start-Sleep 4; check 'CM refused by the user' "$(@(Get-Process rundll32 -EA 0).Count) $(Fs X)" '0 EXT4'
+(Item X).InvokeVerb('extluksencrypt'); Start-Sleep 8; Raise 'Encrypt with'; Note 'KEY y'; Start-Sleep 8; Front; Note 'SHOT first'; Start-Sleep 3; Type-It $pass; Start-Sleep 6; Front; Note 'SHOT second'; Start-Sleep 3; Type-It 'autre'; Start-Sleep 5; Note 'SHOT different'; Start-Sleep 3; Raise 'Encrypt with'; Note 'KEY ret'
+Start-Sleep 6; Front; Type-It $pass; Start-Sleep 6; Front; Type-It $pass; Start-Sleep 3; Note 'SHOT progress'; Finish CM
+Unlock (Item X) $pass 25; check 'CM unlocked by the driver' (Fs X) EXT4; check 'CM files at the end' (Differ X) 0; Off
+On CN; Conv encrypt X: $pass 5; check 'CN stopped' $code 5; State 'CN begun' 1; Start-Sleep 2; Ask (Item X); Start-Sleep 12; Front; Note 'SHOT continue'; Start-Sleep 3; Type-It 'faux'; Start-Sleep 12; Front; Note 'SHOT wrong'; Start-Sleep 3; Type-It $pass; Finish CN
+Unlock (Item X) $pass 25; check 'CN unlocked by the driver' (Fs X) EXT4; check 'CN files at the end' (Differ X) 0; Off
 # ext4 in a volume of BitLocker, FA: usual, FT: BitLocker To Go. Nothing may be written, unlocked or not
 Copy-Item C:\t\uext.dll C:\Windows\System32\uext4.dll; $pw = ConvertTo-SecureString 'Test-1234-abcd' -AsPlainText -Force
 Add-Type -TypeDefinition @'
