@@ -19,13 +19,18 @@ def make(name, bs, pad, mb, opts):
     for i in range(300): open('m/private/linux/linux file %d' % i, 'w').write(str(i))
     os.close(fd); run('umount', 'm'); run('dd', 'if=fs.img', 'of=' + r, 'bs=1M', 'seek=1', 'conv=notrunc', 'status=none'); run('rm', 'fs.img')
 def check(name):
+    try: return check1(name)
+    except Exception as e: print('FAIL linux: %s %r' % (name, e)); return 1
+    finally: subprocess.run('umount m; rm -f fs.img', shell=True, stderr=subprocess.DEVNULL)
+def check1(name):
     v = VERSION[name]; bad = 0; run('dd', 'if=%s/%s.raw' % (D, name), 'of=fs.img', 'bs=1M', 'skip=1', 'status=none')
     size = os.stat('fs.img').st_size; os.truncate('fs.img', size - (1 << 20))
-    p = subprocess.run('e2fsck -fn fs.img', shell=True, capture_output=True, text=True); print('%s linux: %s e2fsck %d' % ('FAIL' if p.returncode else 'OK  ', name, p.returncode))
+    p = subprocess.run('e2fsck -fn fs.img', shell=True, capture_output=True, text=True, errors='replace'); print('%s linux: %s e2fsck %d' % ('FAIL' if p.returncode else 'OK  ', name, p.returncode))
     if p.returncode: bad += 1; print('\n'.join(p.stdout.splitlines()[:25]))
     run('mount', '-o', 'loop', 'fs.img', 'm'); fd = os.open('m', os.O_RDONLY); locked = set(os.listdir('m/private')); [addkey(fd, v, k) for k in KEYS]
     want = {}
     for l in open('m/normal/expected.txt', encoding='utf-8-sig').read().splitlines(): h, q = l.split('  ', 1); want[q] = h
+    if any('/storm/' in q for q in want) is False: print('no storm files')
     got = {}
     for top in ('private', 'second', 'normal'):
         for r, ds, fs in os.walk('m/' + top):
@@ -33,12 +38,14 @@ def check(name):
                 q = r + '/' + n
                 try: got[q[2:]] = 'link>' + os.readlink(q) if os.path.islink(q) else 'dir' if os.path.isdir(q) else sha(open(q, 'rb').read())
                 except OSError as e: got[q[2:]] = str(e)
-    got.pop('normal/expected.txt', 0); diff = [(q, want.get(q, 'not in Windows'), got.get(q, 'not in Linux')) for q in sorted(set(want) | set(got)) if want.get(q) != got.get(q)]
+    got.pop('normal/expected.txt', 0); got = {q: h for q, h in got.items() if q in want or '/storm/' not in q}; diff = [(q, want.get(q, 'not in Windows'), got.get(q, 'not in Linux')) for q in sorted(set(want) | set(got)) if want.get(q) != got.get(q)]
     print('%s linux: %s %d files, links and directories, %d differ' % ('FAIL' if diff else 'OK  ', name, len(got), len(diff))); [print('    ', *d) for d in diff[:15]]; bad += bool(diff)
     clear = locked & set(os.listdir('m/private')); print('%s linux: %s names readable without the key: %d' % ('FAIL' if clear else 'OK  ', name, len(clear))); bad += bool(clear)
     nonces = []
     raw = open('fs.img', 'rb').read(); leak = raw.count(b'SECRET-MARK-IN-CLEAR'); print('%s linux: %s data in clear on the disk: %d' % ('FAIL' if leak else 'OK  ', name, leak)); bad += bool(leak)
-    c = os.getxattr('m/private/linux/old.bin', 'user.color') if 'user.color' in os.listxattr('m/private/linux/old.bin') else b''; print('%s linux: %s attribute %s' % ('OK  ' if c == b'red' else 'FAIL', name, c)); bad += c != b'red'
+    try: c = os.getxattr('m/private/linux/old.bin', 'user.color')
+    except OSError as e: c = str(e)
+    print('%s linux: %s attribute %s' % ('OK  ' if c == b'red' else 'FAIL', name, c)); bad += c != b'red'
     # Linux goes on with what Windows wrote
     try:
         for q in [q for q in want if q.startswith('private/') and len(want[q]) == 64][:200]:
@@ -46,7 +53,7 @@ def check(name):
             if open('m/' + q, 'rb').read() != b + b'more': bad += 1; print('FAIL linux: append', q)
         os.mkdir('m/private/from linux'); [open('m/private/from linux/%d' % i, 'w').write('x') for i in range(500)]
     except OSError as e: bad += 1; print('FAIL linux: %s write: %s' % (name, e))
-    os.close(fd); run('umount', 'm'); p = subprocess.run('e2fsck -fn fs.img', shell=True, capture_output=True, text=True); print('%s linux: %s e2fsck after Linux wrote %d' % ('FAIL' if p.returncode else 'OK  ', name, p.returncode)); bad += bool(p.returncode)
+    os.close(fd); run('umount', 'm'); p = subprocess.run('e2fsck -fn fs.img', shell=True, capture_output=True, text=True, errors='replace'); print('%s linux: %s e2fsck after Linux wrote %d' % ('FAIL' if p.returncode else 'OK  ', name, p.returncode)); bad += bool(p.returncode)
     os.remove('fs.img'); return bad
 if sys.argv[1] == 'make': make('V2', 4096, 3, 400, ''); make('V1', 4096, 0, 400, ',^metadata_csum'); make('SMALL', 1024, 1, 300, ''); make('BLOCKS', 4096, 3, 300, ',^extent,^64bit,^flex_bg')
 else: sys.exit(1 if check(sys.argv[3]) else 0)

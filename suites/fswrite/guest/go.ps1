@@ -61,7 +61,7 @@ foreach ($n in 'V2', 'V1', 'SMALL', 'BLOCKS') { On $n; $p = 'X:\private'; $want 
   foreach ($i in 0..1199) { $q = "$p\many\file number $i of many.txt"; if ($i % 3 -eq 0) { [IO.File]::Delete($q); $want.Remove($q) } elseif ($i % 3 -eq 1) { $z = "$p\many\renamed $i"; [IO.File]::Move($q, $z); $want[$z] = $want[$q]; $want.Remove($q) } }
   check "$n many files" (@([IO.Directory]::GetFiles("$p\many")).Count) 800; check "$n directory not empty" (Try-It { [IO.Directory]::Delete("$p\many") }) 145
   [IO.Directory]::Move("$p\sub\deeper", "$p\moved deeper"); $want["$p\moved deeper\last\end.bin"] = $want["$p\sub\deeper\last\end.bin"]; $want.Remove("$p\sub\deeper\last\end.bin")
-  $null = [K]::Move("$p\UPPER.TXT", "$p\Upper.txt", 0); $want["$p\Upper.txt"] = $want["$p\UPPER.TXT"]; $want2 = @{}; $want.GetEnumerator() | % { $want2[$_.Key] = $_.Value }; $want = $want2; check "$n case changed" (@([IO.Directory]::GetFiles($p, 'upper.txt'))[0]) "$p\Upper.txt"
+  $null = [K]::Move("$p\UPPER.TXT", "$p\Upper.txt", 0); $v = $want["$p\UPPER.TXT"]; $want.Remove("$p\UPPER.TXT"); $want["$p\Upper.txt"] = $v; check "$n case changed" (@([IO.Directory]::GetFiles($p, 'upper.txt'))[0]) "$p\Upper.txt"
   $null = mkdir "$p\removed"; [IO.File]::WriteAllText("$p\removed\a", 'a'); [IO.Directory]::Delete("$p\removed", $true); check "$n directory removed" (Test-Path "$p\removed") $false
   # replaced by a rename, as editors do it
   Put "$p\doc.txt" 30000; Put "$p\doc.tmp" 31000; [IO.File]::Replace("$p\doc.tmp", "$p\doc.txt", "$p\doc.bak"); $want["$p\doc.bak"] = $want["$p\doc.txt"]; $want["$p\doc.txt"] = $want["$p\doc.tmp"]; $want.Remove("$p\doc.tmp")
@@ -76,6 +76,10 @@ foreach ($n in 'V2', 'V1', 'SMALL', 'BLOCKS') { On $n; $p = 'X:\private'; $want 
   $null = cmd /c mklink "$p\link gone" 'doc.txt' 2>&1; cmd /c del "`"$p\link gone`""; check "$n link removed" ([IO.File]::Exists("$p\link gone")) $false
   # contents
   $null = mkdir "$p\storm"; $r = [K]::Storm("$p\storm", 6, 75, 1500000); check "$n random changes" $r ok; Note "$([K]::Ops) changes"; foreach ($e in [K]::Sums.GetEnumerator()) { $want[$e.Key] = $e.Value }
+  # the same without encryption
+  $null = mkdir 'X:\normal\storm'; $r = [K]::Storm('X:\normal\storm', 6, 40, 1500000); check "$n random changes, not encrypted" $r ok; Note "$([K]::Ops) changes"; foreach ($e in [K]::Sums.GetEnumerator()) { $want[$e.Key] = $e.Value }
+  Put 'X:\normal\attribute.bin' 5000; check "$n attribute, not encrypted" ([K]::Ea('X:\normal\attribute.bin', 'color', 'red')) 0
+  foreach ($i in 20, 58, 60, 200) { $t = ('t' * 50 + '\') * 4; $t = $t.Substring(0, $i).TrimEnd('\') + 'z'; $null = cmd /c mklink "X:\normal\link $i" $t 2>&1; $links["X:\normal\link $i"] = $t }
   $t = Get-Date; Put "$p\big.bin" 40000000; Write-VolumeCache X -EA 0; Note "40 MB in $([int]((Get-Date) - $t).TotalMilliseconds) ms"; $t = Get-Date; Put 'X:\normal\big.bin' 40000000; Write-VolumeCache X -EA 0; Note "40 MB not encrypted in $([int]((Get-Date) - $t).TotalMilliseconds) ms"
   # full
   $e = 0; $i = 0; $one = Bytes 8000000 $true; while (!$e -and $i -lt 90) { $e = Try-It { [IO.File]::WriteAllBytes("$p\fill $i", $one) }; $i++ }; check "$n volume full" $e 112; Note "$i files"; 0..$i | % { [IO.File]::Delete("$p\fill $_") }; Put "$p\after full.bin" 100000
@@ -84,6 +88,7 @@ foreach ($n in 'V2', 'V1', 'SMALL', 'BLOCKS') { On $n; $p = 'X:\private'; $want 
   check "$n lock" ([K]::Send('X:\', 2, $null)) 0; check "$n create after lock" (Try-It { [IO.File]::WriteAllText("$p\x.txt", 'x') }) 6002; check "$n create in a normal directory" (Try-It { [IO.File]::WriteAllText('X:\normal\y.txt', 'y') }) 0; [IO.File]::Delete('X:\normal\y.txt')
   Off; On $n; check "$n key after it came back" ([K]::Send($p, 1, $k1)) 0; check "$n key 2 after it came back" ([K]::Send('X:\second', 1, $k2)) 0
   $w = 0; foreach ($q in $want.Keys) { $g = try { [K]::Hash($q) } catch { "$($_.Exception.InnerException.Message)" }; if ($g -ne $want[$q]) { $w++; if ($w -le 5) { Note "   $q : $g" } } }; check "$n files that differ after it came back" $w 0
+  foreach ($q in $links.Keys) { $g = try { "$(@((Get-Item -LiteralPath $q -Force -EA Stop).Target)[0])" } catch { "$_" }; if ($g -ne $links[$q]) { check "$n target of $q" $g $links[$q] } }
   $out = New-Object Collections.Generic.List[string]; foreach ($q in $want.Keys) { $out.Add("$($want[$q])  $($q.Substring(3).Replace('\', '/'))") }; foreach ($q in $links.Keys) { $out.Add("link>$($links[$q].Replace('\', '/'))  $($q.Substring(3).Replace('\', '/'))") }
   function Dirs($d) { foreach ($e in [IO.Directory]::GetDirectories($d)) { if (!([IO.File]::GetAttributes($e) -band 1024)) { $out.Add("dir  $($e.Substring(3).Replace('\', '/'))"); Dirs $e } } }; 'private', 'second', 'normal' | % { Dirs "X:\$_" }
   [IO.File]::WriteAllLines('X:\normal\expected.txt', $out); Off }
