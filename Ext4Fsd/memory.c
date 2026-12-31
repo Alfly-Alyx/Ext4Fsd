@@ -3096,6 +3096,11 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
     ExDeleteResourceLite(&Vcb->PagingIoResource);
     ExDeleteResourceLite(&Vcb->MainResource);
 
+    if (Vcb->Luks) {
+        Ext2LuksDereference(Vcb->Luks);
+        Vcb->Luks = NULL;
+    }
+
     DEBUG(DL_DBG, ("Ext2DestroyVcb: DevObject=%p Vcb=%p\n", Vcb->DeviceObject, Vcb));
     IoDeleteDevice(Vcb->DeviceObject);
     DEC_MEM_COUNT(PS_VCB, Vcb->DeviceObject, sizeof(EXT2_VCB));

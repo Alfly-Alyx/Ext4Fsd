@@ -2383,7 +2383,8 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN                     GlobalDataResourceAcquired = FALSE;
     PIRP                        Irp;
     PIO_STACK_LOCATION          IoStackLocation;
-    PDEVICE_OBJECT              TargetDeviceObject;
+    PDEVICE_OBJECT              TargetDeviceObject, MountDeviceObject;
+    PEXT2_LUKS_DEVICE           Luks = NULL;
     NTSTATUS                    Status = STATUS_UNRECOGNIZED_VOLUME;
     PDEVICE_OBJECT              VolumeDeviceObject = NULL;
     PEXT2_VCB                   Vcb = NULL, OldVcb = NULL;
@@ -2442,6 +2443,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         ClearFlag(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice->Flags,
                   DO_VERIFY_VOLUME);
+
+        /* the decrypted device, if it is a LUKS volume that the user unlocked */
+        MountDeviceObject = TargetDeviceObject;
+        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                 &TargetDeviceObject);
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -2578,10 +2584,15 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             SetLongFlag(Vcb->Flags, VCB_MOUNTED);
             SetFlag(Vcb->Vpb->Flags, VPB_MOUNTED);
+            Vcb->Luks = Luks;
+            if (Luks) {
+                Ext2LuksMounted(Luks);
+                Luks = NULL;
+            }
             Ext2InsertVcb(Vcb);
             Vcb = NULL;
             Vpb = NULL;
-            ObDereferenceObject(TargetDeviceObject);
+            ObDereferenceObject(MountDeviceObject);
 
         } else {
 
@@ -2613,6 +2624,10 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                     DEC_MEM_COUNT(PS_VCB, VolumeDeviceObject, sizeof(EXT2_VCB));
                 }
             }
+        }
+
+        if (Luks) {
+            Ext2LuksDereference(Luks);
         }
 
         if (!IrpContext->ExceptionInProgress) {

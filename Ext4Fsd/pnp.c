@@ -263,6 +263,9 @@ Ext2PnpRemove (
            waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
         Ext2CryptForgetKeys(Vcb, NULL);
+        if (Vcb->Luks) {
+            Ext2LuksForget(Vcb->Luks);
+        }
 
         ExReleaseResourceLite(&Vcb->MainResource);
 
@@ -344,6 +347,9 @@ Ext2PnpSurpriseRemove (
            waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
         Ext2CryptForgetKeys(Vcb, NULL);
+        if (Vcb->Luks) {
+            Ext2LuksForget(Vcb->Luks);
+        }
 
         ExReleaseResourceLite(&Vcb->MainResource);
 

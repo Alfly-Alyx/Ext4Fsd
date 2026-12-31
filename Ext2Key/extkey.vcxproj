@@ -71,12 +71,14 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <ModuleDefinitionFile>extkey.def</ModuleDefinitionFile>
-      <AdditionalDependencies>credui.lib;bcrypt.lib;ole32.lib;shell32.lib;user32.lib;advapi32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>credui.lib;bcrypt.lib;shlwapi.lib;ole32.lib;shell32.lib;user32.lib;advapi32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="extkey.cpp" />
     <ClCompile Include="keyfile.c" />
+    <ClCompile Include="luks.c" />
+    <ClCompile Include="lvm.c" />
     <ClCompile Include="argon2\argon2.c" />
     <ClCompile Include="argon2\core.c" />
     <ClCompile Include="argon2\encoding.c" />
@@ -86,6 +88,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="keyfile.h" />
+    <ClInclude Include="luks.h" />
+    <ClInclude Include="lvm.h" />
+    <ClInclude Include="lukspriv.h" />
     <None Include="extkey.def" />
   </ItemGroup>
   <ItemGroup>

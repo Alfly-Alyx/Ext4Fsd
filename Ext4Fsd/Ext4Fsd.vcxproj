@@ -342,6 +342,7 @@
     <ClCompile Include="fileinfo.c" />
     <ClCompile Include="flush.c" />
     <ClCompile Include="fscrypt.c" />
+    <ClCompile Include="luks.c" />
     <ClCompile Include="fsctl.c" />
     <ClCompile Include="init.c" />
     <ClCompile Include="jbd2\journal.c" />
