@@ -2003,6 +2003,11 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_INVALID_PARAMETER;
             __leave;
         }
+        /* refused before the file is changed */
+        if ((ULONG)OemNameLength >= BLOCK_SIZE) {
+            Status = STATUS_NAME_TOO_LONG;
+            __leave;
+        }
         OemName.Length = (USHORT)OemNameLength;
         OemName.MaximumLength = OemNameLength + 1;
         OemNameBuffer = OemName.Buffer = Ext2AllocatePool(PagedPool,
