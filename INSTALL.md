@@ -72,7 +72,7 @@ This does two things:
 
 To optimize a volume yourself, run `Ext2Defrag.exe X:`. To leave a volume out of the task, run `Ext2Defrag.exe X: /exclude`. Without any option, the program shows all the others.
 
-### 6. The entry in the right-click menu (optional)
+### 5. The entry in the right-click menu (optional)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Check and repair (ext2, ext3, ext4)..." /f

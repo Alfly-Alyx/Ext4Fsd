@@ -301,6 +301,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="bitlocker.c" />
+    <ClCompile Include="extcheck.c" />
     <ClCompile Include="mkext.c" />
     <ClCompile Include="uext.c" />
     <ClCompile Include="volume.c" />

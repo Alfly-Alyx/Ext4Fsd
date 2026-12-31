@@ -622,6 +622,7 @@ Ext2IsVolumeDirty (
     NTSTATUS status = STATUS_SUCCESS;
     PIRP  Irp;
     PEXTENDED_IO_STACK_LOCATION IrpSp;
+    PEXT2_VCB Vcb;
     PULONG VolumeState;
 
     __try {
@@ -655,6 +656,35 @@ Ext2IsVolumeDirty (
 
         *VolumeState = 0;
 
+        //
+        //  Only the volume itself can be dirty.
+        //
+
+        Vcb = (PEXT2_VCB) IrpContext->DeviceObject->DeviceExtension;
+        if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+            IrpSp->FileObject->FsContext != Vcb) {
+            status = STATUS_INVALID_PARAMETER;
+            __leave;
+        }
+
+        if (!IsMounted(Vcb)) {
+            status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
+        Ext2VerifyVcb(IrpContext, Vcb);
+
+        //
+        //  This is the state when the volume was mounted, like the drivers of
+        //  Windows do. They don't report a volume that is only in use.
+        //
+
+        if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+            SetFlag(*VolumeState, VOLUME_IS_DIRTY);
+        }
+
+        Irp->IoStatus.Information = sizeof(ULONG);
+
     } __finally {
 
         if (!IrpContext->ExceptionInProgress) {
@@ -663,6 +693,71 @@ Ext2IsVolumeDirty (
     }
 
     return status;
+}
+
+/* Let the volume be checked by e2fsck, used by "fsutil dirty set" */
+NTSTATUS
+Ext2MarkVolumeDirty (
+    IN PEXT2_IRP_CONTEXT IrpContext
+)
+{
+    NTSTATUS            Status = STATUS_SUCCESS;
+    PIO_STACK_LOCATION  IrpSp;
+    PEXT2_VCB           Vcb = NULL;
+    PEXT2_CCB           Ccb;
+    BOOLEAN             VcbResourceAcquired = FALSE;
+
+    __try {
+
+        IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
+
+        Vcb = (PEXT2_VCB) IrpContext->DeviceObject->DeviceExtension;
+        if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+            IrpSp->FileObject->FsContext != Vcb) {
+            Status = STATUS_INVALID_PARAMETER;
+            __leave;
+        }
+
+        /* fsutil opens the volume without write access */
+        Ccb = (PEXT2_CCB) IrpSp->FileObject->FsContext2;
+        if (!IrpSp->FileObject->WriteAccess &&
+            (Ccb == NULL || !IsFlagOn(Ccb->Flags, CCB_MANAGE_VOLUME))) {
+            Status = STATUS_ACCESS_DENIED;
+            __leave;
+        }
+
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        VcbResourceAcquired = TRUE;
+
+        if (!IsMounted(Vcb)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
+        Ext2VerifyVcb(IrpContext, Vcb);
+
+        if (IsVcbReadOnly(Vcb)) {
+            Status = STATUS_MEDIA_WRITE_PROTECTED;
+            __leave;
+        }
+
+        SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+        Ext2SaveSuper(IrpContext, Vcb);
+        Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+
+    } __finally {
+
+        if (VcbResourceAcquired) {
+            ExReleaseResourceLite(&Vcb->MainResource);
+        }
+
+        if (!IrpContext->ExceptionInProgress) {
+            Ext2CompleteIrpContext(IrpContext, Status);
+        }
+    }
+
+    return Status;
 }
 
 NTSTATUS
@@ -2245,6 +2340,10 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2IsVolumeDirty(IrpContext);
         break;
 
+    case FSCTL_MARK_VOLUME_DIRTY:
+        Status = Ext2MarkVolumeDirty(IrpContext);
+        break;
+
     case FSCTL_QUERY_RETRIEVAL_POINTERS:
         Status = Ext2QueryRetrievalPointers(IrpContext);
         break;
@@ -2638,6 +2737,10 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 Luks = NULL;
             }
             Ext2InsertVcb(Vcb);
+
+            if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+                Ext2LogDamage(Vcb);
+            }
             Vcb = NULL;
             Vpb = NULL;
             ObDereferenceObject(MountDeviceObject);

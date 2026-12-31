@@ -1204,6 +1204,7 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext)
                 Parameters.FileSystemControl.FsControlCode) {
         case FSCTL_SET_REPARSE_POINT:
         case FSCTL_DELETE_REPARSE_POINT:
+        case FSCTL_MARK_VOLUME_DIRTY:
             break;
         default:
             return NULL;

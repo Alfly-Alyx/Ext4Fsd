@@ -900,9 +900,11 @@ typedef struct _EXT2_VCB {
 #define VCB_GD_LOADED           0x00000100  /* group desc loaded */
 
 #define VCB_DEFERRED_FLUSH      0x00000200  /* flush when files are closed */
+#define VCB_NEEDS_REPAIR        0x00001000  /* e2fsck should be run */
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
+#define VCB_RAID_MIRROR         0x00010000  /* one disk of a Linux RAID1 */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
 #define VCB_RO_COMPAT_READ_ONLY 0x01000000
@@ -917,6 +919,7 @@ typedef struct _EXT2_VCB {
 #define IsMounted(Vcb)     (IsFlagOn((Vcb)->Flags, VCB_MOUNTED))
 #define IsDispending(Vcb)  (IsFlagOn((Vcb)->Flags, VCB_DISMOUNT_PENDING))
 #define IsVcbReadOnly(Vcb) (IsFlagOn((Vcb)->Flags, VCB_READ_ONLY) ||    \
+                            IsFlagOn((Vcb)->Flags, VCB_RAID_MIRROR) ||    \
                             IsFlagOn((Vcb)->Flags, VCB_RO_COMPAT_READ_ONLY) ||    \
                             IsFlagOn((Vcb)->Flags, VCB_WRITE_PROTECTED))
 
@@ -1167,6 +1170,7 @@ typedef struct _EXT2_CCB {
 #define CCB_LAST_WRITE_UPDATED      0x00000004
 #define CCB_OPEN_REPARSE_POINT      0x00000008
 #define CCB_DELETE_ON_CLOSE         0x00000010
+#define CCB_MANAGE_VOLUME           0x00000020  /* opened by an administrator */
 
 #define CCB_ALLOW_EXTENDED_DASD_IO  0x80000000
 
@@ -1955,6 +1959,16 @@ Ext2LoadSuper(
 BOOLEAN
 Ext2SaveSuper(
     IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb
+);
+
+VOID
+Ext2LogDamage(
+    IN PEXT2_VCB            Vcb
+);
+
+VOID
+Ext2ReportDamage(
     IN PEXT2_VCB            Vcb
 );
 

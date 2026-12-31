@@ -72,7 +72,7 @@ Cette commande fait deux choses :
 
 Pour optimiser un volume vous-même, lancez `Ext2Defrag.exe X:`. Pour qu'un volume soit ignoré par la tâche, lancez `Ext2Defrag.exe X: /exclude`. Sans option, le programme affiche toutes les autres.
 
-### 6. L'entrée du clic droit (facultatif)
+### 5. L'entrée du clic droit (facultatif)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Vérifier et réparer (ext2, ext3, ext4)..." /f
