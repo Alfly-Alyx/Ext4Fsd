@@ -734,6 +734,8 @@ int submit_bh_pin(int rw, struct buffer_head *bh)
             goto errorout;
         }
 
+        Ext2MarkInUse(Vcb);
+
         SetFlag(Vcb->Volume->Flags, FO_FILE_MODIFIED);
         Offset.QuadPart = ((LONGLONG)bh->b_blocknr) << BLOCK_BITS;
 
