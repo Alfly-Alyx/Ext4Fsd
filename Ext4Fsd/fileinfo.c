@@ -54,9 +54,7 @@ Ext2GetLinkCount(
 {
     ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
 
-    /* the deletion of a symlink that was followed isn't the one of it's target */
-    if (Count && IsDeletePending(Fcb, Ccb) &&
-        (!Ccb || !Ccb->SymLink || Inode == &Ext2InodeMcb(Ccb->SymLink)->Inode)) {
+    if (Count && IsDeletePending(Fcb, Ccb)) {
         Count--;
     }
 
@@ -1710,7 +1708,8 @@ Ext2SetRenameInfo(
                 goto errorout;
             }
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
@@ -2082,7 +2081,8 @@ Ext2SetLinkInfo(
                 goto errorout;
             }
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }

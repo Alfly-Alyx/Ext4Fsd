@@ -27,6 +27,10 @@
  * when the memory manager writes a page of the volume stream, the modified
  * blocks are kept in memory (the stash) and given back if the page is read.
  *
+ * When the disk refuses a write or a flush, the journal is aborted and the volume
+ * is read-only until it's mounted again: the disk could have lost what it had
+ * accepted before, so another try could succeed without the data of the files.
+ *
  * The lazy writer can be blocked by a modified page that stays pinned, as the
  * group descriptors do. So the cache of the volume is regularly cleaned by
  * Ext2FlushVcb, which needs Vcb->MainResource: never call it from a commit.
@@ -191,6 +195,24 @@ Ext2JournalReadCache(
     return Status;
 }
 
+/* Write metadata, or the journal. Ext2FlushDisk sets WriteFailed too. */
+static NTSTATUS
+Ext2JournalWrite(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Offset,
+    IN ULONG        Length,
+    IN PVOID        Buffer
+)
+{
+    NTSTATUS        Status = Ext2WriteSync(Vcb, Offset, Length, Buffer);
+
+    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
+        InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
+    }
+
+    return Status;
+}
+
 /* Write blocks of the journal file, that must be contiguous in the file */
 static NTSTATUS
 Ext2JournalWriteLog(
@@ -214,10 +236,10 @@ Ext2JournalWriteLog(
         Skip = LogBlock - Journal->Runs[i].LogBlock;
         Count = min(Number, Journal->Runs[i].Count - Skip);
 
-        Status = Ext2WriteSync(Vcb,
-                               (Journal->Runs[i].DiskBlock + Skip) << BLOCK_BITS,
-                               Count << BLOCK_BITS,
-                               Buffer);
+        Status = Ext2JournalWrite(Vcb,
+                                  (Journal->Runs[i].DiskBlock + Skip) << BLOCK_BITS,
+                                  Count << BLOCK_BITS,
+                                  Buffer);
         if (!NT_SUCCESS(Status)) {
             break;
         }
@@ -435,7 +457,7 @@ Ext2JournalWriteSuper(
                                                   s_checksum)));
     }
 
-    Status = Ext2WriteSync(Vcb, Start, Length, Journal->Buffer);
+    Status = Ext2JournalWrite(Vcb, Start, Length, Journal->Buffer);
     if (NT_SUCCESS(Status)) {
         RtlCopyMemory(Journal->Super, es, sizeof(*es));
     }
@@ -478,8 +500,8 @@ Ext2JournalWriteHome(
             Count = (ULONG)min(Cursor.End - Cursor.Block, BufferBlocks);
             Status = Ext2JournalReadCache(Vcb, Cursor.Block, Count, Buffer);
             if (NT_SUCCESS(Status)) {
-                Status = Ext2WriteSync(Vcb, Cursor.Block << BLOCK_BITS,
-                                       Count << BLOCK_BITS, Buffer);
+                Status = Ext2JournalWrite(Vcb, Cursor.Block << BLOCK_BITS,
+                                          Count << BLOCK_BITS, Buffer);
             }
             if (!NT_SUCCESS(Status)) {
                 break;
@@ -795,6 +817,13 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         return STATUS_MEDIA_WRITE_PROTECTED;
     }
 
+    /* The disk refused something, for example when a program flushed a file. The
+       data that the metadata refers to could be lost. */
+    if (Journal->WriteFailed) {
+        Ext2JournalAbort(Vcb, STATUS_IO_DEVICE_ERROR);
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    }
+
     if (Ext2JournalCountBlocks(Vcb) == 0) {
         Ext2JournalSetWritten(Vcb);
         return STATUS_SUCCESS;
@@ -815,6 +844,9 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
     if (Journal->State == EXT2_JOURNAL_CLEAN) {
         Status = Ext2JournalActivate(Vcb);
         if (!NT_SUCCESS(Status)) {
+            if (Journal->WriteFailed) {
+                Ext2JournalAbort(Vcb, Status);
+            }
             return Status;
         }
     }
@@ -854,8 +886,14 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         Status = Ext2FlushDisk(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
-        /* nothing was committed, this can be tried again */
+        /* Nothing was committed. It can be tried again if memory was missing or
+           if the cache could not be read, but not if the disk refused a write or
+           a flush: it could have lost the data of the files too, and the next
+           flush would succeed. */
         DEBUG(DL_ERR, ("Ext2JournalCommit: can't write the log: %xh\n", Status));
+        if (Journal->WriteFailed) {
+            Ext2JournalAbort(Vcb, Status);
+        }
         return Status;
     }
 
@@ -1617,6 +1655,9 @@ errorout:
 
     if (NT_SUCCESS(Status)) {
         Journal->State = EXT2_JOURNAL_CLEAN;
+    } else if (Journal->WriteFailed) {
+        /* don't write without the journal to a disk that refuses writes */
+        Ext2JournalAbort(Vcb, Status);
     } else {
         DbgPrint("Ext2Fsd: metadata won't be journaled (%xh).\n", Status);
         Ext2JournalFreeBuffers(Vcb);

@@ -19,7 +19,8 @@ Mettez ces fichiers dans un nouveau dossier `C:\Program Files\Ext2Fsd`. Les proj
 | `Ext2Defrag.exe` | `Ext2Defrag` | défragmente les disques durs et envoie le TRIM aux SSD |
 | `uext.dll` | `Ext2Fmt` | permet à `format` et `chkdsk` de Windows de traiter ext2, ext3 et ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | vérifie et répare les volumes |
-| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renommé | licences de `e2fsck.exe` et adresse de son code source, à garder avec le programme |
+| `resize2fs.exe` | `Ext2Fsck/build.sh` | agrandit ou rétrécit les volumes, pour `Ext2Mgr.exe` |
+| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renommé | licences de `e2fsck.exe` et de `resize2fs.exe` et adresse de leur code source, à garder avec les programmes |
 | `extkey.dll` | `Ext2Key` | ajoute Déverrouiller et Verrouiller au clic droit |
 
 `Ext2Srv.exe` et `Ext2Mgr.exe` ont aussi besoin du [Visual C++ Redistributable pour x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) de Microsoft. Installez-le d'abord.
@@ -54,6 +55,7 @@ copy /y uext.dll %SystemRoot%\System32\uext2.dll
 copy /y uext.dll %SystemRoot%\System32\uext3.dll
 copy /y uext.dll %SystemRoot%\System32\uext4.dll
 copy /y e2fsck.exe %SystemRoot%\System32
+copy /y resize2fs.exe %SystemRoot%\System32
 if not exist %SystemRoot%\System32\uraw.dll copy uext.dll %SystemRoot%\System32\uraw.dll
 ```
 
@@ -72,12 +74,15 @@ Cette commande fait deux choses :
 
 Pour optimiser un volume vous-même, lancez `Ext2Defrag.exe X:`. Pour qu'un volume soit ignoré par la tâche, lancez `Ext2Defrag.exe X: /exclude`. Sans option, le programme affiche toutes les autres.
 
-### 5. L'entrée du clic droit (facultatif)
+### 5. Les entrées du clic droit (facultatif)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Vérifier et réparer (ext2, ext3, ext4)..." /f
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe" /f
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /ve /d "Changer la taille (ext2, ext3, ext4)..." /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /v Icon /d "%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe" /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /resize %1" /f
 ```
 
 ### 6. Les entrées Déverrouiller et Verrouiller (facultatif)
@@ -135,13 +140,14 @@ net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
 reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /f
+reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /f
 regsvr32 /u "%ProgramFiles%\Ext2Fsd\extkey.dll"
 reg delete "HKLM\Software\VolFormat\FileSystems\ext4" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext3" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext2" /f
 reg delete "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /f
 fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
-del %SystemRoot%\System32\uext2.dll %SystemRoot%\System32\uext3.dll %SystemRoot%\System32\uext4.dll %SystemRoot%\System32\e2fsck.exe
+del %SystemRoot%\System32\uext2.dll %SystemRoot%\System32\uext3.dll %SystemRoot%\System32\uext4.dll %SystemRoot%\System32\e2fsck.exe %SystemRoot%\System32\resize2fs.exe
 ```
 
 Redémarrez ensuite Windows et supprimez le dossier `C:\Program Files\Ext2Fsd`. Windows ne retire un pilote chargé qu'au redémarrage : ne le réinstallez pas avant. VolFormat a sa propre entrée dans la liste des applications installées.

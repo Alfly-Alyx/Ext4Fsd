@@ -6,6 +6,7 @@
 #include "PartitionType.h"
 #include "DelDeadLetter.h"
 #include "CheckVolume.h"
+#include "ResizeVolume.h"
 #include "Ext2MgrDlg.h"
 #include "DlgView.h"
 #include <dbt.h>
@@ -315,6 +316,7 @@ BEGIN_MESSAGE_MAP(CExt2MgrDlg, CDialog)
 	ON_COMMAND(ID_REFRESH, OnRefresh)
 	ON_COMMAND(ID_FORMAT, OnFormat)
 	ON_COMMAND(ID_CHECK_VOLUME, OnCheckVolume)
+	ON_COMMAND(ID_RESIZE_VOLUME, OnResizeVolume)
 	ON_COMMAND(ID_DEFRAGMENT, OnDefragment)
 	ON_COMMAND(ID_SERVICE, OnService)
 	ON_COMMAND(ID_ABOUT, OnAbout)
@@ -1064,6 +1066,38 @@ void CExt2MgrDlg::OnDefragment()
     CloseHandle(Process.hProcess);
 }
 
+void CExt2MgrDlg::OnResizeVolume()
+{
+    PEXT2_VOLUME    volume = NULL;
+    CHAR            letter = 0;
+    int             i;
+
+    if (m_bFocusVolume) {
+        if (m_type == EXT2_VOLUME_MAGIC) {
+            volume = (PEXT2_VOLUME) m_sdev;
+        }
+    } else {
+        if (m_type == EXT2_PART_MAGIC) {
+            volume = ((PEXT2_PARTITION) m_sdev)->Volume;
+        }
+    }
+
+    if (!volume) {
+        return;
+    }
+    for (i = 0; i < 26 && !letter; i++) {
+        if (volume->DrvLetters & ((ULONGLONG)1 << i)) {
+            letter = (CHAR)('A' + i);
+        }
+    }
+    if (!letter) {
+        AfxMessageBox("Give the volume a drive letter first.");
+        return;
+    }
+    Ext2ResizeDrive(this, letter);
+    PostMessage(WM_COMMAND, ID_REFRESH, 0);
+}
+
 void CExt2MgrDlg::OnWindowPosChanging(WINDOWPOS* lpwndpos)
 {
     if(m_bHide)
@@ -1217,6 +1251,8 @@ void CExt2MgrDlg::OnRclickDiskList(NMHDR* pNMHDR, LRESULT* pResult)
             if (volume) {
                 s.LoadString(IDS_CHECK_VOLUME);
                 m_Menu.AppendMenu(MF_STRING, ID_CHECK_VOLUME, (LPCTSTR)s);
+                s.LoadString(IDS_RESIZE_VOLUME);
+                m_Menu.AppendMenu(MF_STRING, ID_RESIZE_VOLUME, (LPCTSTR)s);
                 m_Menu.AppendMenu(MF_SEPARATOR, 0, "");
             }
 
@@ -1361,6 +1397,8 @@ void CExt2MgrDlg::OnRclickVolumeList(NMHDR* pNMHDR, LRESULT* pResult)
 
             s.LoadString(IDS_CHECK_VOLUME);
             m_Menu.AppendMenu(MF_STRING, ID_CHECK_VOLUME, (LPCTSTR)s);
+            s.LoadString(IDS_RESIZE_VOLUME);
+            m_Menu.AppendMenu(MF_STRING, ID_RESIZE_VOLUME, (LPCTSTR)s);
 
         } else if (m_type == EXT2_CDROM_DEVICE_MAGIC ||
                    m_type == EXT2_CDROM_VOLUME_MAGIC ) {
@@ -1843,6 +1881,7 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
     pTools->EnableMenuItem(ID_CHANGE, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
+    pTools->EnableMenuItem(ID_RESIZE_VOLUME, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_DEFRAGMENT, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_PROPERTY, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
 
@@ -1878,6 +1917,7 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
             }
             pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_ENABLED);
             pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_ENABLED);
+            pTools->EnableMenuItem(ID_RESIZE_VOLUME, MF_BYCOMMAND|MF_ENABLED);
             pTools->EnableMenuItem(ID_DRV_LETTER, MF_BYCOMMAND|MF_ENABLED);
             pTools->EnableMenuItem(ID_PROPERTY, MF_BYCOMMAND|MF_ENABLED);
 
@@ -1958,6 +1998,7 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
             if (Volume) {
                 pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_ENABLED);
                 pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_ENABLED);
+                pTools->EnableMenuItem(ID_RESIZE_VOLUME, MF_BYCOMMAND|MF_ENABLED);
                 if (Volume->bRecognized && (Volume->EVP.bExt2 || Volume->EVP.bExt3)) {
                     pTools->EnableMenuItem(ID_CHANGE, MF_BYCOMMAND|MF_ENABLED);
                     if (Volume->DrvLetters) {
