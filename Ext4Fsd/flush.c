@@ -18,22 +18,6 @@ extern PEXT2_GLOBAL Ext2Global;
 
 /* DEFINITIONS *************************************************************/
 
-NTSTATUS
-Ext2FlushCompletionRoutine (
-    IN PDEVICE_OBJECT DeviceObject,
-    IN PIRP Irp,
-    IN PVOID Context  )
-
-{
-    if (Irp->PendingReturned)
-        IoMarkIrpPending( Irp );
-
-    if (Irp->IoStatus.Status == STATUS_INVALID_DEVICE_REQUEST)
-        Irp->IoStatus.Status = STATUS_SUCCESS;
-
-    return STATUS_SUCCESS;
-}
-
 /*
  * Tell the user and the system log that cached data could not be written, as
  * the cache manager and NTFS do ("Delayed Write Failed"). It is needed when the
@@ -399,27 +383,9 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             if (NT_SUCCESS(Status) &&
                 Vcb && Irp && IrpSp && !IsVcbReadOnly(Vcb)) {
 
-                // Call the disk driver to flush the physial media.
-                NTSTATUS DriverStatus;
-                PIO_STACK_LOCATION NextIrpSp;
-
-                NextIrpSp = IoGetNextIrpStackLocation(Irp);
-
-                *NextIrpSp = *IrpSp;
-
-                IoSetCompletionRoutine( Irp,
-                                        Ext2FlushCompletionRoutine,
-                                        NULL,
-                                        TRUE,
-                                        TRUE,
-                                        TRUE );
-
-                DriverStatus = IoCallDriver(Vcb->TargetDeviceObject, Irp);
-
-                Status = (DriverStatus == STATUS_INVALID_DEVICE_REQUEST) ?
-                         Status : DriverStatus;
-
-                IrpContext->Irp = Irp = NULL;
+                /* Flush the physical media. The irp isn't sent to the disk
+                   driver, because the journal must know if this fails. */
+                Status = Ext2FlushDisk(Vcb);
             }
 
             Ext2CompleteIrpContext(IrpContext, Status);
