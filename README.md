@@ -12,6 +12,7 @@ this branch before you push, and only change the directory of your test. Put
 | `bluescreen` | disks set online, formatted again and removed, blue screens of issues 97 and 107 |
 | `defrag` | Ext2Defrag, the automatic task, cuts while files are moved |
 | `journal` | journal of ext3 and ext4, cuts, USB key that is reset |
+| `trim` | TRIM of the freed blocks, cuts, unplugs, a file written on the volume while a TRIM is held |
 | `unplug` | USB key removed after it was dismounted, compared with NTFS |
 | `write-error` | disk that refuses to write |
 | `symlink` | symbolic links, junctions, hard links |
