@@ -3489,6 +3489,7 @@ Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
         if (!NT_SUCCESS(Status)) {
             DEBUG(DL_ERR, ( "Ext2FlushDirtyVcb: failed to flush metadata: %xh\n",
                             Status));
+            Ext2ReportLostWrite(Vcb, NULL, Status);
         }
     }
 

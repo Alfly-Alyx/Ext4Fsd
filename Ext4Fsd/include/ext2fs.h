@@ -783,6 +783,7 @@ typedef struct _EXT2_VCB {
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
+#define VCB_METADATA_LOST       0x00020000  /* a lost write was reported */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
 #define VCB_RO_COMPAT_READ_ONLY 0x01000000
@@ -2264,6 +2265,13 @@ Ext2DeleteFile(
 //
 // Flush.c
 //
+
+VOID
+Ext2ReportLostWrite (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN NTSTATUS             Status
+);
 
 NTSTATUS
 Ext2FlushFiles(
