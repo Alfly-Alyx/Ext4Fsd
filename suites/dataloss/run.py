@@ -21,7 +21,9 @@ def part(f, o):
     with open(f, 'rb') as a, open(o, 'wb') as b: a.seek(1 << 20); b.write(a.read(48 << 20))
 def photo(serial, tag, files=()):
     """Copies the partition as it is on the disk now, and checks it with e2fsck and debugfs."""
-    p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p); r = sh('e2fsck', '-fn', p); res = []
+    p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p); res = []
+    if 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout: res.append('journal-replayed(%d)' % sh('e2fsck', '-y', '-E', 'journal_only', p).returncode)   # as the next mount does
+    r = sh('e2fsck', '-fn', p)
     if r.returncode: open('%s/%s.%s.fsck' % (OUT, serial, tag), 'w').write(r.stdout + r.stderr)
     for path, seed, n in files:
         if os.path.exists(W + '/x'): os.remove(W + '/x')

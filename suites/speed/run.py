@@ -92,7 +92,7 @@ def kept(g, fs, s, l, what, mb, kb, count):
 def pulled(g, fs, s, l):
     """The key is unplugged two seconds after the last write, with the files still opened: what is on it ?"""
     do('keep', l + ':\\large', 0, 1024, 16); do('keep', l + ':\\tiny', 0, 0, 3); time.sleep(2); mon('device_del u' + s); time.sleep(1)
-    sh('dd if=%s/%s.raw of=%s/p bs=1M skip=1 conv=sparse status=none' % (W, s, W)); f = subprocess.run(['e2fsck', '-fn', W + '/p'], capture_output=True, text=True); res = []
+    sh('dd if=%s/%s.raw of=%s/p bs=1M skip=1 conv=sparse status=none' % (W, s, W)); subprocess.run(['e2fsck', '-y', '-E', 'journal_only', W + '/p'], capture_output=True); f = subprocess.run(['e2fsck', '-fn', W + '/p'], capture_output=True, text=True); res = []
     for n, size in (('large', 16 << 20), ('tiny', 3000)):
         if os.path.exists(W + '/x'): os.remove(W + '/x')
         subprocess.run(['debugfs', '-R', 'dump /%s %s/x' % (n, W), W + '/p'], capture_output=True); b = open(W + '/x', 'rb').read() if os.path.exists(W + '/x') else b''
