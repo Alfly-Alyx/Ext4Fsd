@@ -14,3 +14,5 @@ LangString VOLFORMAT_FAILED ${LANG_FRENCH} "VolFormat n’a pas été installé 
 LangString MENU_CHECK ${LANG_FRENCH} "Vérifier et réparer (ext2, ext3, ext4)..."
 ; shown on 32-bit and ARM64 versions of Windows
 LangString ONLY_X64 ${LANG_FRENCH} "$(DRIVER_NAME) nécessite une version 64 bits de Windows pour processeur Intel ou AMD (x64). Rien n’a été installé."
+; shown if Windows was not restarted since the driver was uninstalled
+LangString RESTART_FIRST ${LANG_FRENCH} "$(DRIVER_NAME) a été désinstallé, mais Windows ne retire le pilote qu’au redémarrage. Redémarrez Windows, puis relancez ce programme. Rien n’a été installé.$\n$\nVoulez-vous redémarrer Windows maintenant ?"
