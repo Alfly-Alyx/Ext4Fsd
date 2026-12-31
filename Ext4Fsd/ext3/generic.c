@@ -3103,7 +3103,7 @@ unsigned long ext4_count_dirs(struct super_block * sb)
 /* Count again the free blocks and inodes of all the groups. That's too slow to be
    done for every allocation: later, ext4_free_blks_set and ext4_free_inodes_set
    keep the sums up to date. */
-void ext4_count_free(struct super_block *sb)
+void ext4_sum_free_counts(struct super_block *sb)
 {
     EXT4_SB(sb)->s_free_blocks = ext4_count_free_blocks(sb);
     EXT4_SB(sb)->s_free_inodes = ext4_count_free_inodes(sb);
@@ -3178,7 +3178,7 @@ int ext4_check_descriptors(struct super_block *sb)
         __brelse(bh);
     }
 
-    ext4_count_free(sb);
+    ext4_sum_free_counts(sb);
     ext3_free_blocks_count_set(sbi->s_es, sbi->s_free_blocks);
     sbi->s_es->s_free_inodes_count = cpu_to_le32((__u32)sbi->s_free_inodes);
     return 1;
