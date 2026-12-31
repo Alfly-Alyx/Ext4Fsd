@@ -2362,31 +2362,7 @@ Ext2StudyMode(VOID)
     return Mode;
 }
 
-/* is this service in the token of the process? */
-static BOOLEAN
-Ext2StudyService(PCWSTR Name)
-{
-    UCHAR               Sid[SECURITY_MAX_SID_SIZE];
-    ULONG               Length = sizeof(Sid), i;
-    UNICODE_STRING      Service;
-    PACCESS_TOKEN       Token;
-    PTOKEN_GROUPS       Groups = NULL;
-    BOOLEAN             Found = FALSE;
-
-    RtlInitUnicodeString(&Service, Name);
-    if (!NT_SUCCESS(RtlCreateServiceSid(&Service, (PSID)Sid, &Length))) {
-        return FALSE;
-    }
-    Token = PsReferencePrimaryToken(PsGetCurrentProcess());
-    if (NT_SUCCESS(SeQueryInformationToken(Token, TokenGroups, (PVOID *)&Groups))) {
-        for (i = 0; i < Groups->GroupCount && !Found; i++) {
-            Found = RtlEqualSid(Groups->Groups[i].Sid, (PSID)Sid);
-        }
-        ExFreePool(Groups);
-    }
-    PsDereferencePrimaryToken(Token);
-    return Found;
-}
+BOOLEAN Ext2IsDefragService(PEPROCESS Process); /* resize.c */
 
 BOOLEAN
 Ext2StudyNtfs(VOID)
@@ -2397,7 +2373,7 @@ Ext2StudyNtfs(VOID)
     LONGLONG    Data[2];
 
     if (_stricmp(Name, "svchost.exe") == 0) {
-        Defrag = Ext2StudyService(L"defragsvc");
+        Defrag = Ext2IsDefragService(PsGetCurrentProcess());
     }
     Ntfs = (Mode & 2) ||
            ((Mode & 8) && _stricmp(Name, "vds.exe") == 0) ||

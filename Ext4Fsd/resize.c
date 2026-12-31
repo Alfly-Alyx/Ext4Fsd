@@ -359,7 +359,7 @@ static const struct {
 };
 
 /* is the service defragsvc in the token of the process? */
-static BOOLEAN
+BOOLEAN
 Ext2IsDefragService(PEPROCESS Process)
 {
     PACCESS_TOKEN   Token;
