@@ -850,7 +850,7 @@ Ext2Read (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_FCBVCB        FcbOrVcb;
     PDEVICE_OBJECT      DeviceObject;
     PFILE_OBJECT        FileObject;
-    BOOLEAN             bCompleteRequest;
+    BOOLEAN             bCompleteRequest = TRUE;
 
     ASSERT(IrpContext);
 
@@ -925,7 +925,8 @@ Ext2Read (IN PEXT2_IRP_CONTEXT IrpContext)
         }
 
     } __finally {
-        if (bCompleteRequest) {
+        /* after an exception, Ext2ExceptionHandler still needs the request */
+        if (bCompleteRequest && !IrpContext->ExceptionInProgress) {
             Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
