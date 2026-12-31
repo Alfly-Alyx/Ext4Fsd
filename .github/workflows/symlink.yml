@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: allprs, ref: f42c5d894b46b2e10d63ed0c45a672d1f4ed55ae }, { n: longfix, ref: feature/names-and-links } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: names, ref: feature/names-and-links } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -26,7 +26,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { n: [ allprs, longfix ] } }
+    strategy: { fail-fast: false, matrix: { n: [ names ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

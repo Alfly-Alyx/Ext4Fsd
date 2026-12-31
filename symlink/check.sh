@@ -18,6 +18,6 @@ ck "link from the root" "$(readlink x/abs/root)" ../TestFile; ck "junction to th
 ck "hard link count" "$(stat -c %h x/lh/y 2>&1)" 2; ck "hard link content" "$(cat x/lh/in/z 2>&1)" "linux windows"; ck "symlink count" "$(stat -c %h x/lh/s2 2>&1)" 1; ck "first name gone" "$(ls x/lh | grep -c '^x$')" 0
 ck "windows hard links" "$(stat -c %h x/hl/g.txt 2>&1) $([ x/hl/f.txt -ef x/hl/g.txt ] && echo same)" "2 same"
 ck "moved directory" "$(ls x/cmp/md2/d 2>&1)" z.txt
-T="../$(printf 'B%.0s' $(seq 1 80))/t.txt"; for i in $(seq 1 12); do ck "long link n$i" "$(readlink x/long/k/n$i) $(cat x/long/k/n$i 2>&1)" "$T target B"; done; grep -c 'is invalid' /mnt/w/fsck
+T="../$(printf 'B%.0s' $(seq 1 80))/t.txt"; for i in $(seq 1 12); do ck "long link n$i" "$(readlink x/long/k/n$i) $(cat x/long/k/n$i 2>&1)" "$T target B"; done; for i in 58 59 60 61 200; do ck "link of $i characters" "$(readlink x/long/k/s$i)" "$(printf 'C%.0s' $(seq 1 $i))"; done; ck 'links invalid for e2fsck' "$(grep -c 'is invalid' /mnt/w/fsck)" 0
 find x -type l -printf '%P -> %l\n' | grep -F '\' && echo "LINUX FAIL backslash in a link"
 ls -laR x/hl x/lh; ls -la x x/abs x/cmp/tree x/del x/mv x/mv/dst x/slash x/mk x/sw x/late; umount x
