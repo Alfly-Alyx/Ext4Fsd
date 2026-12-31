@@ -11,11 +11,16 @@ def entries(f):
             if len(h) < 32: return
             sec, ns, fl, dl = struct.unpack('<QQQQ', h[:32]); yield i, sec * ss, fl, b'' if fl & 4 or not ns else g.read(ns * ss)
 def test(p, name):
-    x = sh('sfdisk', '-d', p); part = [l for l in x.stdout.splitlines() if 'start=' in l]
-    a = sh('e2fsck', '-fn', p + '?offset=1048576').returncode; r = sh('e2fsck', '-fy', p + '?offset=1048576'); m = tempfile.mkdtemp(); bad = -1; size = 0
-    if sh('mount', '-o', 'loop,ro,offset=1048576', p, m).returncode == 0:
-        y = sh('md5sum', '-c', '--quiet', 'all.md5', cwd=m); bad = sum(l.endswith('FAILED') or 'FAILED open' in l for l in y.stdout.splitlines()); bad = bad or (y.returncode and 9999); size = os.statvfs(m).f_blocks * os.statvfs(m).f_frsize >> 20; sh('umount', m)
-    os.rmdir(m); os.remove(p); return name, len(part), a, r.returncode, bad, r.stdout[-400:]
+    """The partition is copied to a file of its own: e2fsck forgets "?offset=" when it opens the image again after the journal."""
+    x = sh('sfdisk', '-d', p); part = [l for l in x.stdout.splitlines() if 'start=' in l]; q = p + '.part'
+    n = int(part[0].split('size=')[1].split(',')[0]) * 512 if part else None
+    with open(p, 'rb') as f, open(q, 'wb') as g:
+        f.seek(1048576); g.write(f.read(n) if n else f.read())
+    os.remove(p)
+    a = sh('e2fsck', '-fn', q).returncode; r = sh('e2fsck', '-fy', q); m = tempfile.mkdtemp(); bad = -1
+    if sh('mount', '-o', 'loop,ro', q, m).returncode == 0:
+        y = sh('md5sum', '-c', '--quiet', 'all.md5', cwd=m); bad = sum(l.endswith('FAILED') or 'FAILED open' in l for l in y.stdout.splitlines()); bad = bad or (y.returncode and 9999); sh('umount', m)
+    os.rmdir(m); os.remove(q); return name, len(part), a, r.returncode, bad, r.stdout[-400:]
 for disk in sys.argv[1:]:
     log = '%s/%s.log' % (W, disk); info = [(i, fl, len(d)) for i, _, fl, d in entries(log)]; writes = [i for i, fl, n in info if n]; fl = [i for i, f, n in info if f & 1]
     if not writes: print('FAIL %s: no writes' % disk); failed = True; continue

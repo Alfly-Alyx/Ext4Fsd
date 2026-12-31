@@ -12,7 +12,16 @@ function Dp($what, $c) { "select disk $($k.Number)", 'select partition 1', $c | 
 Note '######## NTFS in BitLocker, with the programs of Windows'
 On BN; Fmt '/fs:ntfs /q /y'; Crypt; Fill; Note (Sz); Dp extend 'extend size=200'; Note "partition $(Psize) MB, $(Sz)"; Relock 'BN bigger'; Dp shrink 'shrink desired=150 minimum=150'; Note "partition $(Psize) MB, $(Sz)"; Relock 'BN smaller'; Off
 Note '######## ext4 in BitLocker, with our way'
-On BE; Fmt '/fs:ntfs /q /y'; Crypt; Fmt '/fs:ext4 /q /y'; check 'BE format' $rc 0; Fill; Note (Sz); check 'BE files' (Files) 'all good'
+# format.com removes BitLocker first: the library is called directly, like VolFormat does
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Uext { [StructLayout(LayoutKind.Sequential)] public struct DString { public IntPtr Table, Reserved, Text; }
+  [StructLayout(LayoutKind.Sequential)] public struct Options { public ushort A, B; public uint Flags; public IntPtr Label; }
+  [DllImport("uext4.dll", EntryPoint = "FormatEx", SetLastError = true)] static extern bool F4(ref DString v, IntPtr m, ref Options o, uint t);
+  public static int Format(string volume, string label) { DString d = new DString(), l = new DString(); d.Text = Marshal.StringToHGlobalUni(volume); l.Text = Marshal.StringToHGlobalUni(label);
+    IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DString))); Marshal.StructureToPtr(l, p, false); Options o = new Options(); o.Flags = 5; o.Label = p; return F4(ref d, IntPtr.Zero, ref o, 0) ? 0 : Marshal.GetLastWin32Error(); } }
+'@
+On BE; Fmt '/fs:ntfs /q /y'; Crypt; check 'BE format' ([Uext]::Format('\??\X:', 'BE')) 0; check 'BE still encrypted' (Get-BitLockerVolume X:).VolumeStatus FullyEncrypted; Fill; Note (Sz); check 'BE files' (Files) 'all good'
 $r = [Vol]::Grow($dev, 1, 200*$MB); Note "BE grow the partition through the volume: $r, partition $(Psize) MB, $(Sz)"
 if ((Psize) -eq 300) { $r = [Vol]::Grow("\\.\Harddisk$($k.Number)Partition1", 1, 200*$MB); Note "BE grow through the partition device: $r, partition $(Psize) MB" }
 Relock 'BE partition bigger'; Tool 'BE e2fsck' e2fsck.exe '-f -y X:' 0, 1; Tool 'BE resize2fs, bigger' resize2fs.exe 'X:' 0; Note (Sz); Relock 'BE bigger'
@@ -51,6 +60,7 @@ foreach ($i in 1..60) { $h = [Win]::Top($p.Id); if ($h -eq [IntPtr]::Zero) { Sta
   elseif (& $has 1034) { [Win]::Set($h, 1034, $vp); [Win]::Press($h, 5132); Start-Sleep 1; [Win]::Set($h, 5130, '1'); [Win]::Press($h, 1) }  # password and PIM
   elseif (& $has 1038) { [Win]::Set($h, 1038, '350'); [Win]::Press($h, 5114) }                                       # new size, the unit is already MB
   elseif (& $has 1014) { if ($x -match '/ E&?xit') { $done = $true; [Win]::Press($h, 5114) } elseif (!$run) { $run = $true; [Win]::Press($h, 5114) } }  # progress: a second Continue would close it
+  elseif (& $has 5087) { [Win]::Press($h, 5087) }                                                                   # is there a hidden volume: the second choice, no
   elseif (& $has 6) { [Win]::Press($h, 6) } elseif (& $has 1) { [Win]::Press($h, 1) } else { [Win]::Press($h, 2) }     # questions and messages
   Start-Sleep 4 }
 if (!$p.HasExited) { $p.Kill() }; check "HOST expander finished" $done True; Note "container file now $((Get-Item X:\C.hc).Length/$MB) MB"

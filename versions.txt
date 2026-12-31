@@ -24,3 +24,5 @@ crypt   feature/encryption                  sys key
 # the complete version, and the same with what is still being tested
 all     test/all-prs                        setup
 next    test/next                           setup key defrag
+# driver of the suite resize, never to be merged: it writes the requests of Windows to the debug port
+study   test/resize-study                   sys
