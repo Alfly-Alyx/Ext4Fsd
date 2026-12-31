@@ -7,7 +7,7 @@ for t in ext2 ext3 ext4; do i=$W/$t.img; rm -f $i $W/$t-j.img; truncate -s 300M 
 dumpe2fs -h $W/ext4-j.img 2>/dev/null | grep -q needs_recovery || echo 'NO PENDING JOURNAL'
 #      serial MB kind image
 while read -r s z p i; do r=$W/$s.raw; rm -f $r; truncate -s 500M $r; [ $p = gpt ] && sgdisk -n1:2048:+${z}M -t1:0700 $r >/dev/null || echo "2048,$((z*2048)),7" | sfdisk -q $r
-  dd if=$W/$i.img of=$r bs=1M seek=1 count=$z conv=notrunc,sparse status=none; md5sum <$r >$W/$s.md5; done <<L
+  dd if=$W/$i.img of=$r bs=1M seek=1 count=$z conv=notrunc,sparse status=none; md5sum <$r >$W/$s.md5; cp --sparse=always $r $W/$s.start; done <<L
 S2 200 mbr ext2
 S3 200 mbr ext3
 S4 200 gpt ext4

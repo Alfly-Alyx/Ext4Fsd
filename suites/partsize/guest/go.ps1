@@ -2,8 +2,8 @@
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 . C:\t\driver.ps1; Start-Ext2Fsd; $sys = 'C:\Windows\System32'
 function Try-It($f) { try { & $f; 'done' } catch { 'refused' } }
-function ReadAll { $good = 0; $bad = 0; $err = 0; try { $all = [IO.File]::ReadAllLines('X:\all.md5') } catch { return "the list is not readable: $_" }; foreach ($l in $all) { $h, $f = $l -split '  ', 2; if ($d[0] -eq 'S') { Note "reading $f" }; try { if ((Get-FileHash -Algorithm MD5 ("X:\" + $f.Substring(2).Replace('/', '\')) -EA Stop).Hash -eq $h) { $good++ } else { $bad++ } } catch { if (!$err++) { Note "first error: $($_.Exception.GetType().Name) $_" } } }; "$good good, $bad wrong, $err with an error" }
-if (Test-Path C:\t\uext.dll) { foreach ($v in 'ext2', 'ext3', 'ext4') { Copy-Item C:\t\uext.dll "$sys\u$v.dll" }; Copy-Item C:\t\e2fsck.exe $sys
+function ReadAll { $good = 0; $bad = 0; $err = 0; try { $all = [IO.File]::ReadAllLines('X:\all.md5') } catch { return "the list is not readable: $_" }; foreach ($l in $all) { $h, $f = $l -split '  ', 2; try { if ((Get-FileHash -Algorithm MD5 ("X:\" + $f.Substring(2).Replace('/', '\')) -EA Stop).Hash -eq $h) { $good++ } else { $bad++ } } catch { if (!$err++) { Note "first error: $($_.Exception.GetType().Name) $_" } } }; "$good good, $bad wrong, $err with an error" }
+if (Test-Path C:\t\uext.dll) { foreach ($v in 'ext2', 'ext3', 'ext4') { Copy-Item C:\t\uext.dll "$sys\u$v.dll" }; Copy-Item C:\t\uext.dll "$sys\uraw.dll"; Copy-Item C:\t\e2fsck.exe $sys
   foreach ($a in 'X:', 'X: /f') { On SC; $o = & cmd /c "chkdsk $a < nul 2>&1"; Note "chkdsk $a : exit $LASTEXITCODE"; $o | ? { "$_".Trim() } | select -Last 9 | % { Note "   | $_" }; Off } }
 foreach ($d in 'B4', 'B2', 'S4', 'S4J', 'S2', 'S3') { On $d; $w = if ($d[0] -eq 'B') { 'done' } else { 'refused' }
   if (!(Test-Path X:\all.md5)) { Note "$d not mounted or not readable"; Off; continue }
