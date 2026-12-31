@@ -220,6 +220,7 @@ Ext2AlertWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Parameter)
     PEXT2_VCB           Vcb;
     LARGE_INTEGER       Delay;
     BOOLEAN             bFound = TRUE, bDone = FALSE;
+    BOOLEAN             bLocked, bReady;
     ULONG               i;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -244,7 +245,15 @@ Ext2AlertWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Parameter)
 
         /* don't wait with the global lock held */
         Vcb = Context->Vcb;
-        if (bFound && ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+        bLocked = FALSE;
+        bReady = bFound;
+        if (bFound && IsVcbJournaling(Vcb)) {
+            /* the superblock must not be written during a commit */
+            bLocked = ExAcquireResourceSharedLite(&Vcb->Journal.Lock, FALSE);
+            bReady = bLocked;
+        }
+
+        if (bReady && ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
 
             if (IsMounted(Vcb) &&
                 !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
@@ -260,6 +269,10 @@ Ext2AlertWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Parameter)
 
             ExReleaseResourceLite(&Vcb->MainResource);
             bDone = TRUE;
+        }
+
+        if (bLocked) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
         }
 
         ExReleaseResourceLite(&Ext2Global->Resource);
