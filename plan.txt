@@ -87,3 +87,7 @@ g2 study-bdegrow bdegrow study
 g2 crypt rcrypt next
 h1 trace-diskmgmt diskmgmt study trace
 h2 trace-diskmgmt diskmgmt study trace
+m1 n119-mark dataloss n119 mark
+m1 n120-logon damaged n120 gui6
+m2 n119-mark dataloss n119 mark
+m2 n120-logon damaged n120 gui6

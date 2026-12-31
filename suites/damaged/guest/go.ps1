@@ -136,7 +136,10 @@ if ($mode -in 'gui3', 'gui4', 'gui5', 'gui6', 'gui7') { [void][N.W]::ShowWindow(
         sc.exe config Ext2Fsd start= auto | Out-Null; sc.exe create Ext2Srv binPath= C:\t\srv\Ext2Srv.exe start= auto | Out-Null; Note "service: $(sc.exe start Ext2Srv | Select-String STATE, FAILED)"
         foreach ($d in 'GUI2', 'GUIBAD', 'GUIOK') { Attach $d on; Start-Sleep 12; Note "$d $(Letter)"; Gone } }
       else { $t0 = (Get-Process explorer | sort StartTime | select -First 1).StartTime; Note "=== logon $n, service $((Get-Service Ext2Srv).Status), explorer started $((Age)) s ago"
-        foreach ($w in 120, 20, 15) { $x = Alert $w; Note "COUNT logon ${n}: $x, $((Age)) s after the start of explorer"; if ($w -eq 120) { Shot "logon$n" }; if ($x -eq 'nothing') { break }; Close-Alert }
+        # closes only the notification that is shown, another one can follow at once
+        function Close-One { try { $ae::FromHandle([N.T]::Toast()).FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($ae::NameProperty, 'Dismiss this notification')).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Note 'not closed' }; Start-Sleep 2 }
+        foreach ($w in 120, 30, 30) { $x = Alert $w; Note "COUNT logon ${n}: $x, $((Age)) s after the start of explorer"; if ($w -eq 120) { Shot "logon$n" }; if ($x -eq 'nothing') { break }; Close-One }
+        Gone; foreach ($d in 'E', 'F') { $script:l = $d; Send 0x92F08 }; foreach ($w in 30, 30, 30) { $x = Alert $w; Note "COUNT both at once ${n}: $x"; if ($x -eq 'nothing') { break }; Close-One }
         Note "volumes $(@(Get-Volume | ? DriveLetter | % { "$($_.DriveLetter) $($_.FileSystemLabel) $(Dirty $_.DriveLetter)" }) -join ', ')" }
       if ($n -lt 3) { Set-Content $sm ($n + 1); Note 'restart'; Restart-Computer -Force; Start-Sleep 300; exit }
       Note "failed: $bad"; Note ' FIN'; exit }
