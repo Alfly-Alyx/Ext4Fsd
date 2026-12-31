@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: n114, ref: next/114-blue-screens }, { n: next, ref: test/next } ] } }
+    strategy: { matrix: { include: [ { n: before, ref: 2293730db34b99b300e608f13d44bc3fab47d532 }, { n: n114, ref: next/114-blue-screens } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -22,6 +22,9 @@ jobs:
             foreach ($f in Get-ChildItem x -Recurse -Filter 'Ext2Fsd*.sys') { $b = [IO.File]::ReadAllBytes($f.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); if ($m -eq 0x8664) { Copy-Item $f.FullName up\Ext2Fsd.sys } }
           } else {
             git log -1 --oneline
+            # the test "flush": one tick more for each file that is flushed with the volume, in all versions
+            $f = "$pwd\Ext4Fsd\flush.c"; $t = [IO.File]::ReadAllText($f); $r = [regex]'(?<=Ext2FlushFile\(IrpContext, Fcb, NULL\);)'
+            if ($r.Matches($t).Count -ne 1) { exit 1 }; [IO.File]::WriteAllText($f, $r.Replace($t, ' { LARGE_INTEGER Tick; Tick.QuadPart = -10000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); }')); git diff
             msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m
             if ($LASTEXITCODE) { exit 1 }
             $s = Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1; Copy-Item $s.FullName up\Ext2Fsd.sys
@@ -49,8 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: n114, t: media }
-          - { n: next, t: media }
+          - { n: before, t: flush }
+          - { n: n114, t: flush }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

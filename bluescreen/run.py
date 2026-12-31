@@ -206,6 +206,19 @@ Start-Sleep -Milliseconds %d; $ok = 0; foreach ($l in 'P', 'Q', 'R') { for ($i =
                 except Crash: raise
         if n % 10 == 0: say('round', n, 'all disks readable', good, objects())
     rec('rounds', '%d, all disks readable %d' % (n, good))
+def t_flush():
+    # the volume is flushed while the thread of the driver frees the Fcbs of deleted files. The driver of this test waits
+    # one tick after each file that it flushes (see the workflow), else this meets too rarely
+    attach('EXT4', 'Q')
+    r = ps("""Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles; public class V {
+[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);
+[DllImport("kernel32", SetLastError = true)] public static extern bool FlushFileBuffers(SafeFileHandle h);
+public static int Flush(string n) { using (SafeFileHandle h = CreateFileW(n, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (h.IsInvalid) return Marshal.GetLastWin32Error(); return FlushFileBuffers(h) ? 0 : Marshal.GetLastWin32Error(); } } }'
+[IO.Directory]::CreateDirectory('Q:\\f') | Out-Null; $n = 0; $bad = 0; $longest = 0; $w = [Diagnostics.Stopwatch]::StartNew()
+while ($w.Elapsed.TotalSeconds -lt 400) { for ($i = 0; $i -lt 60; $i++) { [IO.File]::WriteAllText("Q:\\f\\$n-$i", 'x'); [IO.File]::Delete("Q:\\f\\$n-$i") }
+$t = $w.ElapsedMilliseconds; $e = [V]::Flush('\\\\.\\Q:'); $n++; if ($e) { $bad++; $last = $e }; $longest = [Math]::Max($longest, $w.ElapsedMilliseconds - $t) }
+"flushes $n, errors $bad $last, longest $longest ms" """, 600)
+    rec('flushes while files are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
 def t_slow():
     attach('EXT4L', 'R'); attach('EXT3', 'P'); do('list', 'R:\\'); do('list', 'P:\\')
     for i, (d, l) in enumerate((('s2', 'R'), ('s0', 'P'))):
