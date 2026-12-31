@@ -2031,6 +2031,15 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
                 VcbResourceAcquired = FALSE;
                 Ext2JournalSync(Vcb, (Vcb->LockFile == IrpSp->FileObject));
             }
+
+            /* the volume was locked by Ext2CreateVolume */
+            if (NT_SUCCESS(Status) && Vcb->LockFile == IrpSp->FileObject) {
+                if (VcbResourceAcquired) {
+                    ExReleaseResourceLite(&Vcb->MainResource);
+                    VcbResourceAcquired = FALSE;
+                }
+                Ext2TrimLocked(Vcb);
+            }
         } else {
 
             Status = Ext2CreateFile(IrpContext, Vcb, &PostIrp);

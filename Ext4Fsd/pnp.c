@@ -159,6 +159,7 @@ Ext2PnpQueryRemove (
 
     __try {
 
+        Ext2TrimFinish(Vcb);
         Ext2WaitForLazyWriter(Vcb);
 
         VcbAcquired = ExAcquireResourceExclusiveLite(
@@ -184,6 +185,7 @@ Ext2PnpQueryRemove (
         if (!NT_SUCCESS(Status)) {
             __leave;
         }
+        Ext2TrimLocked(Vcb);
 
         IoCopyCurrentIrpStackLocationToNext(IrpContext->Irp);
 

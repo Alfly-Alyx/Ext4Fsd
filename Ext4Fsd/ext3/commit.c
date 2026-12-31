@@ -1377,8 +1377,9 @@ Ext2JournalAddFreed(
     Journal->FreedBlocks += Number;
 }
 
-/* Set the bits of the freed blocks in the copy of a block bitmap that starts
-   with First. Vcb->MetaBlock must be held exclusive. */
+/* Set the bits of the blocks that are free but can't be allocated, in the copy of
+   a block bitmap that starts with First: those freed since the last commit, and
+   those being trimmed. Vcb->MetaBlock must be held exclusive. */
 VOID
 Ext2JournalHideFreed(
     IN PEXT2_VCB    Vcb,
@@ -1390,6 +1391,13 @@ Ext2JournalHideFreed(
     LONGLONG        Vbn, Lbn, Length;
     LONGLONG        Start = (LONGLONG)First + 1;
     LONGLONG        End = Start + Bitmap->SizeOfBitMap;
+
+    Ext2TrimHideRequests(Vcb, First, Bitmap);
+
+    /* without a journal, they can be reused at once */
+    if (!Journal->FreedBlocks || !IsVcbJournaling(Vcb)) {
+        return;
+    }
 
     for (Vbn = Start; Vbn < End; Vbn += Length) {
 
@@ -1629,6 +1637,7 @@ Ext2JournalInitialize(IN PEXT2_VCB Vcb)
     ExInitializeResourceLite(&Journal->Lock);
     ExInitializeResourceLite(&Journal->StashLock);
     KeInitializeEvent(&Journal->DataWritten, NotificationEvent, FALSE);
+    Ext2TrimInitialize(Vcb);
     for (i = 0; i < EXT2_JOURNAL_HASH; i++) {
         InitializeListHead(&Journal->Stash[i]);
     }
@@ -1652,6 +1661,7 @@ Ext2JournalDestroy(IN PEXT2_VCB Vcb)
 
     Ext2JournalDropStash(Vcb);
     Ext2JournalFreeBuffers(Vcb);
+    Ext2TrimDestroy(Vcb);
     FsRtlUninitializeLargeMcb(&Journal->Freed);
     ExDeleteResourceLite(&Journal->StashLock);
     ExDeleteResourceLite(&Journal->Lock);
