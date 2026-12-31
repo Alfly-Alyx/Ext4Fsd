@@ -278,11 +278,26 @@ Ext2ReleaseFcb (IN PEXT2_FCB Fcb)
 {
     PEXT2_VCB   Vcb = Fcb->Vcb;
     PEXT2_MCB   Mcb;
+    LONG        Count, Old;
+    BOOLEAN     bWake;
 
-    if (0 != Ext2DerefXcb(&Fcb->ReferenceCount))
-        return;
+    /* The last reference must be dropped with FcbLock: Ext2QueryUnusedFcb can
+       free the Fcb as soon as the count is 0, even while we wait for the lock. */
+    Count = *(volatile LONG *)&Fcb->ReferenceCount;
+    while (Count > 1) {
+        Old = InterlockedCompareExchange((PLONG)&Fcb->ReferenceCount,
+                                         Count - 1, Count);
+        if (Old == Count) {
+            return;
+        }
+        Count = Old;
+    }
 
     ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
+    if (0 != Ext2DerefXcb(&Fcb->ReferenceCount)) {
+        ExReleaseResourceLite(&Vcb->FcbLock);
+        return;
+    }
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
 
     Mcb = Fcb->Mcb;
@@ -297,9 +312,10 @@ Ext2ReleaseFcb (IN PEXT2_FCB Fcb)
         KeQuerySystemTime(&Fcb->TsDrop);
     }
     ExReleaseResourceLite(&Fcb->MainResource);
+    bWake = (Vcb->FcbCount >> 6) > (ULONG)(Ext2Global->MaxDepth);
     ExReleaseResourceLite(&Vcb->FcbLock);
 
-    if ((Vcb->FcbCount >> 6) > (ULONG)(Ext2Global->MaxDepth)) {
+    if (bWake) {
         KeSetEvent(&Ext2Global->FcbReaper.Wait, 0, FALSE);
     }
 }
