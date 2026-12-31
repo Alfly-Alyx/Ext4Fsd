@@ -2637,9 +2637,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             Status = STATUS_SUCCESS;
         }
 
-        /* Mount the volume RO if the partition is smaller than the filesystem,
-           since the blocks after its end can't be written. The size above is
-           not used, it can be rounded down to whole cylinders */
+        /* the size above can be rounded down to whole cylinders */
         IoctlSize = sizeof(GET_LENGTH_INFORMATION);
         if (NT_SUCCESS(Ext2DiskIoControl(
                            TargetDevice,
@@ -2648,10 +2646,21 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
                            0,
                            &LengthInfo,
                            &IoctlSize )) &&
-            LengthInfo.Length.QuadPart > 0 &&
-            ext3_blocks_count(sb) > (ULONGLONG)LengthInfo.Length.QuadPart / Vcb->BlockSize) {
-            DEBUG(DL_ERR, ( "Ext2InitializeVcb: the partition is smaller than the filesystem.\n"));
-            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+            LengthInfo.Length.QuadPart > 0) {
+            PartSize = LengthInfo.Length.QuadPart;
+            Vcb->PartitionInformation.PartitionLength.QuadPart = PartSize;
+
+            /* Mount the volume RO if the partition is smaller than the
+               filesystem, since the blocks after its end can't be written. The
+               cache still has the size of the filesystem: the cache manager
+               stops Windows if we ask for a block after the end of the cache,
+               but if the block can't be read, there is only an error (see
+               Ext2ReadVolume) */
+            if (ext3_blocks_count(sb) > (ULONGLONG)PartSize / Vcb->BlockSize) {
+                DEBUG(DL_ERR, ( "Ext2InitializeVcb: the partition is smaller than the filesystem.\n"));
+                SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+                PartSize = (LONGLONG)(ext3_blocks_count(sb) * Vcb->BlockSize);
+            }
         }
         Vcb->Header.AllocationSize.QuadPart =
             Vcb->Header.FileSize.QuadPart = PartSize;
