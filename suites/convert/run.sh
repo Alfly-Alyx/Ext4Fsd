@@ -1,7 +1,7 @@
 #!/bin/bash
 # conversion of volumes that already have files: C1 at once (its writes are logged, then cut everywhere), C2 with QEMU killed twice, CB and CO refused
 . $TOP/suites/vm.sh; DEBIAN_FRONTEND=noninteractive apt-get install -y cryptsetup-bin gcc-mingw-w64-x86-64 libssl-dev git >/dev/null || exit 1
-git clone -q --depth 1 -b feature/luks-encrypt-existing "https://github.com/$GITHUB_REPOSITORY" /mnt/key || exit 1; git -C /mnt/key log -1 --format='key %h %s'
+git clone -q --depth 1 -b feature/encryption "https://github.com/$GITHUB_REPOSITORY" /mnt/key || exit 1; git -C /mnt/key log -1 --format='key %h %s'
 bash $TOP/convert/build.sh /mnt/key/Ext2Key $W/bin || exit 1; bash mkdisks.sh $W 2>&1 | sed 's/^/linux: /'; [ -f $W/CO.raw ] || exit 1
 printf premier-mot1 > k; cp --sparse=always $W/C1.raw $W/C1.start; R=0
 sed '/^Note "language/,$d' $TOP/suites/luks/guest/go.ps1 > guest/common.ps1; grep -q 'function Differ' guest/common.ps1 || { echo 'ERROR common.ps1'; exit 1; }

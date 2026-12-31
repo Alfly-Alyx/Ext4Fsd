@@ -10,10 +10,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: { ref: feature/e2fsck-sources-and-licenses }
+        with: { ref: next/120-damaged-volumes }
+      - uses: actions/checkout@v4
+        with: { path: ci }
       - run: |
           sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
           (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
+          sh ci/resize2fs/build.sh Ext2Fsck Ext2Fsck/Release/x64/resize2fs.exe   # for the suites resize, rfull and rcrypt
       - uses: actions/upload-artifact@v4
         with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
   build:
@@ -28,7 +31,7 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         env: { ONLY: "all" }   # versions of versions.txt to build, all of them if empty
-        run: ./build.ps1
+        run: ./build.ps1; Copy-Item e2fsck\x64\*.exe pkg
       - uses: actions/cache/save@v4
         with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }
   vm:
