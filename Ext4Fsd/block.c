@@ -745,10 +745,6 @@ again:
         goto again;
     }
 
-    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
-        InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
-    }
-
     return Status;
 }
 
