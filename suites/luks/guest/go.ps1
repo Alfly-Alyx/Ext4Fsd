@@ -30,5 +30,5 @@ Online LC; (Pc).InvokeVerb('extluksunlock'); Start-Sleep 10; Note 'SHOT cipher';
 # two at once, and the real menu
 Online L2; Online L3; Note '=== the Explorer'; $null = Start-Process explorer 'shell:Desktop' -PassThru; Start-Sleep 10; $win = $shell.Windows() | select -Last 1; $win.Navigate('::{20D04FE0-3AEA-1069-A2D8-08002B30309D}'); Start-Sleep 5; Note 'SHOT computer'; Start-Sleep 3; try { $win.Quit() } catch { }
 foreach ($d in 'L2', 'L3') { $k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Offline }
-$p = Start-Process regsvr32 '/s /u C:\Windows\System32\extkey.dll' -PassThru -Wait; check 'unregistration' $p.ExitCode 0; check 'nothing left in the registry' (Test-Path 'Registry::HKLM\SOFTWARE\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shellex\ContextMenuHandlers\Ext2Fsd') False
+$p = Start-Process regsvr32 '/s /u C:\Windows\System32\extkey.dll' -PassThru -Wait; check 'unregistration' $p.ExitCode 0; check 'nothing left in the registry' (Test-Path 'Registry::HKLM\SOFTWARE\Classes\Folder\shellex\ContextMenuHandlers\Ext2Fsd') False
 Note "failed: $bad"; Note ' FIN'
