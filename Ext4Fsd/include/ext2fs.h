@@ -984,6 +984,7 @@ typedef struct _EXT2_FCB {
 
 #define FCB_FROM_POOL               0x00000001
 #define FCB_PAGE_FILE               0x00000002
+#define FCB_MAPPED_TO_WRITE         0x00000010  /* by a program, now or before */
 #define FCB_FILE_MODIFIED           0x00000020
 
 #define FCB_ALLOC_IN_CREATE         0x00000080
@@ -3534,6 +3535,12 @@ Ext2ZeroCache (
     IN PLARGE_INTEGER End,
     IN BOOLEAN Wait,
     OUT PBOOLEAN Done );
+
+VOID
+Ext2FlushMappedData (
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          Offset
+);
 
 BOOLEAN
 Ext2ZeroData (
