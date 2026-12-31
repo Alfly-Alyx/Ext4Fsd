@@ -196,17 +196,30 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
                (Vcb->Identifier.Size == sizeof(EXT2_VCB)));
 
         ASSERT(IsMounted(Vcb));
+        FileObject = IrpContext->FileObject;
         if (IsVcbReadOnly(Vcb)) {
-            Status =  STATUS_SUCCESS;
+            /* what was modified before a failed commit is not on the disk. The
+               owner of the volume lock writes to the disk itself. */
+            if (Vcb->Journal.State == EXT2_JOURNAL_ABORTED &&
+                !(IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                  Vcb->LockFile == FileObject)) {
+                Status = STATUS_MEDIA_WRITE_PROTECTED;
+            }
             __leave;
         }
 
         Irp = IrpContext->Irp;
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
-        FileObject = IrpContext->FileObject;
         FcbOrVcb = (PEXT2_FCBVCB) FileObject->FsContext;
         ASSERT(FcbOrVcb != NULL);
+
+        /* the cache was purged, so there is nothing left to be written */
+        if (FcbOrVcb->Identifier.Type == EXT2FCB &&
+            IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
 
         Ccb = (PEXT2_CCB) FileObject->FsContext2;
         if (Ccb == NULL) {
