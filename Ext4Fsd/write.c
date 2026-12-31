@@ -179,11 +179,13 @@ Ext2ZeroDiskCompletion (
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-/* Write zeros to the disk. This doesn't need APCs, since it's called while the
-   memory manager writes pages. */
+/* Write zeros to the disk, or read and write a sector to zero a part of it.
+   This doesn't need APCs, since it's called while the memory manager writes
+   pages. */
 static NTSTATUS
 Ext2ZeroDisk (
     IN PEXT2_VCB    Vcb,
+    IN ULONG        MajorFunction,
     IN PVOID        Zeros,
     IN LONGLONG     Offset,
     IN ULONG        Length
@@ -198,7 +200,7 @@ Ext2ZeroDisk (
     Lba.QuadPart = Offset;
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
 
-    Irp = IoBuildAsynchronousFsdRequest(IRP_MJ_WRITE, Vcb->TargetDeviceObject,
+    Irp = IoBuildAsynchronousFsdRequest(MajorFunction, Vcb->TargetDeviceObject,
                                         Zeros, Length, &Lba, &IoStatus);
     if (!Irp) {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -224,14 +226,15 @@ Ext2ZeroDisk (
 }
 
 /* Write zeros to the blocks of a file from Start to End, but not to its holes.
-   The end of the sector with Start is already zero. */
+   Without Partial, the end of the sector with Start is already zero. */
 static NTSTATUS
 Ext2ZeroDiskRange (
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb,
     IN PEXT2_MCB            Mcb,
     IN LONGLONG             Start,
-    IN LONGLONG             End
+    IN LONGLONG             End,
+    IN BOOLEAN              Partial
     )
 {
     PEXT2_EXTENT    Chain, Extent;
@@ -239,7 +242,6 @@ Ext2ZeroDiskRange (
     ULONG           Size, Done, Part;
     NTSTATUS        Status = STATUS_SUCCESS;
 
-    Start = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)Start, (ULONGLONG)SECTOR_SIZE);
     if (Start >= End) {
         return STATUS_SUCCESS;
     }
@@ -248,6 +250,27 @@ Ext2ZeroDiskRange (
     if (!Zeros) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+
+    Part = (ULONG)(Start & (SECTOR_SIZE - 1));
+    if (Partial && Part) {
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb,
+                                  (ULONGLONG)(Start - Part), SECTOR_SIZE,
+                                  FALSE, &Chain);
+        if (NT_SUCCESS(Status) && Chain) {
+            Status = Ext2ZeroDisk(Vcb, IRP_MJ_READ, Zeros, Chain->Lba,
+                                  SECTOR_SIZE);
+            if (NT_SUCCESS(Status)) {
+                RtlZeroMemory((PUCHAR)Zeros + Part, SECTOR_SIZE - Part);
+                Status = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros, Chain->Lba,
+                                      SECTOR_SIZE);
+            }
+        }
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+        }
+    }
+
+    Start = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)Start, (ULONGLONG)SECTOR_SIZE);
     RtlZeroMemory(Zeros, EXT2_ZERO_SIZE);
 
     while (Start < End && NT_SUCCESS(Status)) {
@@ -261,7 +284,8 @@ Ext2ZeroDiskRange (
             for (Done = 0; Done < Extent->Length && NT_SUCCESS(Status);
                  Done += Part) {
                 Part = min(Extent->Length - Done, EXT2_ZERO_SIZE);
-                Status = Ext2ZeroDisk(Vcb, Zeros, Extent->Lba + Done, Part);
+                Status = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros,
+                                      Extent->Lba + Done, Part);
             }
         }
 
@@ -1081,7 +1105,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     ByteOffset.QuadPart < Fcb->Header.FileSize.QuadPart) {
                     Status = Ext2ZeroDiskRange(IrpContext, Vcb, Fcb->Mcb,
                                     Fcb->Header.ValidDataLength.QuadPart,
-                                    ByteOffset.QuadPart);
+                                    ByteOffset.QuadPart, FALSE);
                     if (!NT_SUCCESS(Status)) {
                         __leave;
                     }
@@ -1336,17 +1360,42 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             if (!PagingIo && !RecursiveWriteThrough && !IsLazyWriter(Fcb)) {
-                if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
+                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart) {
 
                     /* let this irp wait, since it has to be synchronous */
                     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-                    rc = Ext2ZeroData(IrpContext, Vcb, FileObject,
-                                      &Fcb->Header.ValidDataLength,
-                                      &ByteOffset);
-                    if (!rc) {
-                        Status = STATUS_PENDING;
-                        DbgBreak();
+
+                    /* The cache isn't used to write the zeros: CcZeroData can
+                       only start at a sector if the file is not cached, and
+                       the pages that it leaves in the cache would hide the
+                       data written to the disk. */
+                    if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart &&
+                        Fcb->SectionObject.DataSectionObject != NULL) {
+                        CcFlushCache(&Fcb->SectionObject, NULL, 0, &Irp->IoStatus);
+                        if (!NT_SUCCESS(Irp->IoStatus.Status)) {
+                            Status = Irp->IoStatus.Status;
+                            __leave;
+                        }
+                        CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);
+                    }
+
+                    /* before the resource, since this can read from a file */
+                    Status = Ext2LockUserBuffer(Irp, Length, IoReadAccess);
+                    if (!NT_SUCCESS(Status)) {
                         __leave;
+                    }
+
+                    /* a mapped page written now would zero the data before it */
+                    ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+                    PagingIoResourceAcquired = TRUE;
+
+                    if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
+                        Status = Ext2ZeroDiskRange(IrpContext, Vcb, Fcb->Mcb,
+                                        Fcb->Header.ValidDataLength.QuadPart,
+                                        ByteOffset.QuadPart, TRUE);
+                        if (!NT_SUCCESS(Status)) {
+                            __leave;
+                        }
                     }
                 }
             }
