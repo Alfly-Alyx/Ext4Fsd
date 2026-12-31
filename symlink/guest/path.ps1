@@ -36,6 +36,10 @@ PSame 'between two links to one directory' { param($r) "$([M]::Mv("$r\rel\old", 
 PSame 'directory into itself' { param($r) "$([M]::Mv("$r\src", "$r\src\dir\x", 0)) $([M]::Mv("$r\src", "$r\src\x", 0))" }
 PSame 'directory into itself through a link' { param($r) "$([M]::Mv("$r\src", "$r\back\dir\x", 0)) $([M]::Mv("$r\src", "$r\back\x", 0))" }
 PSame 'trailing backslash' { param($r) "$([M]::Mv("$r\src\dir\", "$r\rel\dir5\", 0)) $([M]::Mv("$r\rel\", "$r\rel2\", 0))" }
+PSame 'removal of renamed links' { param($r) "$([V]::Rd("$r\rel2")) $([M]::Mv("$r\abs", "$r\abs2", 0)) $([V]::Rd("$r\abs2")) $([M]::Mv("$r\jun\", "$r\jun2\", 0)) $([V]::Rd("$r\jun2")) $((Get-ChildItem $r | sort Name | % { $_.Name }) -join ',')" }
+PSame 'rename to the same name' { param($r) $o = foreach ($i in 1..50) { [M]::Mv("$r\real\old1", "$r\real\old1", 0); [M]::Mv("$r\real\sub", "$r\real\sub", 0); [M]::Ln("$r\real\old1", "$r\real\old1") }; "$(($o | select -Unique) -join ',') $((Get-ChildItem $r\real | sort Name | % { $_.Name }) -join ',')" }
+PSame 'directory below itself, new directory' { param($r) mkdir $r\up\a\b\c | Out-Null; [IO.File]::WriteAllText("$r\up\a\f", 'f'); cmd /c "move $r\up\a $r\up\a\b\c\x >nul 2>&1"; $x = $LASTEXITCODE; $m = try { Move-Item $r\up\a $r\up\a\b -EA Stop; 'moved' } catch { 'refused' }; "$x $m $([M]::Mv("$r\up\a\b", "$r\up\b2", 0)) $([M]::Mv("$r\up\a", "$r\up\b2\c\a", 0))" }
+PSame 'everything is deleted' { param($r) cmd /c "rd /s /q $r"; $x = Test-Path $r; mkdir $r -Force | Out-Null; "$x" }
 # links on C: that lead to the ext volume, compared with links that lead to C:
 New 'C:\pt'; New 'X:\pt'; foreach ($r in 'C:\pt', 'X:\pt') { $c = "C:\lk$($r[0])"; if (Test-Path $c) { cmd /c "rd /s /q $c" }; mkdir $c | Out-Null; cmd /c "mklink /d $c\l $r\real & mklink /j $c\j $r\real" | Out-Null }
 foreach ($l in 'l', 'j') { PSame "$l from C:" { param($r) $c = "C:\lk$($r[0])\$l"; cmd /c "move $r\src\a $c\a$l >nul 2>&1"; $x = $LASTEXITCODE; cmd /c "ren $c\a$l r$l"; "$x $([M]::Mv("$c\r$l", "$r\src\a", 0)) $([M]::Ln("$c\h$l", "$r\src\b")) $([M]::Ln("$c\h$l", "$r\src\b"))" } }
