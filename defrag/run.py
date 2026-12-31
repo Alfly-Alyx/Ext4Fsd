@@ -205,17 +205,19 @@ def diag(serial, l):
     rec('dismount ' + serial, do('dismount', l, t=120))
 def auto(serial, l):
     """the weekly task: it must be registered, run as the system, and choose by itself"""
+    # as in INSTALL.md: the program is in Program Files, a path with a space
+    PF = 'C:\\Program Files\\Ext2Fsd\\Ext2Defrag.exe'; X = '"%s"' % PF; ps("New-Item -ItemType Directory -Force 'C:\\Program Files\\Ext2Fsd' | Out-Null; Copy-Item %s 'C:\\Program Files\\Ext2Fsd'" % EXE)
     n = attach(serial, l); q = "(schtasks /query /tn Ext2Fsd\\Optimize /xml) -join ' '"; go = "schtasks /run /tn Ext2Fsd\\Optimize; Start-Sleep 3; foreach ($i in 1..60) { if ((Get-ScheduledTask Optimize).State -ne 'Running') { break }; Start-Sleep 1 }; 'result ' + (Get-ScheduledTask Optimize | Get-ScheduledTaskInfo).LastTaskResult"
-    rec('install', out(EXE + ' /INSTALL')); say(ps(q)); rec('exclude', out(EXE + ' %s: /EXCLUDE' % l)); rec('auto, excluded', out(EXE + ' /AUTO')); rec('include', out(EXE + ' %s: /INCLUDE' % l))
-    rec('windows task disabled', ps("Get-ScheduledTask ScheduledDefrag | %% State; Disable-ScheduledTask ScheduledDefrag \\Microsoft\\Windows\\Defrag\\ | Out-Null; & '%s' /AUTO" % EXE)); rec('windows task enabled', ps("Enable-ScheduledTask ScheduledDefrag \\Microsoft\\Windows\\Defrag\\ | %% State; (Get-ScheduledTask ScheduledDefrag).Settings.MaintenanceSettings | Out-String"%()))
-    lock = "$m = New-Object Threading.Mutex($true, 'Global\\VolFormatOptimize-Disk%s'); & '%s' %s; \"exit $LASTEXITCODE\""; rec('already in use, by hand', ps(lock % (n, EXE, l + ': /D'))); rec('already in use, automatic', ps(lock % (n, EXE, '/AUTO')))
-    rec('task run', ps(go, 200)); rec('after the task', out(EXE + ' %s: /A' % l)); rec('auto again', out(EXE + ' /AUTO')); rec('settings', ps("reg query HKLM\\SOFTWARE\\Ext2Fsd /s")); verify(serial, l); do('flush', l); photo(serial, 'after the task')
+    rec('install', out(X + ' /INSTALL')); say(ps(q)); rec('exclude', out(X + ' %s: /EXCLUDE' % l)); rec('auto, excluded', out(X + ' /AUTO')); rec('include', out(X + ' %s: /INCLUDE' % l))
+    rec('windows task disabled', ps("Get-ScheduledTask ScheduledDefrag | %% State; Disable-ScheduledTask ScheduledDefrag \\Microsoft\\Windows\\Defrag\\ | Out-Null; & '%s' /AUTO" % PF)); rec('windows task enabled', ps("Enable-ScheduledTask ScheduledDefrag \\Microsoft\\Windows\\Defrag\\ | %% State; (Get-ScheduledTask ScheduledDefrag).Settings.MaintenanceSettings | Out-String"%()))
+    lock = "$m = New-Object Threading.Mutex($true, 'Global\\VolFormatOptimize-Disk%s'); & '%s' %s; \"exit $LASTEXITCODE\""; rec('already in use, by hand', ps(lock % (n, PF, l + ': /D'))); rec('already in use, automatic', ps(lock % (n, PF, '/AUTO')))
+    rec('task run', ps(go, 200)); rec('after the task', out(X + ' %s: /A' % l)); rec('auto again', out(X + ' /AUTO')); rec('settings', ps("reg query HKLM\\SOFTWARE\\Ext2Fsd /s")); verify(serial, l); do('flush', l); photo(serial, 'after the task')
     ck = "reg query HKLM\\SOFTWARE\\VolFormat /s 2>&1"; rec('registered', ps(ck)); ps("Copy-Item C:\\t\\volformat.com C:\\Windows\\System32\\defrag.com")
     for x in ('%s: /A', '%s:', '%s: /D', '%s: /L', 'C: /A'): x = x % l if '%' in x else x; rec('defrag ' + x, ps('cmd /c "defrag %s & call echo exit %%^errorlevel%%"' % x, 200))
     ps("Remove-Item C:\\Windows\\System32\\defrag.com")
     # another system has mounted the volume while Windows was hibernated
     with open('%s/%s.raw' % (W, serial), 'r+b') as g: g.seek((1 << 20) + 1024 + 0x34); c = struct.unpack('<H', g.read(2))[0]; g.seek((1 << 20) + 1024 + 0x34); g.write(struct.pack('<H', c + 1)); g.flush(); os.fsync(g.fileno())
-    rec('changed by another system', out(EXE + ' %s: /D' % l)); ps("reg add HKLM\\SOFTWARE\\VolFormat\\Checkers\\ext2/ext3/ext4 /v Library /d x.dll /f"); rec('uninstall', out(EXE + ' /UNINSTALL')); rec('left with Library', ps(ck)); out(EXE + ' /INSTALL'); ps("reg delete HKLM\\SOFTWARE\\VolFormat\\Checkers\\ext2/ext3/ext4 /v Library /f"); out(EXE + ' /UNINSTALL'); rec('left without', ps(ck)); rec('task left', ps(q))
+    rec('changed by another system', out(X + ' %s: /D' % l)); ps("reg add HKLM\\SOFTWARE\\VolFormat\\Checkers\\ext2/ext3/ext4 /v Library /d x.dll /f"); rec('uninstall', out(X + ' /UNINSTALL')); rec('left with Library', ps(ck)); out(X + ' /INSTALL'); ps("reg delete HKLM\\SOFTWARE\\VolFormat\\Checkers\\ext2/ext3/ext4 /v Library /f"); out(X + ' /UNINSTALL'); rec('left without', ps(ck)); rec('task left', ps(q))
 def task(serial, l):
     """the weekly task again and again: when does it return an error ?"""
     attach(serial, l); codes = {}; ps("Set-Content C:\\t\\t.cmd \"%s /AUTO /V > C:\\t\\t.txt 2>&1`r`nexit /b %%errorlevel%%\"; schtasks /create /tn again /sc once /st 23:59 /ru SYSTEM /rl HIGHEST /f /tr C:\\t\\t.cmd" % EXE)

@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { ref: feature/trim-defrag }
+        with: { ref: test/next }
       - uses: actions/checkout@v4
         with: { path: ci }
       - shell: powershell
@@ -38,7 +38,7 @@ jobs:
   alone:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { b: [ next/118-file-data ] } }
+    strategy: { fail-fast: false, matrix: { b: [ feature/trim-defrag, next/118-file-data ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.b }}" }
@@ -52,7 +52,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { n: [ hdd, busy, task, task2 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ hdd, busy, cut, usbs ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
