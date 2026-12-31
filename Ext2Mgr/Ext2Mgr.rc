@@ -467,7 +467,7 @@ BEGIN
         MENUITEM "&Flush Cache to Disk\tF11",   ID_FLUSH_BUFFER
         MENUITEM "&Change Partition Type\tF12", ID_CHANGE_PARTTYPE
         MENUITEM "Chec&k and Repair...",        ID_CHECK_VOLUME
-        MENUITEM "Change Si&ze...",             ID_RESIZE_VOLUME
+        MENUITEM "Chan&ge Size...",             ID_RESIZE_VOLUME
         MENUITEM SEPARATOR
         MENUITEM "Show &Properties\tF6",        ID_PROPERTY
     END
