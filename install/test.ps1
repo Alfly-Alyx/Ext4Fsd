@@ -2,13 +2,15 @@
 # the signed files of the 0.71 release, the service and the tools are compiled here.
 param($doc)
 $ErrorActionPreference = 'Stop'; $dir = "$env:ProgramFiles\Ext2Fsd"; $s32 = "$env:windir\System32"; $here = "$pwd"
+# a chcp typed in the block makes cmd forget the lines that follow it
+chcp 437 | Out-Null
 $fail = 0; function Check($t, $ok) { if ($ok) { Write-Host "ok: $t" } else { Write-Host "FAIL: $t"; $script:fail++ } }
 $text = [IO.File]::ReadAllText("$here\$doc", [Text.Encoding]::UTF8) -replace "`r", ''
 $b = @([regex]::Matches($text, '(?s)```bat\n(.*?)```') | ForEach-Object { $_.Groups[1].Value }); $typed = @()
 function Run-Block($name, $pattern) {
   $m = @($b | Where-Object { $_ -match $pattern }); if ($m.Count -ne 1) { Check "one block for $name, found $($m.Count)" $false; return }
   Write-Host "=== $name"; if ($script:typed -notcontains $m[0]) { $script:typed += $m[0] }
-  [IO.File]::WriteAllText("$here\in.txt", "chcp 65001 >nul`r`n" + ($m[0] -replace "`n", "`r`n") + "exit`r`n", (New-Object Text.UTF8Encoding $false))
+  [IO.File]::WriteAllText("$here\in.txt", ($m[0] -replace "`n", "`r`n") + "exit`r`n", [Text.Encoding]::GetEncoding(437))
   $p = Start-Process cmd.exe -ArgumentList '/q /d' -WorkingDirectory $dir -RedirectStandardInput "$here\in.txt" -RedirectStandardOutput "$here\out.txt" -RedirectStandardError "$here\err.txt" -PassThru -NoNewWindow
   $null = $p.Handle; if (!$p.WaitForExit(180000)) { $p.Kill(); Check "$name ended" $false }
   Get-Content "$here\out.txt" | Where-Object { $_ -match '\S' } | Out-Host; Get-Content "$here\err.txt" | ForEach-Object { "stderr: $_" } | Out-Host
