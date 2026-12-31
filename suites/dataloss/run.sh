@@ -12,4 +12,5 @@ fdisk -l $W/win.raw | grep -q "type: gpt" && cp /usr/share/OVMF/OVMF_VARS_4M.fd 
 set +x; python3 -u run.py $1; R=$?
 L=$(losetup -rfP --show $W/win.raw); ntfs-3g -o ro ${L}p${P##*p} m
 ls -lh m/Windows/MEMORY.DMP && mkdir -p dump && zstd -q -T0 m/Windows/MEMORY.DMP -o dump/MEMORY.DMP.zst; ls -lh dump
+[ -d dump ] && mkdir -p /mnt/dumps/$1 && cp dump/* sys/Ext2Fsd.pdb /mnt/dumps/$1/
 umount m; losetup -d $L; exit $R

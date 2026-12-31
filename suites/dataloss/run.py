@@ -154,6 +154,11 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
+    if os.environ.get('MODE') == 'pull':    # only this one, many times, until Windows hangs
+        for i in range(30):
+            disk('BSY2', 'E2', 9); scenario('unplug %d while writing BSY2' % (i + 1), busy, 'BSY2', 'W')
+            if resets: break
+        raise SystemExit('done')
     for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
     for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
     scenario('damaged journal', journal, 'JBAD', 'J')
@@ -161,10 +166,10 @@ try:
     for s, l in (('BSY4', 'U'), ('BSY3', 'V'), ('BSY2', 'W')): scenario('unplug while writing ' + s, busy, s, l)
     for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
     for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
-except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
+except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = int(str(e) != 'done')
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
 try: q.wait(90)
 except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
-json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)
+json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code or int(resets > 0))
