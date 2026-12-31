@@ -1,7 +1,7 @@
 .reload
-!locks
-!stacks 2 Ext2Fsd
-!exqueue f
-!vm 1
 !analyze -v
+.bugcheck
+kv
+!locks
+!vm 1
 q
