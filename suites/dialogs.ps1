@@ -6,6 +6,8 @@ public static class Dlg { delegate bool EP(IntPtr h, IntPtr l); [DllImport("user
  [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h, out int p); [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32")] static extern IntPtr GetForegroundWindow();
  [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
  static string T(IntPtr h) { var b = new StringBuilder(200); GetWindowTextW(h, b, 200); return b.ToString().Replace("\r", " ").Replace("\n", " "); }
+ // the control of a window of a process with this text
+ public static IntPtr Child(int pid, string text) { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p); if (p == pid) EnumChildWindows(h, (k, m) => { if (T(k).Replace("&", "") == text) r = k; return true; }, IntPtr.Zero); return true; }, IntPtr.Zero); return r; }
  // the visible dialogs : handle, process, in front or behind, texts
  public static List<object[]> All() { var r = new List<object[]>(); EnumWindows((h, l) => { var c = new StringBuilder(50); GetClassNameW(h, c, 50); if (c.ToString() == "#32770" && IsWindowVisible(h)) { int p; GetWindowThreadProcessId(h, out p);
    string t = T(h); EnumChildWindows(h, (k, m) => { string x = T(k); if (x != "") t += " / " + x; return true; }, IntPtr.Zero); r.Add(new object[] { h, p, h == GetForegroundWindow() ? "in front" : "BEHIND", t }); } return true; }, IntPtr.Zero); return r; } }
