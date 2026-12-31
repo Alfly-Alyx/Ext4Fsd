@@ -221,6 +221,33 @@ tx_copy(char *out, size_t max, const char *in, size_t size)
 
 /* volumes *******************************************************************/
 
+/* a snapshot keeps the data that is replaced in the volume it was made from: Linux has to
+   do it for each write */
+static int
+lv_is_origin(const char *volumes, const char *volume, size_t size)
+{
+    const char     *p = volumes + 1, *value, *name, *segment;
+    char            found[128], own[128];
+    size_t          length;
+
+    if (size >= sizeof(own))
+        return 1;
+    tx_copy(own, sizeof(own), volume, size);
+    while ((p = tx_next(p, &name, &length, &value)) != NULL) {
+        if (*value != '{')
+            continue;
+        for (segment = value + 1; (segment = tx_next(segment, &name, &length, &value)) != NULL; ) {
+            if (*value != '{')
+                continue;
+            tx_copy(found, sizeof(found), name, length);
+            if (!strncmp(found, "segment", 7) && (tx_is(tx_get(value, "origin"), own) ||
+                                                 tx_is(tx_get(value, "external_origin"), own)))
+                return 1;
+        }
+    }
+    return 0;
+}
+
 /* 1: all the data of the volume is on this disk, without any transformation */
 static int
 lv_add(const char *json, const char *disk, unsigned long long extent, unsigned long long start,
@@ -290,6 +317,7 @@ static int
 lv_parse(const char *text, const char *id, unsigned long long disk_size, struct lv_group *g)
 {
     const char         *p, *name, *value, *group = NULL, *section, *disk = NULL;
+    int                 read_only;
     unsigned long long  extent, start, extents;
     size_t              size;
     char                found[LV_ID_SIZE + 1], disk_name[64];
@@ -319,6 +347,10 @@ lv_parse(const char *text, const char *id, unsigned long long disk_size, struct 
         extents > disk_size / LV_SECTOR / extent)
         return LV_INVALID;
 
+    read_only = !tx_has(tx_get(group, "status"), "WRITE") ||
+                !tx_has(tx_get(group, "status"), "RESIZEABLE") ||
+                tx_has(tx_get(group, "status"), "EXPORTED");
+
     section = tx_get(group, "logical_volumes");
     if (section && *section == '{') {
         for (p = section + 1; (p = tx_next(p, &name, &size, &value)) != NULL; ) {
@@ -333,6 +365,9 @@ lv_parse(const char *text, const char *id, unsigned long long disk_size, struct 
                 continue;
             }
             tx_copy(v->name, sizeof(v->name), name, size);
+            v->read_only = read_only || !tx_has(tx_get(value, "status"), "WRITE") ||
+                           tx_has(tx_get(value, "status"), "LOCKED") ||
+                           lv_is_origin(section, name, size);
             g->volumes++;
         }
     }
@@ -377,6 +412,31 @@ lv_open_area(lv_read read, void *context, unsigned long long offset, unsigned lo
     return rc;
 }
 
+/* the memory of Linux is in one of the volumes: once started, it goes on with the file
+   systems that were open, and what is written to them until then would damage them */
+static void
+lv_check_swap(lv_read read, void *context, struct lv_group *g)
+{
+    static const char *const    names[] = { "S1SUSPEND", "S2SUSPEND", "ULSUSPEND",
+                                            "LINHIB0001", "\xed\xc3\x02\xe9\x98\x56\xe5\x0c" };
+    unsigned char               page[4096];
+    unsigned int                i, j;
+
+    for (i = 0; i < g->volumes; i++) {
+        if (g->volume[i].size < sizeof(page) ||
+            read(context, g->segment[g->volume[i].first].offset, page, sizeof(page)))
+            continue;
+        for (j = 0; j < sizeof(names) / sizeof(names[0]); j++) {
+            size_t size = strlen(names[j]) < 10 ? strlen(names[j]) : 10;
+
+            if (!memcmp(page + sizeof(page) - 10, names[j], size))
+                g->hibernated = 1;
+        }
+    }
+    for (i = 0; i < g->volumes && g->hibernated; i++)
+        g->volume[i].read_only = 1;
+}
+
 int
 lv_open(lv_read read, void *context, struct lv_group *g)
 {
@@ -415,5 +475,7 @@ lv_open(lv_read read, void *context, struct lv_group *g)
                 break;
         }
     }
+    if (rc == LV_OK)
+        lv_check_swap(read, context, g);
     return rc;
 }

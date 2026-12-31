@@ -29,12 +29,14 @@ struct lv_volume {
     char                id[LV_ID_SIZE + 1];
     unsigned long long  size;
     unsigned int        first, count;       /* in lv_group.segment */
+    int                 read_only;          /* asked, or other volumes need its data as is */
 };
 
 struct lv_group {
     char                name[128];
     unsigned int        volumes, segments;
     unsigned int        skipped;            /* on several disks, thin volumes, mirrors... */
+    int                 hibernated;         /* Linux is, and still has these volumes open */
     struct lv_volume    volume[LV_MAX_VOLUMES];
     struct lv_segment   segment[LV_MAX_SEGMENTS];
 };
