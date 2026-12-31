@@ -54,9 +54,7 @@ Ext2GetLinkCount(
 {
     ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
 
-    /* the deletion of a symlink that was followed isn't the one of it's target */
-    if (Count && IsDeletePending(Fcb, Ccb) &&
-        (!Ccb || !Ccb->SymLink || Inode == &Ext2InodeMcb(Ccb->SymLink)->Inode)) {
+    if (Count && IsDeletePending(Fcb, Ccb)) {
         Count--;
     }
 
