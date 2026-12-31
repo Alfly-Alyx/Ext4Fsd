@@ -137,7 +137,7 @@ def compare(name, n, s):
         c = [x[1].get(t, 0) for x in s]
         if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((0, 'counter %s %d %d %d' % (t, *c)))
     tot = [sum(v[1] + v[3] for v in x[0].values()) // 1024 for x in s]
-    rec(name, ('GROWS ' + '; '.join(x[1] for x in sorted(bad, reverse=True)[:14]) if bad else 'nothing grows') + ' | whole pool, KiB: %d %d %d | driver: %s' % (*tot, ' '.join('%s=%d' % x for x in s[2][1].items() if x[1])))
+    rec(name, ('GROWS ' + '; '.join(x[1] for x in sorted(bad, reverse=True)[:14]) if bad else 'nothing grows') + ' | whole pool, KiB: %d %d %d | device objects: %d %d %d | driver: %s' % (*tot, *[x[0].get('Devi', zero)[0] + x[0].get('Devi', zero)[2] for x in s], ' '.join('%s=%d' % x for x in s[2][1].items() if x[1])))
 def measure(name, n, cycle, letter=None, first=None, settle=12):
     """cycle(k) repeats the operation k times. The volume is dismounted before each measure, so that its cache does not count."""
     s = []
@@ -158,7 +158,11 @@ def usb(serial, l, how, n=8, first=2):
     """Volumes removed without a dismount: idle, while files are written, with open files, while the disk refuses the writes, after a reset of the key."""
     def cycle(m):
         for i in range(m):
-            fresh(serial); k = plug(serial, l); r = do('repeat', 'small', l, 5, t=200, quiet=True); f = '%s:\\held' % l; j = None
+            fresh(serial); f = '%s:\\held' % l; j = None
+            try: k = plug(serial, l)
+            except Hang: raise
+            except Exception as e: k = 'u%d' % nplug; i or say(e) # not mounted
+            r = do('luks', l, KEY, 16 * MB, 2, t=200, quiet=True) if how == 'luks' else do('repeat', 'damaged' if how == 'damaged' else 'small', l, 5, t=200, quiet=True)
             if how == 'busy': start('load', '%s:\\load' % l, 8, 3, 0); time.sleep(3)
             if how == 'open': r = [do('write', f + str(x), 5, 9000, 'keep', quiet=True) for x in range(3)]
             if how == 'refused': arm(serial); r = do('repeat', 'small', l, 5, t=300, quiet=True)
@@ -211,7 +215,7 @@ def service():
     program('disks plugged and removed', 8, cycle, 'Ext2Srv')
 def manager(): ps(DIR + 'Start-Process $d\\Ext2Mgr.exe'); time.sleep(20); screen('manager'); program('window refreshed', 60, repeat('refresh', '-'), 'Ext2Mgr'); screen('manager-end')
 
-SIZES = dict(EXT4=('ext4', 700, None, 'R'), NTFS=('ntfs', 700, None, 'N'), LUKS=('luks', 200, None, 'K'), DFEAT=('ext4', 300, unknown_feature, 'F'), DGRP=('ext4', 300, bad_groups, 'G'), DROOT=('ext4', 300, no_root, 'H'), DJNL=('ext4', 300, bad_journal, 'J'), WERR=('ext4', 300, None, 'W'), USB=('ext4', 150, None, 'U'), USBN=('ntfs', 150, None, 'V'), USBD=('ext4', 150, None, 'X'))
+SIZES = dict(EXT4=('ext4', 700, None, 'R'), NTFS=('ntfs', 700, None, 'N'), LUKS=('luks', 200, None, 'K'), DFEAT=('ext4', 300, unknown_feature, 'F'), DGRP=('ext4', 300, bad_groups, 'G'), DROOT=('ext4', 300, no_root, 'H'), DJNL=('ext4', 300, bad_journal, 'J'), WERR=('ext4', 300, None, 'W'), USB=('ext4', 150, None, 'U'), USBN=('ntfs', 150, None, 'V'), USBD=('ext4', 150, None, 'X'), USBG=('ext4', 150, bad_groups, 'Y'), USBL=('luks', 150, None, 'Z'))
 for i, (x, v) in enumerate(SIZES.items()): disk(x, v[0], v[1], i + 1, v[2])
 dm('WERR', W + '/WERR.raw', [(0, 300 * MB)]); shutil.copyfile(W + '/USBD.raw', W + '/USBD.raw.new'); dm('USBD', W + '/USBD.raw', [(0, 150 * MB)])
 FIXED = [x for x in SIZES if not x.startswith('USB')]
@@ -225,9 +229,10 @@ ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(t
 N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb open', usb, 'USB', 'U', 'open'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
+if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
 if ONLY == ['part1']: TESTS, ONLY = TESTS[:PART], []
 if ONLY == ['part2']: TESTS, ONLY = TESTS[PART:], []
 code = 0
