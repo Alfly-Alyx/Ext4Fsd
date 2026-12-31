@@ -18,6 +18,7 @@ Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `
 | `Ext2Mgr.exe` | `Ext2Mgr` | shows the disks and changes the settings |
 | `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
+| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renamed | licenses of `e2fsck.exe` and where to get its source code, keep it with the program |
 
 `Ext2Srv.exe` and `Ext2Mgr.exe` also need the [Visual C++ Redistributable for x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) of Microsoft. Install it first.
 
@@ -84,10 +85,11 @@ reg add "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /v Signatures /d "1080
 
 ## Update
 
-Stop the service and close Ext2Mgr:
+Close Ext2Mgr. These commands stop the service and delete `uraw.dll` if it comes from this driver, so that step 3 installs the new one:
 
 ```bat
 net stop Ext2Srv
+fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
 ```
 
 Then copy the new files over the old ones, repeat steps 1 to 3 and restart Windows. The old driver stays loaded until then.

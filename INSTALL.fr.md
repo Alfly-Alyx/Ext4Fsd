@@ -18,6 +18,7 @@ Mettez ces fichiers dans un nouveau dossier `C:\Program Files\Ext2Fsd`. Les proj
 | `Ext2Mgr.exe` | `Ext2Mgr` | affiche les disques et change les réglages |
 | `uext.dll` | `Ext2Fmt` | permet à `format` et `chkdsk` de Windows de traiter ext2, ext3 et ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | vérifie et répare les volumes |
+| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renommé | licences de `e2fsck.exe` et adresse de son code source, à garder avec le programme |
 
 `Ext2Srv.exe` et `Ext2Mgr.exe` ont aussi besoin du [Visual C++ Redistributable pour x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) de Microsoft. Installez-le d'abord.
 
@@ -84,10 +85,11 @@ reg add "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /v Signatures /d "1080
 
 ## Mise à jour
 
-Arrêtez le service et fermez Ext2Mgr :
+Fermez Ext2Mgr. Ces commandes arrêtent le service et effacent `uraw.dll` si elle vient de ce pilote, pour que l'étape 3 installe la nouvelle :
 
 ```bat
 net stop Ext2Srv
+fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
 ```
 
 Copiez ensuite les nouveaux fichiers à la place des anciens, refaites les étapes 1 à 3, puis redémarrez Windows. L'ancien pilote reste chargé jusque-là.
