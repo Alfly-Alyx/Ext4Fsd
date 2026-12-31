@@ -312,6 +312,93 @@ Ext2ZeroDiskRange (
     return Status;
 }
 
+/* Zero the first and the last block of a write that covers only a part of them,
+   if they were never written: the write makes the whole block valid, with the
+   old data of the disk around what is written. */
+static NTSTATUS
+Ext2ZeroNewBlocks (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset,
+    IN ULONG                Length
+    )
+{
+    PEXT2_EXTENT    Chain;
+    PVOID           Zeros;
+    LONGLONG        End = Offset + Length;
+    LONGLONG        Block[2];
+    ULONG           i, Count = 0;
+    NTSTATUS        Status = STATUS_SUCCESS;
+
+    /* the encrypted writes take care of it */
+    if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+        return STATUS_SUCCESS;
+    }
+
+    if (Offset & (BLOCK_SIZE - 1)) {
+        Block[Count++] = Offset - (Offset & (BLOCK_SIZE - 1));
+    }
+    if (End & (BLOCK_SIZE - 1)) {
+        Block[Count] = End - (End & (BLOCK_SIZE - 1));
+        if (0 == Count || Block[0] != Block[1]) {
+            Count++;
+        }
+    }
+
+    for (i = 0; i < Count && NT_SUCCESS(Status); i++) {
+
+        /* blocks that were never written are like holes here */
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, (ULONGLONG)Block[i],
+                                  BLOCK_SIZE, FALSE, &Chain);
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+            continue;
+        }
+        if (!NT_SUCCESS(Status)) {
+            break;
+        }
+
+        Zeros = Ext2AllocatePool(NonPagedPool, BLOCK_SIZE, EXT2_DATA_MAGIC);
+        if (!Zeros) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(Zeros, BLOCK_SIZE);
+
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, (ULONGLONG)Block[i],
+                                  BLOCK_SIZE, TRUE, &Chain);
+        if (NT_SUCCESS(Status) && Chain) {
+            Status = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros, Chain->Lba,
+                                  BLOCK_SIZE);
+        }
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+        }
+        Ext2FreePool(Zeros, EXT2_DATA_MAGIC);
+    }
+
+    return Status;
+}
+
+/* A program that has mapped the file can have written after ValidDataLength.
+   Write these pages, which moves ValidDataLength after them, before anything
+   from there to Offset is zeroed. The caller owns the main resource. */
+VOID
+Ext2FlushMappedData (
+    IN PEXT2_FCB        Fcb,
+    IN LONGLONG         Offset
+    )
+{
+    IO_STATUS_BLOCK     IoStatus;
+
+    if (IsFlagOn(Fcb->Flags, FCB_MAPPED_TO_WRITE) &&
+        Fcb->SectionObject.DataSectionObject != NULL &&
+        Offset > Fcb->Header.ValidDataLength.QuadPart &&
+        Fcb->Header.FileSize.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
+        CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+    }
+}
+
 /* CcZeroData can raise STATUS_CANT_WAIT even if it is allowed to wait, when the
    file is written through and its pages are being written by somebody else */
 NTSTATUS
@@ -968,6 +1055,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN             SynchronousIo = FALSE;
 
     BOOLEAN             RecursiveWriteThrough = FALSE;
+    BOOLEAN             CacheWriter = FALSE;
     BOOLEAN             MainResourceAcquired = FALSE;
     BOOLEAN             PagingIoResourceAcquired = FALSE;
 
@@ -1117,6 +1205,11 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* The cached writes move ValidDataLength themselves. But the same pages
+           can have what a program wrote after it in a mapping of the file. */
+        CacheWriter = (RecursiveWriteThrough || IsLazyWriter(Fcb)) &&
+                      !IsFlagOn(Fcb->Flags, FCB_MAPPED_TO_WRITE);
+
         if (PagingIo) {
 
             if (!ExAcquireResourceSharedLite(&Fcb->PagingIoResource, TRUE)) {
@@ -1127,9 +1220,11 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
             /* A page of a mapped file is written, but not those before it. They
                become valid too, so they must not have old data of the disk.
-               Extents have a mark for the blocks that were never written. */
-            if (!INODE_HAS_EXTENT(Fcb->Inode) && !IsDirectory(Fcb) &&
-                !RecursiveWriteThrough && !IsLazyWriter(Fcb) &&
+               Extents have a mark for the blocks that were never written, but
+               not the block with ValidDataLength. */
+            if ((!INODE_HAS_EXTENT(Fcb->Inode) ||
+                 (Fcb->Header.ValidDataLength.LowPart & (BLOCK_SIZE - 1))) &&
+                !IsDirectory(Fcb) && !CacheWriter &&
                 ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart &&
                 ByteOffset.QuadPart < Fcb->Header.FileSize.QuadPart) {
 
@@ -1150,9 +1245,18 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                 if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart &&
                     ByteOffset.QuadPart < Fcb->Header.FileSize.QuadPart) {
+                    LONGLONG ZeroEnd = ByteOffset.QuadPart;
+
+                    if (INODE_HAS_EXTENT(Fcb->Inode)) {
+                        ZeroEnd = CEILING_ALIGNED(ULONGLONG,
+                            (ULONGLONG)Fcb->Header.ValidDataLength.QuadPart,
+                            (ULONGLONG)BLOCK_SIZE);
+                        ZeroEnd = min(ZeroEnd, ByteOffset.QuadPart);
+                    }
+
                     Status = Ext2ZeroDiskRange(IrpContext, Vcb, Fcb->Mcb,
                                     Fcb->Header.ValidDataLength.QuadPart,
-                                    ByteOffset.QuadPart, FALSE);
+                                    ZeroEnd, FALSE);
                     if (!NT_SUCCESS(Status)) {
                         __leave;
                     }
@@ -1257,6 +1361,10 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                 Fcb->Header.IsFastIoPossible = Ext2IsFastIoPossible(Fcb);
             }
+
+            /* before the file is extended: what follows its end in the last
+               mapped page isn't data */
+            Ext2FlushMappedData(Fcb, ByteOffset.QuadPart);
 
             //
             //  Extend the inode size when the i/o is beyond the file end ?
@@ -1411,7 +1519,8 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             if (!PagingIo && !RecursiveWriteThrough && !IsLazyWriter(Fcb)) {
-                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart) {
+                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ||
+                    ((ByteOffset.LowPart | Length) & (BLOCK_SIZE - 1))) {
 
                     /* let this irp wait, since it has to be synchronous */
                     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
@@ -1448,6 +1557,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                             __leave;
                         }
                     }
+
+                    Status = Ext2ZeroNewBlocks(IrpContext, Vcb, Fcb->Mcb,
+                                               ByteOffset.QuadPart, Length);
+                    if (!NT_SUCCESS(Status)) {
+                        __leave;
+                    }
                 }
             }
 
@@ -1476,7 +1591,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
             Irp = IrpContext->Irp;
 
-            if (NT_SUCCESS(Status) && !RecursiveWriteThrough && !IsLazyWriter(Fcb)) {
+            if (NT_SUCCESS(Status) && !CacheWriter) {
 
                 if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ) {
 

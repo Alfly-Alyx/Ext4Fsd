@@ -268,6 +268,8 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                                                                 FCB_ALLOC_IN_SETINFO) ){
 
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_SETINFO)) {
+
+                    Ext2FlushMappedData(Fcb, Fcb->Header.FileSize.QuadPart);
                     if (Fcb->Header.ValidDataLength.QuadPart < Fcb->Header.FileSize.QuadPart) {
 
                         LARGE_INTEGER ZeroEnd = Fcb->Header.AllocationSize;
