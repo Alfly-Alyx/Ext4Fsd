@@ -2040,6 +2040,9 @@ Ext2DeleteFile(
                 }
             }
 
+            /* the extended attributes can be in a block of their own */
+            ext4_fs_delete_xattr_block(IrpContext, Vcb, Mcb);
+
             /* set delete time and free the inode */
             KeQuerySystemTime(&SysTime);
             Mcb->Inode.i_nlink = 0;

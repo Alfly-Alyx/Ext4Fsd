@@ -42,11 +42,22 @@ static ext4_fsblk_t ext4_new_meta_blocks(void *icb, struct inode *inode,
 	return block;
 }
 
+/* i_blocks is already zero if the file was truncated to be deleted */
+static void ext4_xattr_sub_blocks(struct inode *inode, int count)
+{
+	__u64 sectors = (__u64)count * (inode->i_sb->s_blocksize >> 9);
+
+	if (inode->i_blocks >= sectors)
+		inode->i_blocks -= sectors;
+	else
+		inode->i_blocks = 0;
+}
+
 static void ext4_free_blocks(void *icb, struct inode *inode,
 	ext4_fsblk_t block, int count, int flags)
 {
 	Ext2FreeBlock((PEXT2_IRP_CONTEXT)icb, inode->i_sb->s_priv, (ULONG)block, count);
-	inode->i_blocks -= count * (inode->i_sb->s_blocksize >> 9);
+	ext4_xattr_sub_blocks(inode, count);
 	return;
 }
 
@@ -775,6 +786,85 @@ static void ext4_xattr_try_free_block(struct ext4_xattr_ref *xattr_ref)
 	xattr_ref->block_loaded = FALSE;
 }
 
+/*
+ * One inode less refers to this block, but others still do.
+ */
+static void ext4_xattr_drop_shared_block(struct inode *inode,
+					 struct buffer_head *bh)
+{
+	le32_add_cpu(&EXT4_XATTR_BHDR(bh)->h_refcount, -1);
+	ext4_xattr_block_csum_set(inode, bh);
+	extents_mark_buffer_dirty(bh);
+	ext4_xattr_sub_blocks(inode, 1);
+}
+
+/*
+ * Linux lets inodes that have the same attributes share a block. Give a block
+ * of its own to this inode before its attributes are modified.
+ */
+static int ext4_xattr_unshare_block(struct ext4_xattr_ref *xattr_ref)
+{
+	struct inode *inode = &xattr_ref->inode_ref->Inode;
+	struct buffer_head *shared_bh = xattr_ref->block_bh;
+	ext4_fsblk_t shared_block = inode->i_file_acl;
+	int ret;
+
+	if (le32_to_cpu(EXT4_XATTR_BHDR(shared_bh)->h_refcount) <= 1)
+		return 0;
+
+	inode->i_file_acl = 0;
+	xattr_ref->block_bh = NULL;
+	xattr_ref->block_loaded = FALSE;
+
+	ret = ext4_xattr_try_alloc_block(xattr_ref);
+	if (ret != 0) {
+		inode->i_file_acl = shared_block;
+		xattr_ref->block_bh = shared_bh;
+		xattr_ref->block_loaded = TRUE;
+		return ret;
+	}
+
+	ext4_xattr_drop_shared_block(inode, shared_bh);
+	extents_brelse(shared_bh);
+	return 0;
+}
+
+/*
+ * Must be called when an inode is deleted. The caller saves the inode.
+ */
+void ext4_fs_delete_xattr_block(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB fs,
+				PEXT2_MCB inode_ref)
+{
+	struct inode *inode = &inode_ref->Inode;
+	ext4_fsblk_t xattr_block = inode->i_file_acl;
+	struct ext4_xattr_header *block_header;
+	struct buffer_head *bh;
+
+	if (!xattr_block)
+		return;
+
+	bh = extents_bread(&fs->sb, xattr_block);
+	if (!bh)
+		return;
+
+	block_header = EXT4_XATTR_BHDR(bh);
+	if (block_header->h_magic != cpu_to_le32(EXT4_XATTR_MAGIC) ||
+	    block_header->h_blocks != cpu_to_le32(1)) {
+		/* this could be anything, so leave it to e2fsck */
+		extents_brelse(bh);
+		return;
+	}
+
+	if (le32_to_cpu(block_header->h_refcount) > 1) {
+		ext4_xattr_drop_shared_block(inode, bh);
+		extents_brelse(bh);
+	} else {
+		extents_brelse(bh);
+		ext4_free_blocks(IrpContext, inode, xattr_block, 1, 0);
+	}
+	inode->i_file_acl = 0;
+}
+
 static void ext4_xattr_set_block_header(struct ext4_xattr_ref *xattr_ref)
 {
 	struct ext4_xattr_header *block_header = NULL;
@@ -847,9 +937,11 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 	if (xattr_ref->ea_size > inode_size_rem) {
 		if (!xattr_ref->block_loaded) {
 			ret = ext4_xattr_try_alloc_block(xattr_ref);
-			if (ret != 0)
-				goto Finish;
+		} else {
+			ret = ext4_xattr_unshare_block(xattr_ref);
 		}
+		if (ret != 0)
+			goto Finish;
 		memset(xattr_ref->block_bh->b_data, 0, xattr_ref->fs->BlockSize);
 		block_header = EXT4_XATTR_BHDR(xattr_ref->block_bh);
 		block_entry = EXT4_XATTR_BFIRST(xattr_ref->block_bh);
@@ -876,6 +968,9 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 				xattr_ref->inode_ref->Inode.i_file_acl = 0;
 
 				xattr_ref->IsOnDiskInodeDirty = TRUE;
+				ext4_xattr_sub_blocks(&xattr_ref->inode_ref->Inode, 1);
+				ext4_xattr_block_csum_set(&xattr_ref->inode_ref->Inode,
+							  xattr_ref->block_bh);
 				extents_mark_buffer_dirty(xattr_ref->block_bh);
 			}
 		}
@@ -922,8 +1017,8 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 	if (block_modified) {
 		ext4_xattr_rehash(block_header,
 				  EXT4_XATTR_BFIRST(xattr_ref->block_bh));
-		/*ext4_xattr_block_csum_set(inode,
-					      xattr_ref->block_bh);*/
+		ext4_xattr_block_csum_set(&xattr_ref->inode_ref->Inode,
+					  xattr_ref->block_bh);
 		extents_mark_buffer_dirty(xattr_ref->block_bh);
 	}
 
