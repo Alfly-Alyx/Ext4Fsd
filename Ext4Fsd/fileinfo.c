@@ -513,6 +513,8 @@ Ext2ZeroBeforeNewEnd (
                                        (ULONGLONG)BLOCK_SIZE);
     }
 
+    Ext2FlushMappedData(Fcb, End.QuadPart);
+
     /* extents have a mark for the blocks that were never written */
     if (INODE_HAS_EXTENT(Fcb->Inode) ||
         End.QuadPart >= Fcb->Header.FileSize.QuadPart ||
