@@ -7,7 +7,8 @@ LangString LINK_UNINSTALL ${LANG_FRENCH} "Désinstaller ExtFS for Windows"
 LangString LINK_NOTES ${LANG_FRENCH} "Notes de version"
 ; names of the components, and messages about VolFormat
 LangString SECTION_DRIVER ${LANG_FRENCH} "Pilote"
-LangString SECTION_VOLFORMAT ${LANG_FRENCH} "VolFormat (formatage)"
+LangString SECTION_VOLFORMAT ${LANG_FRENCH} "VolFormat (utilitaire de formatage)"
+LangString VOLFORMAT_DESCRIPTION ${LANG_FRENCH} "VolFormat est un utilitaire de formatage. Un clic droit sur un lecteur dans l’Explorateur permet de le formater en ext2, ext3, ext4, NTFS, exFAT, FAT32 (même au-delà de 32 Go), FAT ou UDF.$\n$\nIl permet aussi au chkdsk de Windows de vérifier et réparer les volumes d’autres pilotes compatibles. Il est téléchargé depuis GitHub."
 LangString VOLFORMAT_DOWNLOAD ${LANG_FRENCH} "Téléchargement de VolFormat..."
 LangString VOLFORMAT_FAILED ${LANG_FRENCH} "VolFormat n’a pas été installé ($0)."
 ; right-click menu of the drives in the Explorer

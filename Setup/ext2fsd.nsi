@@ -30,6 +30,7 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define X64_ONLY
 !endif
 !include "LogicLib.nsh"
+!include "WinMessages.nsh"
 !include "x64.nsh"
 
 ; the install and uninstall programs use the display language of Windows, or the
@@ -123,8 +124,29 @@ FunctionEnd
 !macroend
 !insertmacro IS_URAW_OURS ""
 !insertmacro IS_URAW_OURS "un."
-; let the user choose if VolFormat should be installed.
-Page components
+; moves a control of the page. The position and size are in dialog units, so that
+; they fit to the font and the resolution.
+!macro MOVE_CONTROL ID X Y WIDTH HEIGHT
+System::Call '*(i ${X}, i ${Y}, i ${WIDTH}, i ${HEIGHT}) p .r2'
+System::Call 'user32::MapDialogRect(p r0, p r2)'
+System::Call '*$2(i .r3, i .r4, i .r5, i .r6)'
+System::Free $2
+GetDlgItem $1 $0 ${ID}
+System::Call 'user32::MoveWindow(p r1, i r3, i r4, i r5, i r6, i 1)'
+!macroend
+
+; the page has no place for a description. The list only has two lines, so make it
+; lower but wider, and use the text that was beside it for the description.
+Function ShowComponents
+    FindWindow $0 "#32770" "" $HWNDPARENT
+    !insertmacro MOVE_CONTROL 1032 0 27 266 24
+    !insertmacro MOVE_CONTROL 1022 0 56 266 48
+    SendMessage $1 ${WM_SETTEXT} 0 "STR:$(VOLFORMAT_DESCRIPTION)"
+    ShowWindow $1 ${SW_SHOW}
+FunctionEnd
+
+; let the user choose if VolFormat should be installed, and explain what it does.
+Page components "" ShowComponents
 Page instfiles
 UninstPage instfiles
 

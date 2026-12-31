@@ -10,7 +10,8 @@ LangString LINK_UNINSTALL ${LANG_ENGLISH} "Uninstall ExtFS for Windows"
 LangString LINK_NOTES ${LANG_ENGLISH} "Release notes"
 ; names of the components, and messages about VolFormat
 LangString SECTION_DRIVER ${LANG_ENGLISH} "Driver"
-LangString SECTION_VOLFORMAT ${LANG_ENGLISH} "VolFormat (format drives)"
+LangString SECTION_VOLFORMAT ${LANG_ENGLISH} "VolFormat (formatting utility)"
+LangString VOLFORMAT_DESCRIPTION ${LANG_ENGLISH} "VolFormat is a formatting utility. Right-click a drive in the Explorer to format it as ext2, ext3, ext4, NTFS, exFAT, FAT32 (also above 32 GB), FAT or UDF.$\n$\nIt also lets chkdsk of Windows check and repair the volumes of other compatible drivers. It is downloaded from GitHub."
 LangString VOLFORMAT_DOWNLOAD ${LANG_ENGLISH} "Downloading VolFormat..."
 LangString VOLFORMAT_FAILED ${LANG_ENGLISH} "VolFormat was not installed ($0)."
 ; right-click menu of the drives in the Explorer
