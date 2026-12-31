@@ -22,12 +22,10 @@ public static class Uext { [StructLayout(LayoutKind.Sequential)] public struct D
     IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DString))); Marshal.StructureToPtr(l, p, false); Options o = new Options(); o.Flags = 5; o.Label = p; return F4(ref d, IntPtr.Zero, ref o, 0) ? 0 : Marshal.GetLastWin32Error(); } }
 '@
 On BE; Fmt '/fs:ntfs /q /y'; Crypt; check 'BE format' ([Uext]::Format('\??\X:', 'BE')) 0; check 'BE still encrypted' (Get-BitLockerVolume X:).VolumeStatus FullyEncrypted; Fill; Note (Sz); check 'BE files' (Files) 'all good'
-$r = [Vol]::Grow($dev, 1, 200*$MB); Note "BE grow the partition through the volume: $r, partition $(Psize) MB, $(Sz)"
-if ((Psize) -eq 300) { $r = [Vol]::Grow("\\.\Harddisk$($k.Number)Partition1", 1, 200*$MB); Note "BE grow through the partition device: $r, partition $(Psize) MB" }
-Relock 'BE partition bigger'; Tool 'BE e2fsck' e2fsck.exe '-f -y X:' 0, 1; Tool 'BE resize2fs, bigger' resize2fs.exe 'X:' 0; Note (Sz); Relock 'BE bigger'
-try { [IO.File]::WriteAllBytes('X:\new.bin', (New-Object byte[] (250*$MB))); Write-VolumeCache X; check 'BE 250 MB file' (Get-Item X:\new.bin).Length (250*$MB); Remove-Item X:\new.bin } catch { Note "BE 250 MB file: $_" }
-Tool 'BE e2fsck' e2fsck.exe '-f -y X:' 0, 1; Tool 'BE resize2fs, smaller' resize2fs.exe 'X: 200M' 0; Note (Sz); Relock 'BE filesystem smaller'
-$r = [Vol]::Grow($dev, 1, -250*$MB); Note "BE make the partition smaller: $r, partition $(Psize) MB, $(Sz)"; Relock 'BE partition smaller'; try { [IO.File]::WriteAllText('X:\w.txt', 'w') } catch { Note "BE write: $_" }; Off
+# refused for now: resize2fs forgets the blocks of BitLocker, and Windows 11 crashed when the partition was made smaller
+Tool 'BE resize2fs is refused' resize2fs.exe '-f X: 200M' 1
+foreach ($z in '200', 'max') { $p = Start-Process C:\t\Ext2Mgr.exe "/resize X: $z" -PassThru; if (!$p.WaitForExit(60000)) { Note "SHOT mgr$z"; Start-Sleep 3; $p.Kill(); check "BE Ext2Mgr /resize X: $z ended" $false True } else { check "BE Ext2Mgr /resize X: $z is refused" $p.ExitCode 1 } }
+check 'BE partition' (Psize) 300; Note (Sz); check 'BE files' (Files) 'all good'; Relock 'BE'; Off
 Note '######## LUKS, locked: only the partition'
 foreach ($d in 'L1', 'L2') { On $d; $r = [Vol]::Grow($dev, 1, 200*$MB); Note "$d grow the partition: $r, partition $(Psize) MB"; Off }
 On LW; Dp 'shrink, LUKS' 'shrink desired=100 minimum=100'; Note "LW partition $(Psize) MB"; Off

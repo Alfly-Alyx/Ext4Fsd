@@ -15,10 +15,10 @@ truncate -s 600M host.img; mkfs.ntfs -q -F host.img; ntfs-3g host.img h; cp c.hc
 luks() { truncate -s 0 l.img; truncate -s 300M l.img; echo -n $P | cryptsetup luksFormat -q --type $2 --pbkdf-force-iterations ${3:-4} $([ $2 = luks2 ] && echo --pbkdf pbkdf2) l.img - ; echo -n $P | cryptsetup open --key-file - l.img lk; mke2fs -q -F -t ext4 $X /dev/mapper/lk
   mount /dev/mapper/lk m; head -c 60M /dev/urandom >m/a; head -c 150M /dev/urandom >m/fill; sync; head -c 40M /dev/urandom >m/big; sync; rm m/fill; (cd m; md5sum a big) >list; cp list m/all.md5; umount m; cryptsetup close lk; disk $1 300 l.img; }
 luks L1 luks1 1000; luks L2 luks2 1000; luks LW luks2 1000
-FILES="$SYS/Ext2Fsd.sys $SYS/uext.dll $PK/test.cer $PK/resize2fs.exe $PK/e2fsck.exe $TOP/suites/driver.ps1 $TOP/suites/vol.ps1 VeraCrypt.msi"; vm 60 BE BN VP HOST L1 L2 LW; R=$?
+FILES="$SYS/Ext2Fsd.sys $SYS/uext.dll $PK/test.cer $PK/resize2fs.exe $PK/e2fsck.exe $SYS/Ext2Mgr.exe $SYS/mfc140.dll $SYS/vcruntime140.dll $SYS/vcruntime140_1.dll $TOP/suites/driver.ps1 $TOP/suites/vol.ps1 VeraCrypt.msi"; vm 60 BE BN VP HOST L1 L2 LW; R=$?
 bad=0; ck() { [ "$2" = "$3" ] && echo "OK   LINUX $1 = $2" || { echo "FAIL LINUX $1 = $2, expected $3"; bad=1; }; }
 look() { e2fsck -fn $2 >f 2>&1; ck "$1 e2fsck" $? 0; mount -o ro $4 $2 m && { ck "$1 wrong files" "$(cd m; md5sum -c --quiet all.md5 2>/dev/null | wc -l)" 0; echo "LINUX $1 size $(df -m --output=size m | tail -1) MB, expected about $3"; umount m; } || ck "$1 mount" no yes; }
-L=$(losetup -fP --show $W/BE.raw); udevadm settle; sleep 1; printf $P | cryptsetup open --type bitlk --key-file - ${L}p1 bl && { look BE /dev/mapper/bl 200; cryptsetup close bl; } || ck 'BE opened' no yes; losetup -d $L
+L=$(losetup -fP --show $W/BE.raw); udevadm settle; sleep 1; printf $P | cryptsetup open --type bitlk --key-file - ${L}p1 bl && { look BE /dev/mapper/bl 300; cryptsetup close bl; } || ck 'BE opened' no yes; losetup -d $L
 sfdisk -d $W/VP.raw | tail -1; dd if=$W/VP.raw of=v2.hc bs=1M skip=1 count=300 status=none; dec v2.hc && { look VP $V 300 -oloop,noload; undec v2.hc; } || ck 'VP opened' no yes
 L=$(losetup -rf --show -o 1048576 $W/HOST.raw); ntfs-3g -o ro $L h && { ls -l h/*.hc; cp h/C.hc c2.hc; umount h; dec c2.hc && { look C $V 'see the log' -oloop,noload; undec c2.hc; } || ck 'C opened' no yes; }; losetup -d $L
 # LUKS: the partition was changed by Windows, the rest is done here with the tools of Linux
