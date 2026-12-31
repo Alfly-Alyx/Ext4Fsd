@@ -55,6 +55,12 @@
     <ClCompile Include="devctl.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="crypt.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="fscrypt.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dirctl.c">
       <Filter>Source Files</Filter>
     </ClCompile>

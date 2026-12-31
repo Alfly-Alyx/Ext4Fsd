@@ -452,6 +452,7 @@ static int Ext2FillEntry(void *context, const char *name, int namlen,
     NTSTATUS        Status = STATUS_SUCCESS;
     ULONG           EntrySize;
     USHORT          NameLen;
+    ULONG           NameSize;
     int             rc = 0;
 
     if (fc->efc_start > 0 && (fc->efc_single || (fc->efc_size <
@@ -469,6 +470,14 @@ static int Ext2FillEntry(void *context, const char *name, int namlen,
     if (IsMcbRoot(Fcb->Mcb) && ((Oem.Length == 1 && name[0] == '.') ||
             (Oem.Length == 2 && name[0] == '.' && name[1] == '.'))) {
         goto errorout;
+    }
+
+    if (fc->efc_name) {
+        if (!Ext2CryptDecryptName(Fcb->Mcb, name, Oem.Length, fc->efc_name, &NameSize)) {
+            goto errorout;
+        }
+        Oem.Buffer = (void *)fc->efc_name;
+        Oem.Length = Oem.MaximumLength = (USHORT)NameSize;
     }
 
     if (Ext2IsWearingCloak(Vcb, &Oem)) {
@@ -646,6 +655,19 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
         if (IsFileDeleted(Mcb)) {
             Status = STATUS_NOT_A_DIRECTORY;
             __leave;
+        }
+
+        /* the key was loaded when the directory was opened */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            if (!Mcb->Crypt) {
+                Status = STATUS_FILE_ENCRYPTED;
+                __leave;
+            }
+            fc.efc_name = Ext2AllocatePool(NonPagedPool, EXT3_NAME_LEN + 1, EXT2_INAME_MAGIC);
+            if (!fc.efc_name) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
         }
 
         Ccb = (PEXT2_CCB) FileObject->FsContext2;
@@ -881,6 +903,15 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
             Oem.Length = (pDir->name_len & 0xff);
             Oem.MaximumLength = Oem.Length;
 
+            if (fc.efc_name) {
+                ULONG NameSize;
+                if (!Ext2CryptDecryptName(Mcb, pDir->name, Oem.Length, fc.efc_name, &NameSize)) {
+                    goto ProcessNextEntry;
+                }
+                Oem.Buffer = (PVOID)fc.efc_name;
+                Oem.Length = Oem.MaximumLength = (USHORT)NameSize;
+            }
+
             if (Ext2IsWearingCloak(Vcb, &Oem)) {
                 goto ProcessNextEntry;
             }
@@ -1017,6 +1048,10 @@ errorout:
         if (pDir != NULL) {
             Ext2FreePool(pDir, EXT2_DENTRY_MAGIC);
             DEC_MEM_COUNT(PS_DIR_ENTRY, pDir, sizeof(EXT2_DIR_ENTRY2));
+        }
+
+        if (fc.efc_name != NULL) {
+            Ext2FreePool(fc.efc_name, EXT2_INAME_MAGIC);
         }
 
         if (Unicode.Buffer != NULL) {

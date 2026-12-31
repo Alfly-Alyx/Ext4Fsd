@@ -263,6 +263,11 @@ Ext2ClearFlag(PULONG Flags, ULONG FlagBit)
 #define IsSpecialFile(Fcb)  IsMcbSpecialFile((Fcb)->Mcb)
 #define IsSymLink(Fcb)      IsMcbSymLink((Fcb)->Mcb)
 #define IsInodeSymLink(I)   S_ISLNK((I)->i_mode)
+
+/* names and data of these inodes can't be used without the key (fscrypt) */
+#define IsInodeEncrypted(Vcb, Inode)                                        \
+    (IsFlagOn((Inode)->i_flags, EXT4_ENCRYPT_FL) &&                         \
+     EXT3_HAS_INCOMPAT_FEATURE(&(Vcb)->sb, EXT4_FEATURE_INCOMPAT_ENCRYPT))
 #define IsRoot(Fcb)         IsMcbRoot((Fcb)->Mcb)
 
 //
@@ -462,6 +467,7 @@ typedef struct _EXT2_IDENTIFIER {
 #define NodeType(Ptr) (*((EXT2_IDENTIFIER_TYPE *)(Ptr)))
 
 typedef struct _EXT2_MCB  EXT2_MCB, *PEXT2_MCB;
+typedef struct _EXT2_CRYPT_INFO EXT2_CRYPT_INFO, *PEXT2_CRYPT_INFO;
 
 
 typedef PVOID   PBCB;
@@ -862,6 +868,11 @@ typedef struct _EXT2_VCB {
     ULONG                       max_data_blocks;
     loff_t                      max_bitmap_bytes;
     loff_t                      max_bytes;
+
+    /* keys of encrypted directories given by the user */
+    ERESOURCE                   CryptLock;
+    LIST_ENTRY                  CryptKeys;
+    ULONG                       CryptKeyCount;
 } EXT2_VCB, *PEXT2_VCB;
 
 //
@@ -1039,6 +1050,9 @@ struct _EXT2_MCB {
 
     struct inode                    Inode;
     struct dentry                  *de;
+
+    // Key of an encrypted inode
+    PEXT2_CRYPT_INFO                Crypt;
 };
 
 //
@@ -1297,6 +1311,7 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
     NTSTATUS                efc_status;
     FILE_INFORMATION_CLASS  efc_fi;
     BOOLEAN                 efc_single;
+    PUCHAR                  efc_name;       /* for a decrypted name */
 } EXT2_FILLDIR_CONTEXT, *PEXT2_FILLDIR_CONTEXT;
 
 //
@@ -1306,6 +1321,13 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
 
 int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
+
+//
+// bitlocker.c
+//
+
+BOOLEAN
+Ext2IsBitLockerUnsafe(PEXT2_VCB Vcb);
 
 //
 // Block.c
@@ -3302,6 +3324,57 @@ Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// crypt.c
+//
+
+VOID
+Ext2CryptInitVcb(PEXT2_VCB Vcb);
+
+VOID
+Ext2CryptDestroyVcb(PEXT2_VCB Vcb);
+
+ULONG
+Ext2CryptForgetKeys(PEXT2_VCB Vcb, PUCHAR Identifier);
+
+VOID
+Ext2CryptFreeInfo(PEXT2_CRYPT_INFO Info);
+
+NTSTATUS
+Ext2CryptPrepare(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb
+);
+
+BOOLEAN
+Ext2CryptDecryptName(PEXT2_MCB Mcb, const char *Name, ULONG Size, PUCHAR Out, PULONG OutSize);
+
+BOOLEAN
+Ext2CryptMatchName(PEXT2_MCB Mcb, const char *Name, ULONG Size,
+                   struct ext3_dir_entry_2 *de, const char *Limit);
+
+NTSTATUS
+Ext2CryptReadLink(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    OUT POEM_STRING         Target
+);
+
+NTSTATUS
+Ext2CryptReadFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext);
 
 //
 // ext3\recover.c

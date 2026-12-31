@@ -262,6 +262,7 @@ Ext2PnpRemove (
         /* Mark device removed before the lock is released, otherwise a thread
            waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+        Ext2CryptForgetKeys(Vcb, NULL);
 
         ExReleaseResourceLite(&Vcb->MainResource);
 
@@ -342,6 +343,7 @@ Ext2PnpSurpriseRemove (
         /* Mark device removed before the lock is released, otherwise a thread
            waiting for it could still send I/O to the device being removed */
         SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+        Ext2CryptForgetKeys(Vcb, NULL);
 
         ExReleaseResourceLite(&Vcb->MainResource);
 
