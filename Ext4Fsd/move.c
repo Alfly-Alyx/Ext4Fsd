@@ -247,6 +247,9 @@ Ext2GetVolumeBitmap(IN PEXT2_IRP_CONTEXT IrpContext)
         }
 
         Total = TOTAL_BLOCKS;
+        if (Ext2StudyMode() & 128) {    /* study: what follows is free */
+            Total = max(Total, (ULONGLONG)Vcb->PartitionInformation.PartitionLength.QuadPart / BLOCK_SIZE);
+        }
         if (Start >= Total) {
             Status = STATUS_INVALID_PARAMETER;
             __leave;
@@ -303,6 +306,11 @@ Ext2GetVolumeBitmap(IN PEXT2_IRP_CONTEXT IrpContext)
                 RtlClearBits(&Result, (ULONG)(First + Index - Start), Count);
                 From = Index + Count;
             }
+        }
+
+        if (End > TOTAL_BLOCKS) {
+            From = (ULONG)(max(Start, TOTAL_BLOCKS) - Start);
+            RtlClearBits(&Result, From, (ULONG)(End - Start) - From);
         }
 
         __try {

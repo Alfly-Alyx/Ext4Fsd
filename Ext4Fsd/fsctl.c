@@ -2304,7 +2304,11 @@ Ext2DeleteReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
  * Only for a study, never to be merged: writes the requests of Windows to the
  * debug port of QEMU, and answers the ones about the size as the value
  * ResizeStudy of the service says.
- * 1: accept extend, 2: report NTFS as the name, 4: accept shrink
+ * 1: accept extend, 2: report NTFS as the name, 4: accept shrink, as long as
+ * the filesystem fits. The name NTFS only for one program: 8 vds.exe,
+ * 16 svchost.exe, 32 WmiPrvSE.exe, 64 mmc.exe, 256 only the service defragsvc.
+ * 128: answers of NTFS about the volume, the end of a partition that is bigger
+ * than its filesystem is free
  */
 extern PCHAR PsGetProcessImageFileName(PEPROCESS Process);
 
@@ -2313,7 +2317,7 @@ Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data)
 {
     static KSPIN_LOCK Lock;
     KIRQL           Irql;
-    CHAR            Line[200];
+    CHAR            Line[240];
     LARGE_INTEGER   Now;
     TIME_FIELDS     Time;
     int             i;
@@ -2323,10 +2327,11 @@ Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data)
     RtlTimeToTimeFields(&Now, &Time);
     Line[0] = 0;
     _snprintf(Line, sizeof(Line) - 1,
-              "%02d:%02d:%02d %s %s %x in %u: %I64x %I64x\n",
+              "%02d:%02d:%02d %s %s %x in %u: %I64x %I64x pid %u\n",
               Time.Hour, Time.Minute, Time.Second,
               PsGetProcessImageFileName(PsGetCurrentProcess()),
-              What, Code, Length, Data ? Data[0] : 0, Data ? Data[1] : 0);
+              What, Code, Length, Data ? Data[0] : 0, Data ? Data[1] : 0,
+              HandleToULong(PsGetCurrentProcessId()));
     Line[sizeof(Line) - 1] = 0;
     KeAcquireSpinLock(&Lock, &Irql);    /* one line at a time */
     for (i = 0; Line[i]; i++) {
@@ -2350,6 +2355,106 @@ Ext2StudyMode(VOID)
         Mode = 0;
     }
     return Mode;
+}
+
+/* is this service in the token of the process? */
+static BOOLEAN
+Ext2StudyService(PCWSTR Name)
+{
+    UCHAR               Sid[SECURITY_MAX_SID_SIZE];
+    ULONG               Length = sizeof(Sid), i;
+    UNICODE_STRING      Service;
+    PACCESS_TOKEN       Token;
+    PTOKEN_GROUPS       Groups = NULL;
+    BOOLEAN             Found = FALSE;
+
+    RtlInitUnicodeString(&Service, Name);
+    if (!NT_SUCCESS(RtlCreateServiceSid(&Service, (PSID)Sid, &Length))) {
+        return FALSE;
+    }
+    Token = PsReferencePrimaryToken(PsGetCurrentProcess());
+    if (NT_SUCCESS(SeQueryInformationToken(Token, TokenGroups, (PVOID *)&Groups))) {
+        for (i = 0; i < Groups->GroupCount && !Found; i++) {
+            Found = RtlEqualSid(Groups->Groups[i].Sid, (PSID)Sid);
+        }
+        ExFreePool(Groups);
+    }
+    PsDereferencePrimaryToken(Token);
+    return Found;
+}
+
+BOOLEAN
+Ext2StudyNtfs(VOID)
+{
+    PCHAR       Name = PsGetProcessImageFileName(PsGetCurrentProcess());
+    ULONG       Mode = Ext2StudyMode();
+    BOOLEAN     Defrag = FALSE, Ntfs;
+    LONGLONG    Data[2];
+
+    if (_stricmp(Name, "svchost.exe") == 0) {
+        Defrag = Ext2StudyService(L"defragsvc");
+    }
+    Ntfs = (Mode & 2) ||
+           ((Mode & 8) && _stricmp(Name, "vds.exe") == 0) ||
+           ((Mode & 16) && _stricmp(Name, "svchost.exe") == 0) ||
+           ((Mode & 32) && _stricmp(Name, "WmiPrvSE.exe") == 0) ||
+           ((Mode & 64) && _stricmp(Name, "mmc.exe") == 0) ||
+           ((Mode & 256) && Defrag);
+    Data[0] = Ntfs;
+    Data[1] = Defrag;
+    Ext2StudyPrint("NAME", 0, 0, Data);
+    return Ntfs;
+}
+
+/* only commits a size that the filesystem fits in, it isn't changed here */
+static NTSTATUS
+Ext2StudyShrink(PEXT2_VCB Vcb, PIRP Irp, ULONG Length)
+{
+    PSHRINK_VOLUME_INFORMATION  Info = Irp->AssociatedIrp.SystemBuffer;
+
+    if (!(Ext2StudyMode() & 4)) {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (Info == NULL || Length < sizeof(*Info)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (Info->ShrinkRequestType != ShrinkAbort &&
+        (ULONGLONG)Info->NewNumberOfSectors * Vcb->DiskGeometry.BytesPerSector <
+        ext3_blocks_count(SUPER_BLOCK) * BLOCK_SIZE) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Ext2StudyNtfsData(PEXT2_VCB Vcb, PIRP Irp, ULONG Length)
+{
+    PNTFS_VOLUME_DATA_BUFFER    Data = Irp->AssociatedIrp.SystemBuffer;
+    ULONGLONG                   Size = Vcb->PartitionInformation.PartitionLength.QuadPart;
+
+    if (!(Ext2StudyMode() & 128)) {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (Data == NULL || Length < sizeof(*Data)) {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    RtlZeroMemory(Data, sizeof(*Data));
+    Data->VolumeSerialNumber.QuadPart = 0x4558544653ULL;
+    Data->BytesPerSector = Vcb->DiskGeometry.BytesPerSector;
+    Data->BytesPerCluster = BLOCK_SIZE;
+    Data->NumberSectors.QuadPart = Size / Data->BytesPerSector;
+    Data->TotalClusters.QuadPart = Size / BLOCK_SIZE;
+    Data->FreeClusters.QuadPart = Data->TotalClusters.QuadPart -
+                                  ext3_blocks_count(SUPER_BLOCK) +
+                                  ext3_free_blocks_count(SUPER_BLOCK);
+    Data->BytesPerFileRecordSegment = 1024;
+    Data->MftValidDataLength.QuadPart = 1024 * 1024;
+    Data->MftStartLcn.QuadPart = 1;
+    Data->Mft2StartLcn.QuadPart = 2;
+    Data->MftZoneStart.QuadPart = 1;
+    Data->MftZoneEnd.QuadPart = 2;
+    Irp->IoStatus.Information = sizeof(*Data);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -2392,10 +2497,23 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
     case FSCTL_EXTEND_VOLUME:
     case FSCTL_SHRINK_VOLUME:
-        Status = (Ext2StudyMode() & (FsControlCode == FSCTL_EXTEND_VOLUME ? 1 : 4)) ?
-                 STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+    case FSCTL_GET_NTFS_VOLUME_DATA:
+    {
+        PEXTENDED_IO_STACK_LOCATION Sp = (PEXTENDED_IO_STACK_LOCATION)IoStackLocation;
+        PEXT2_VCB Vcb = (PEXT2_VCB)IrpContext->DeviceObject->DeviceExtension;
+
+        if (IsExt2FsDevice(IrpContext->DeviceObject)) {
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+        } else if (FsControlCode == FSCTL_EXTEND_VOLUME) {
+            Status = (Ext2StudyMode() & 1) ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+        } else if (FsControlCode == FSCTL_SHRINK_VOLUME) {
+            Status = Ext2StudyShrink(Vcb, Irp, Sp->Parameters.FileSystemControl.InputBufferLength);
+        } else {
+            Status = Ext2StudyNtfsData(Vcb, Irp, Sp->Parameters.FileSystemControl.OutputBufferLength);
+        }
         Ext2CompleteIrpContext(IrpContext, Status);
         break;
+    }
 
     case FSCTL_GET_REPARSE_POINT:
         Status = Ext2GetReparsePoint(IrpContext);
