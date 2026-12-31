@@ -263,11 +263,8 @@ Ext2FreeFcb (IN PEXT2_FCB Fcb)
         ExFreeToNPagedLookasideList(&(Ext2Global->Ext2FcbLookasideList), Fcb);
         DEC_MEM_COUNT(PS_FCB, Fcb, sizeof(EXT2_FCB));
 
-        if (0 == Ext2DerefXcb(&Vcb->ReferenceCount)) {
-            if (!IsMounted(Vcb) || IsDispending(Vcb)) {
-                Ext2CheckDismount(NULL, Vcb, FALSE);
-            }
-        }
+        /* the Vcb can be freed by another thread from now on */
+        Ext2DerefXcb(&Vcb->ReferenceCount);
 
     } __finally {
     }
@@ -3572,7 +3569,8 @@ again:
 
         retry = FALSE;
 
-        if (now.QuadPart < Fcb->TsDrop.QuadPart + 10*1000*1000*120) {
+        if (IsMounted(Vcb) && !IsDispending(Vcb) &&
+            now.QuadPart < Fcb->TsDrop.QuadPart + 10*1000*1000*120) {
             InsertHeadList(&Vcb->FcbList, &Fcb->Next);
             break;
         }
@@ -3613,6 +3611,7 @@ Ext2FcbReaperThread(
     BOOLEAN         GlobalAcquired = FALSE;
     BOOLEAN         DidNothing = FALSE;
     BOOLEAN         NonWait = FALSE;
+    BOOLEAN         Pending = FALSE;
 
     __try {
 
@@ -3625,7 +3624,10 @@ Ext2FcbReaperThread(
         while (!IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP)) {
 
             /* wait until it is waken or it times out */
-            if (NonWait) {
+            if (Pending) {
+                Timeout.QuadPart = (LONGLONG)-10*1000*1000; /* 1 second */
+                Pending = FALSE;
+            } else if (NonWait) {
                 Timeout.QuadPart = (LONGLONG)-10*1000*100;
                 NonWait = FALSE;
             } else if (DidNothing) {
@@ -3656,6 +3658,9 @@ Ext2FcbReaperThread(
 
                 Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                 NonWait = Ext2QueryUnusedFcb(Vcb, &List);
+                if (!IsMounted(Vcb) || IsDispending(Vcb)) {
+                    Pending = TRUE;
+                }
             }
             DidNothing = IsListEmpty(&List);
             if (DidNothing) {
@@ -3672,6 +3677,25 @@ Ext2FcbReaperThread(
                 Fcb = CONTAINING_RECORD(Link, EXT2_FCB, Next);
                 ASSERT(0 == Fcb->ReferenceCount);
                 Ext2FreeFcb(Fcb);
+            }
+
+            /* free the dismounted volumes which are not used any more */
+            if (Pending) {
+                ExAcquireResourceExclusiveLite(&Ext2Global->Resource, TRUE);
+                GlobalAcquired = TRUE;
+                for (Link  = Ext2Global->VcbList.Flink;
+                     Link != &(Ext2Global->VcbList); ) {
+
+                    Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
+                    Link = Link->Flink;
+                    if ((!IsMounted(Vcb) || IsDispending(Vcb)) &&
+                        0 == Vcb->ReferenceCount) {
+                        Ext2CheckDismount(NULL, Vcb, FALSE);
+                    }
+                }
+                ExReleaseResourceLite(&Ext2Global->Resource);
+                GlobalAcquired = FALSE;
+                KeClearEvent(&Reaper->Wait);
             }
         }
 

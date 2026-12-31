@@ -2957,7 +2957,7 @@ Ext2CheckDismount (
 {
     KIRQL   Irql;
     PVPB    Vpb = Vcb->Vpb, NewVpb = NULL;
-    BOOLEAN bDeleted = FALSE, bTearDown = FALSE;
+    BOOLEAN bDeleted = FALSE, bTearDown = FALSE, bSwapVpb = FALSE;
     BOOLEAN bJournalLocked = FALSE;
     ULONG   UnCleanCount = 0;
 
@@ -3002,54 +3002,59 @@ Ext2CheckDismount (
     DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb %p ioctl=%d Device %p\n",
                    Vpb, Vpb->ReferenceCount, Vpb->RealDevice));
 
-    if (Vpb->ReferenceCount <= UnCleanCount) {
+    if (IsFlagOn(Vcb->Flags, VCB_BEING_CLOSED)) {
+
+        /* another thread is already closing this volume */
+
+    } else if (Vpb->ReferenceCount <= UnCleanCount) {
 
         if (!IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
-
-            ClearFlag(Vpb->Flags, VPB_MOUNTED);
-            ClearFlag(Vpb->Flags, VPB_LOCKED);
 
             if ((Vcb->RealDevice != Vpb->RealDevice) &&
                     (Vcb->RealDevice->Vpb == Vpb)) {
                 SetFlag(Vcb->RealDevice->Flags, DO_DEVICE_INITIALIZING);
-                SetFlag(Vpb->Flags, VPB_PERSISTENT );
             }
 
             SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
         }
 
-        /* Ext2VerifyVolume sets VCB_DISMOUNT_PENDING, but leaves the Vcb in
-           the list: it must be removed before it's freed below */
-        Ext2RemoveVcb(Vcb);
-
-        if (Vpb->ReferenceCount) {
-            bTearDown = TRUE;
-        } else {
-            bDeleted = TRUE;
-            Vpb->DeviceObject = NULL;
-        }
-
-        DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb: %p bDeleted=%d bTearDown=%d\n",
-                        Vpb, bDeleted, bTearDown));
+        /* The next mount must not use this Vpb: it still leads to our device,
+           and the stream file has to be closed by us, not by the file system
+           which is mounted next. */
+        bSwapVpb = TRUE;
+        ClearFlag(Vpb->Flags, VPB_LOCKED);
+        SetLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        bTearDown = TRUE;
 
     } else if (bForce) {
+
+        bSwapVpb = TRUE;
+    }
+
+    if (bSwapVpb) {
 
         DEBUG(DL_DBG, ( "Ext2CheckDismount: New/Old Vpb %p/%p Realdevice = %p\n",
                         NewVpb, Vcb->Vpb, Vpb->RealDevice));
 
-        /* keep vpb president and later we'll free it */
-        SetFlag(Vpb->Flags, VPB_PERSISTENT);
-
-        Vcb->Vpb2 = Vcb->Vpb;
-        NewVpb->Type = IO_TYPE_VPB;
-        NewVpb->Size = sizeof(VPB);
-        NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
-        NewVpb->RealDevice = Vpb->RealDevice;
-        NewVpb->RealDevice->Vpb = NewVpb;
-        NewVpb = NULL;
         ClearFlag(Vpb->Flags, VPB_MOUNTED);
-        SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
         ClearLongFlag(Vcb->Flags, VCB_MOUNTED);
+
+        if (!IsFlagOn(Vcb->Flags, VCB_NEW_VPB)) {
+
+            /* keep the vpb, we'll free it with the Vcb */
+            SetFlag(Vpb->Flags, VPB_PERSISTENT);
+            Vcb->Vpb2 = Vpb;
+            SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
+
+            if (Vpb->RealDevice->Vpb == Vpb) {
+                NewVpb->Type = IO_TYPE_VPB;
+                NewVpb->Size = sizeof(VPB);
+                NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
+                NewVpb->RealDevice = Vpb->RealDevice;
+                NewVpb->RealDevice->Vpb = NewVpb;
+                NewVpb = NULL;
+            }
+        }
     }
 
     IoReleaseVpbSpinLock(Irql);
@@ -3061,13 +3066,37 @@ Ext2CheckDismount (
     ExReleaseResourceLite(&Ext2Global->Resource);
 
     if (bTearDown) {
+
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Tearing vcb %p ...\n", Vcb));
         Ext2TearDownStream(Vcb);
+
+        /* the Vcb can be freed only when nothing refers to it any more */
+        ExAcquireResourceExclusiveLite(&Ext2Global->Resource, TRUE);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+        IoAcquireVpbSpinLock(&Irql);
+        if (0 == Vpb->ReferenceCount && 0 == Vcb->ReferenceCount) {
+            bDeleted = TRUE;
+            Vpb->DeviceObject = NULL;
+        } else {
+            ClearLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        }
+        IoReleaseVpbSpinLock(Irql);
+
+        if (bDeleted) {
+            Ext2RemoveVcb(Vcb);
+        }
+
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExReleaseResourceLite(&Ext2Global->Resource);
     }
 
     if (bDeleted) {
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Deleting vcb %p ...\n", Vcb));
         Ext2DestroyVcb(Vcb);
+    } else {
+        /* the reaper frees the unused Fcbs, then the Vcb */
+        KeSetEvent(&Ext2Global->FcbReaper.Wait, 0, FALSE);
     }
 
     if (NewVpb != NULL) {
@@ -3089,6 +3118,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         VcbResourceAcquired = FALSE;
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
+    ULONG           Tries = 0;
 
     __try {
 
@@ -3144,12 +3174,33 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             FcbResourceAcquired = FALSE;
         }
 
-        /* acquire bd lock to avoid bh creation */
-        ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
-        gdResourceAcquired = TRUE;
+        /* CcPurgeCacheSection waits until no block is pinned. A thread which has
+           pinned one, and needs a group desc block, would wait for s_gd_lock
+           forever: so keep the locks only when no block is in use. BhPinLock
+           stops new ones. */
+        while (TRUE) {
 
-        /* discard buffer_headers for group_desc */
-        Ext2DropBH(Vcb);
+            ExAcquireResourceExclusiveLite(&Vcb->BhPinLock, TRUE);
+            ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
+            gdResourceAcquired = TRUE;
+
+            /* discard buffer_headers for group_desc */
+            Ext2DropBH(Vcb);
+
+            if (NULL == rb_first(&Vcb->bd.bd_bh_root)) {
+                break;
+            }
+
+            ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
+            gdResourceAcquired = FALSE;
+
+            if (++Tries > 3000) { /* 30 seconds */
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: blocks still in use, not purged.\n"));
+                __leave;
+            }
+            Ext2Sleep(10);
+        }
 
         if (FlushBeforePurge) {
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
@@ -3172,6 +3223,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
         if (gdResourceAcquired) {
             ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
         }
 
         if (FcbResourceAcquired) {
