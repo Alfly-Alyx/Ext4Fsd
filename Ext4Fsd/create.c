@@ -441,14 +441,14 @@ Ext2LookupFile (
 
                 /* make sure the parent is NULL */
                 if (!IsMcbDirectory(Parent)) {
-                    Status =  STATUS_NOT_A_DIRECTORY;
+                    Status =  STATUS_OBJECT_PATH_NOT_FOUND;
                     Ext2DerefMcb(Parent);
                     break;
                 }
 
                 if (IsMcbSymLink(Parent)) {
                     if (IsFileDeleted(Parent->Target)) {
-                        Status =  STATUS_NOT_A_DIRECTORY;
+                        Status =  STATUS_OBJECT_PATH_NOT_FOUND;
                         Ext2DerefMcb(Parent);
                         break;
                     } else {
