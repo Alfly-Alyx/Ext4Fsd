@@ -48,7 +48,8 @@ foreach ($n in 'V2', 'V1', 'SMALL') { On $n; $p = 'X:\private'; $all = [IO.File]
   $l = (cmd /c "dir /al ""$p"" 2>&1") -join "`n"; check "$n target of a link" ($l -match 'long link \[[^\]]*sub\\deeper\\last\\end.bin\]') $true
   $r = [K]::Storm(@("$p\big.bin", "$p\fragments.bin", "$p\holes.bin", "$p\size300001.bin"), 8, 30) -split '\|'; check "$n 8 threads" $r[0] '0 wrong'; Note "$($r[1]) reads"
   $t = Get-Date; $null = [K]::Raw("$p\big.bin", 1048576); $a = ((Get-Date) - $t).TotalMilliseconds; Note "30 MB not cached: $([int]$a) ms"
-  check "$n write refused" (Try-It { [IO.File]::WriteAllText("$p\x.txt", 'x') }) 19
+  if ((Get-Content C:\t\mode.txt) -eq 'write') { check "$n write" (Try-It { [IO.File]::WriteAllText("$p\x.txt", 'x') }) 0; check "$n delete" (Try-It { [IO.File]::Delete("$p\x.txt") }) 0 }
+  else { check "$n write refused" (Try-It { [IO.File]::WriteAllText("$p\x.txt", 'x') }) 19 }
   # lock again
   $o = [IO.File]::OpenRead("$p\size65537.bin"); $zero = New-Object byte[] 16; check "$n lock" ([K]::Send('X:\', 2, $null, $zero)) 0; check "$n still open" ([BitConverter]::ToInt32([K]::Out, 92)) 1; check "$n open file still readable" (Try-It { $o.ReadByte() }) 0; check "$n open again while locked" (Try-It { [IO.File]::ReadAllBytes("$p\size65537.bin") }) 6002; $o.Close()
   check "$n list after lock" (Try-It { [IO.Directory]::GetFileSystemEntries($p) }) 6002; check "$n read after lock" (Try-It { [IO.File]::ReadAllBytes($mine[0].P) }) 6002; check "$n lock without a key" ([K]::Send('X:\', 2, $null, $zero)) 1168; check "$n key again" ([K]::Send($p, 1, $k1, $null)) 0; check "$n read again" ([K]::Hash("$p\big.bin")) ($files | ? P -eq "$p\big.bin").H

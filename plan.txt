@@ -25,3 +25,13 @@ d2 n120-damaged damaged n120
 d2 n120-raid raid n120
 d2 n120-use damaged n120 gui5
 d2 n120-logon damaged n120 gui6
+e1 fswrite fswrite next
+e1 fskey fskey next write
+e1 unlock unlock next write
+e1 links links next
+e1 veracrypt veracrypt next full
+e2 fswrite fswrite next
+e2 fskey fskey next write
+e2 unlock unlock next write
+e2 links links next
+e2 veracrypt veracrypt next full
