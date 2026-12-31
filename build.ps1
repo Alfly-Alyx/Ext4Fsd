@@ -20,7 +20,8 @@ foreach ($n in 'Ext2Fsd.sys', 'Ext2Srv.exe', 'Ext2Mgr.exe') { foreach ($f in Get
 foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' }) {
   $n, $ref, $what = $l -split '\s+', 3; $out = "$top\pkg\$n"; mkdir $out | Out-Null; $what = $what -split ' '
   git worktree add -q --detach "w\$n" "origin/$ref"; if ($LASTEXITCODE) { throw $ref }
-  Push-Location "w\$n"; "=== $n : $ref $(git log -1 --format='%h %s')"; git log -1 --format="$ref %h" > "$out\commit.txt"
+  Push-Location "w\$n"; if (Test-Path Ext4Fsd\luks.c) { $f = "$pwd\Ext4Fsd\luks.c"; $t = [IO.File]::ReadAllText($f); $i = $t.IndexOf('Ext2LuksCreate(PEXT2_LUKS'); [IO.File]::WriteAllText($f, $t.Substring(0, $i) + ([regex]'HANDLE              Handle;').Replace($t.Substring($i), 'HANDLE              Handle = NULL;', 1)) }  # until feature/luks has it (C4703)
+  "=== $n : $ref $(git log -1 --format='%h %s')"; git log -1 --format="$ref %h" > "$out\commit.txt"
   if ('sys' -in $what -or 'setup' -in $what) { Build Ext4Fsd\Ext4Fsd x64
     $s = (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1).FullName; Copy-Item $s $out; Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | select -First 1 | Copy-Item -Destination $out
     $null = Set-AuthenticodeSignature "$out\Ext2Fsd.sys" -Certificate $c -HashAlgorithm SHA256; if (!(Get-AuthenticodeSignature "$out\Ext2Fsd.sys").SignerCertificate) { throw 'signature' } }
