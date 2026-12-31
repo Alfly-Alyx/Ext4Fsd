@@ -48,10 +48,17 @@ def attach(serial, fs, l):
     o = ps("""$ErrorActionPreference='SilentlyContinue'; $d = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq '%s' }; if (!$d) { 'no disk'; exit }
 if ($d.IsOffline) { Set-Disk $d.Number -IsOffline $false }; if ($d.IsReadOnly) { Set-Disk $d.Number -IsReadOnly $false }; Start-Sleep 1
 "select disk $($d.Number)", 'select partition 1', 'remove all noerr', 'assign letter=%s' | Set-Content C:\\t\\dp.txt; $o = diskpart /s C:\\t\\dp.txt | Select -Last 2
-if ('%s' -notlike 'ext*') { $o += " " + (Format-Volume -DriveLetter %s -FileSystem %s -Force -Confirm:$false | %% { "$($_.FileSystemType) cluster $($_.AllocationUnitSize)" }) }
-"disk=$($d.Number) bus=$($d.BusType) $($o -join ' ')" """ % (serial, l, fs, l, fs if not fs.startswith('ext') else 'NTFS'))
-    n = re.search(r'disk=(\d+)', o); say('attach', serial, o, '|', do('format', l), '|', do('hotplug', n[1]) if n else '')
+$p = Get-Partition -DriveLetter %s; if ($p.DiskNumber -ne $d.Number) { "wrong disk: $($p.DiskNumber) instead of $($d.Number) $o"; exit }
+if ('%s' -notlike 'ext*') { $o += " " + ($p | Format-Volume -FileSystem %s -Force -Confirm:$false | %% { "$($_.FileSystemType) cluster $($_.AllocationUnitSize)" }) }
+"disk=$($d.Number) bus=$($d.BusType) $($o -join ' ')" """ % (serial, l, l, fs, fs if not fs.startswith('ext') else 'NTFS'))
+    n = re.search(r'disk=(\d+)', o); say('attach', serial, o)
+    if not n: raise Exception('no letter for ' + serial)
+    say(do('format', l), '|', do('hotplug', n[1]))
     if do('format', l).lower() != fs and not (fs.startswith('ext') and do('format', l).upper().startswith('EXT')): raise Exception('file system of ' + serial)
+def freeletters():
+    """Windows gives letters to the removable disks by itself, and one of them could be the letter of another disk."""
+    say('letters given by Windows:', ps("""$ErrorActionPreference='SilentlyContinue'; Get-Disk | ? { !$_.IsBoot -and $_.IsOffline } | Set-Disk -IsOffline $false; Start-Sleep 5
+$o = Get-Partition | ? { $_.DriveLetter -match '[D-Z]' -and !(Get-Disk $_.DiskNumber).IsBoot } | % { "$($_.DriveLetter)"; Remove-PartitionAccessPath -DiskNumber $_.DiskNumber -PartitionNumber $_.PartitionNumber -AccessPath "$($_.DriveLetter):" }; "[$o]" """))
 def remount(l):
     for i in range(8):
         try: return do('dismount', l, t=120)
@@ -60,7 +67,11 @@ def remount(l):
     say('no dismount', l, err)
 def measure(g, fs, s, l, rep, what, *c):
     """The command, then a flush of the volume: the total is the time until everything is on the disk."""
-    a = stats(s); r = [float(x) for x in do(*c).split()]; f = float(do('flush', l)); b = stats(s); d = [y - x for x, y in zip(a, b)]
+    a = stats(s)
+    try: r = [float(x) for x in do(*c).split()]; f = float(do('flush', l))
+    except Hang: raise
+    except Exception as e: print('FAILED;%s;%s;%s;%s;%s;%s' % (NAME, g, fs, rep, what, e), flush=True); return
+    b = stats(s); d = [y - x for x, y in zip(a, b)]
     row = dict(group=g, fs=fs, rep=rep, op=what, ms=r[-1], total=round(r[-1] + f, 1), rdMB=round(d[0] / 1e6, 1), wrMB=round(d[1] / 1e6, 1), rd=d[2], wr=d[3], fl=d[4]); rows.append(row); say('##', json.dumps(row))
 def one(g, fs, s, l, rep, mb, n, rn):
     M = lambda what, *c: measure(g, fs, s, l, rep, what, *c); f = l + ':\\big'
@@ -114,7 +125,10 @@ try:
         if s in dead: return
         try: f(*a)
         except Hang as e: say('HANG', s, e); dead.add(s); img('hang-' + s)
-        except Exception as e: say('ERROR', s, type(e).__name__, e); dead.add(s)
+        except Exception as e:
+            say('ERROR', s, type(e).__name__, e)
+            if f is attach: dead.add(s)
+    freeletters()
     for g, fs, s, l in vols: guard(s, attach, s, fs, l)
     for g, fss, opt, mb, n, rn, rounds in GROUPS:
         for rep in range(rounds):
