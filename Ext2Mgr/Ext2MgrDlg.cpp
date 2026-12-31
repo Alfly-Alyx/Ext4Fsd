@@ -315,6 +315,7 @@ BEGIN_MESSAGE_MAP(CExt2MgrDlg, CDialog)
 	ON_COMMAND(ID_REFRESH, OnRefresh)
 	ON_COMMAND(ID_FORMAT, OnFormat)
 	ON_COMMAND(ID_CHECK_VOLUME, OnCheckVolume)
+	ON_COMMAND(ID_DEFRAGMENT, OnDefragment)
 	ON_COMMAND(ID_SERVICE, OnService)
 	ON_COMMAND(ID_ABOUT, OnAbout)
 	ON_COMMAND(ID_EXIT, OnExit)
@@ -1003,6 +1004,66 @@ void CExt2MgrDlg::OnCheckVolume()
     Ext2CheckVolume(this, CString(volume->Name), title);
 }
 
+/* Start Ext2Defrag.exe in a console, it says there what it does */
+void CExt2MgrDlg::OnDefragment() 
+{
+    STARTUPINFO         Startup = {0};
+    PROCESS_INFORMATION Process = {0};
+    PEXT2_VOLUME        volume = NULL;
+    CHAR                Path[MAX_PATH] = {0};
+    CHAR                System[MAX_PATH] = {0};
+    CString             program, command;
+    CHAR                letter = 0;
+    int                 i;
+
+    if (m_bFocusVolume) {
+        if (m_type == EXT2_VOLUME_MAGIC) {
+            volume = (PEXT2_VOLUME) m_sdev;
+        }
+    } else {
+        if (m_type == EXT2_PART_MAGIC) {
+            volume = ((PEXT2_PARTITION) m_sdev)->Volume;
+        }
+    }
+    if (!volume) {
+        return;
+    }
+    for (i = 25; i >= 0; i--) {
+        if (volume->DrvLetters & ((ULONGLONG)1 << i)) {
+            letter = (CHAR)('A' + i);
+        }
+    }
+    if (!letter) {
+        return;
+    }
+
+    if (!GetModuleFileName(NULL, Path, MAX_PATH - 1) ||
+        !GetSystemDirectory(System, MAX_PATH)) {
+        return;
+    }
+    program = Path;
+    program = program.Left(program.ReverseFind('\\') + 1) + "Ext2Defrag.exe";
+    if (GetFileAttributes(program) == INVALID_FILE_ATTRIBUTES) {
+        AfxMessageBox("The program " + program + " is not installed.");
+        return;
+    }
+
+    command.Format("\"%s\\cmd.exe\" /c \"\"%s\" %c: & pause\"", System,
+                   (LPCTSTR)program, letter);
+    Startup.cb = sizeof(Startup);
+    Startup.lpTitle = (LPSTR)"Optimize volume";
+    if (!CreateProcess(CString(System) + "\\cmd.exe", command.GetBuffer(0),
+                       NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL,
+                       &Startup, &Process)) {
+        command.ReleaseBuffer();
+        AfxMessageBox("Ext2Defrag.exe could not be started.");
+        return;
+    }
+    command.ReleaseBuffer();
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
 void CExt2MgrDlg::OnWindowPosChanging(WINDOWPOS* lpwndpos)
 {
     if(m_bHide)
@@ -1135,6 +1196,10 @@ void CExt2MgrDlg::OnRclickDiskList(NMHDR* pNMHDR, LRESULT* pResult)
             if (volume && volume->bRecognized && (volume->EVP.bExt2 || volume->EVP.bExt3)) {
                 s.LoadString(IDS_EXT2_MANAGEMENT);
                 m_Menu.AppendMenu(MF_STRING, ID_CHANGE, (LPCTSTR)s);
+                if (volume->DrvLetters) {
+                    s.LoadString(IDS_DEFRAGMENT);
+                    m_Menu.AppendMenu(MF_STRING, ID_DEFRAGMENT, (LPCTSTR)s);
+                }
                 m_Menu.AppendMenu(MF_SEPARATOR, 0, "");
             }
 
@@ -1278,6 +1343,10 @@ void CExt2MgrDlg::OnRclickVolumeList(NMHDR* pNMHDR, LRESULT* pResult)
             if (volume->bRecognized && (volume->EVP.bExt2 || volume->EVP.bExt3)) {
                 s.LoadString(IDS_EXT2_MANAGEMENT);
                 m_Menu.AppendMenu(MF_STRING, ID_CHANGE, (LPCTSTR)s);
+                if (volume->DrvLetters) {
+                    s.LoadString(IDS_DEFRAGMENT);
+                    m_Menu.AppendMenu(MF_STRING, ID_DEFRAGMENT, (LPCTSTR)s);
+                }
                 m_Menu.AppendMenu(MF_SEPARATOR, 0, "");
             }
 
@@ -1774,6 +1843,7 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
     pTools->EnableMenuItem(ID_CHANGE, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
+    pTools->EnableMenuItem(ID_DEFRAGMENT, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
     pTools->EnableMenuItem(ID_PROPERTY, MF_BYCOMMAND|MF_GRAYED|MF_DISABLED);
 
     if (m_bFocusVolume) {
@@ -1802,6 +1872,9 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
 
             if (Volume->bRecognized && (Volume->EVP.bExt2 || Volume->EVP.bExt3)) {
                 pTools->EnableMenuItem(ID_CHANGE, MF_BYCOMMAND|MF_ENABLED);
+                if (Volume->DrvLetters) {
+                    pTools->EnableMenuItem(ID_DEFRAGMENT, MF_BYCOMMAND|MF_ENABLED);
+                }
             }
             pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_ENABLED);
             pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_ENABLED);
@@ -1885,8 +1958,12 @@ PVOID CExt2MgrDlg::QuerySelectedItem(PBOOL bIsExt2)
             if (Volume) {
                 pTools->EnableMenuItem(ID_FORMAT, MF_BYCOMMAND|MF_ENABLED);
                 pTools->EnableMenuItem(ID_CHECK_VOLUME, MF_BYCOMMAND|MF_ENABLED);
-                if (Volume->bRecognized && (Volume->EVP.bExt2 || Volume->EVP.bExt3))
+                if (Volume->bRecognized && (Volume->EVP.bExt2 || Volume->EVP.bExt3)) {
                     pTools->EnableMenuItem(ID_CHANGE, MF_BYCOMMAND|MF_ENABLED);
+                    if (Volume->DrvLetters) {
+                        pTools->EnableMenuItem(ID_DEFRAGMENT, MF_BYCOMMAND|MF_ENABLED);
+                    }
+                }
                 if (!Volume->bDynamic) {
                     pTools->EnableMenuItem(ID_DRV_LETTER, MF_BYCOMMAND|MF_ENABLED);
                 }

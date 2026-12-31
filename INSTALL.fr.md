@@ -16,6 +16,7 @@ Mettez ces fichiers dans un nouveau dossier `C:\Program Files\Ext2Fsd`. Les proj
 | `Ext2Fsd.inf` | dans `Ext4Fsd`, sans compilation | déclare le pilote |
 | `Ext2Srv.exe` | `Ext2Srv` | service qui attribue les lettres de lecteur |
 | `Ext2Mgr.exe` | `Ext2Mgr` | affiche les disques et change les réglages |
+| `Ext2Defrag.exe` | `Ext2Defrag` | défragmente les disques durs et envoie le TRIM aux SSD |
 | `uext.dll` | `Ext2Fmt` | permet à `format` et `chkdsk` de Windows de traiter ext2, ext3 et ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | vérifie et répare les volumes |
 
@@ -56,7 +57,20 @@ if not exist %SystemRoot%\System32\uraw.dll copy uext.dll %SystemRoot%\System32\
 
 `chkdsk` charge `uraw.dll` pour les volumes que Windows ne connaît pas. S'il y en a déjà un, il appartient à un autre programme, comme VolFormat, et il reste en place.
 
-### 4. L'entrée du clic droit (facultatif)
+### 4. L'optimisation automatique
+
+```bat
+"%ProgramFiles%\Ext2Fsd\Ext2Defrag.exe" /install
+```
+
+Cette commande fait deux choses :
+
+- Elle crée la tâche `Ext2Fsd\Optimize` dans le Planificateur de tâches. Pendant la maintenance automatique de Windows, en général une fois par semaine, cette tâche défragmente les volumes ext3 et ext4 des disques durs et envoie le TRIM à ceux des SSD. Elle suit la fréquence de la tâche que Windows a pour NTFS, et ne fait rien si celle-ci est désactivée. Les volumes sans journal, comme ext2, sont ignorés.
+- Elle écrit les valeurs `Optimize...` et `Signatures` dans `HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4`, pour qu'une commande `defrag` de VolFormat puisse lancer ce programme. Sans VolFormat, elles n'ont aucun effet.
+
+Pour optimiser un volume vous-même, lancez `Ext2Defrag.exe X:`. Pour qu'un volume soit ignoré par la tâche, lancez `Ext2Defrag.exe X: /exclude`. Sans option, le programme affiche toutes les autres.
+
+### 5. L'entrée du clic droit (facultatif)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Vérifier et réparer (ext2, ext3, ext4)..." /f
@@ -64,7 +78,7 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFi
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
 ```
 
-### 5. VolFormat (facultatif)
+### 6. VolFormat (facultatif)
 
 [VolFormat](https://github.com/Alfly-Alyx/VolFormat/releases) est un programme séparé qui formate les lecteurs depuis le clic droit. Installez-le, puis ajoutez ext2, ext3 et ext4 à sa liste, et aux systèmes de fichiers que son `uraw.dll` sait vérifier :
 
@@ -90,13 +104,14 @@ Arrêtez le service et fermez Ext2Mgr :
 net stop Ext2Srv
 ```
 
-Copiez ensuite les nouveaux fichiers à la place des anciens, refaites les étapes 1 à 3, puis redémarrez Windows. L'ancien pilote reste chargé jusque-là.
+Copiez ensuite les nouveaux fichiers à la place des anciens, refaites les étapes 1 à 4, puis redémarrez Windows. L'ancien pilote reste chargé jusque-là.
 
 ## Désinstallation
 
 Fermez Ext2Mgr. `reg delete` affiche une erreur pour les étapes facultatives que vous n'avez pas faites, c'est normal.
 
 ```bat
+"%ProgramFiles%\Ext2Fsd\Ext2Defrag.exe" /uninstall
 net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf

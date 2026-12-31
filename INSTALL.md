@@ -16,6 +16,7 @@ Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `
 | `Ext2Fsd.inf` | in `Ext4Fsd`, not built | registers the driver |
 | `Ext2Srv.exe` | `Ext2Srv` | service that assigns the drive letters |
 | `Ext2Mgr.exe` | `Ext2Mgr` | shows the disks and changes the settings |
+| `Ext2Defrag.exe` | `Ext2Defrag` | defragments hard disks and trims SSDs |
 | `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
 
@@ -56,7 +57,20 @@ if not exist %SystemRoot%\System32\uraw.dll copy uext.dll %SystemRoot%\System32\
 
 `chkdsk` loads `uraw.dll` for the volumes that Windows does not know. If there is already one, it belongs to another program, such as VolFormat, and stays.
 
-### 4. The entry in the right-click menu (optional)
+### 4. Automatic optimization
+
+```bat
+"%ProgramFiles%\Ext2Fsd\Ext2Defrag.exe" /install
+```
+
+This does two things:
+
+- It creates the task `Ext2Fsd\Optimize` in the Task Scheduler. During the automatic maintenance of Windows, usually once a week, it defragments the ext3 and ext4 volumes of hard disks and trims those of SSDs. It uses the same frequency as the task that Windows has for NTFS, and does nothing if that one is disabled. Volumes without a journal, such as ext2, are skipped.
+- It writes the values `Optimize...` and `Signatures` in `HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4`, so that a `defrag` command of VolFormat can start this program. They do nothing without VolFormat.
+
+To optimize a volume yourself, run `Ext2Defrag.exe X:`. To leave a volume out of the task, run `Ext2Defrag.exe X: /exclude`. Without any option, the program shows all the others.
+
+### 5. The entry in the right-click menu (optional)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Check and repair (ext2, ext3, ext4)..." /f
@@ -64,7 +78,7 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFi
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
 ```
 
-### 5. VolFormat (optional)
+### 6. VolFormat (optional)
 
 [VolFormat](https://github.com/Alfly-Alyx/VolFormat/releases) is a separate program that formats drives from the right-click menu. Install it, then add ext2, ext3 and ext4 to its list, and to the filesystems that its `uraw.dll` can check:
 
@@ -90,13 +104,14 @@ Stop the service and close Ext2Mgr:
 net stop Ext2Srv
 ```
 
-Then copy the new files over the old ones, repeat steps 1 to 3 and restart Windows. The old driver stays loaded until then.
+Then copy the new files over the old ones, repeat steps 1 to 4 and restart Windows. The old driver stays loaded until then.
 
 ## Removal
 
 Close Ext2Mgr. `reg delete` shows an error for the optional steps that you left out, this is normal.
 
 ```bat
+"%ProgramFiles%\Ext2Fsd\Ext2Defrag.exe" /uninstall
 net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
