@@ -2,7 +2,7 @@
 $phase = [int](Get-Content C:\t\phase.txt); Note "phase $phase"; $pass = 'premier-mot1'
 foreach ($r in 'CLSID\{6E1B2C94-0F57-4D0B-9C3E-7A5D21C8B64F}\InprocServer32', 'Drive\shellex\ContextMenuHandlers\Ext2Fsd', 'CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shellex\ContextMenuHandlers\Ext2Fsd') { Note "key $r : $(Test-Path "Registry::HKLM\SOFTWARE\Classes\$r")" }
 $q = 'Registry::HKLM\SOFTWARE\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}'; $a = Get-Acl $q; Note "This PC: owner $($a.Owner), administrators $(($a.Access | ? IdentityReference -like '*Administrators' | % RegistryRights) -join ' / ')"
-function Conv { $o = & C:\t\convert.exe @args 2>&1; $script:code = $LASTEXITCODE; Note "convert $($args[0]) $($args[1]): $code, $(($o | select -Last 2) -join ' / ')" }
+function Conv { $o = & C:\t\convert.exe @args 2>&1; $script:code = $LASTEXITCODE; $script:out = "$o"; Note "convert $($args[0]) $($args[1]): $code, $(($o | select -Last 2) -join ' / ')" }
 # the window of the passphrase has to be in front
 function Unlock($i, $s, $wait) { $shell.MinimizeAll(); Start-Sleep 2; Ask $i; Start-Sleep 10; Front; Note 'SHOT prompt'; Start-Sleep 4; Type-It $s; Start-Sleep $wait }
 function State($w, $e) { Conv state X:; check "$w state" $code $e }
@@ -18,4 +18,33 @@ if ($phase -lt 3) { # stopped by the power cut
   Note "parts done $c, still running $(!$p.HasExited)"; Note 'the power is: CUT'; Start-Sleep 60; Note 'FAIL no power cut' }
 Conv encrypt X: $pass; check 'C2 finished' $code 0; State 'C2 after' 2; Off
 foreach ($d in 'C1', 'C2') { On $d; Note "menu: $(Menu (Item X))"; Unlock (Item X) $pass 25; Note "SHOT $d"; Start-Sleep 4; check "$d unlocked by the driver" (Fs X) EXT4; check "$d files that differ" (Differ X) 0; Off }
+# ext4 in a volume of BitLocker, FA: usual, FT: BitLocker To Go. Nothing may be written, unlocked or not
+Copy-Item C:\t\uext.dll C:\Windows\System32\uext4.dll; $pw = ConvertTo-SecureString 'Test-1234-abcd' -AsPlainText -Force
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Uext { // the format of Windows would remove BitLocker first
+  [StructLayout(LayoutKind.Sequential)] public struct DString { public IntPtr Table, Reserved, Text; }
+  [StructLayout(LayoutKind.Sequential)] public struct Options { public ushort A, B; public uint Flags; public IntPtr Label; }
+  [DllImport("uext4.dll", EntryPoint = "FormatEx", SetLastError = true)] static extern bool F4(ref DString v, IntPtr m, ref Options o, uint t);
+  public static int Format(string volume, string label) { DString d = new DString(), l = new DString(); d.Text = Marshal.StringToHGlobalUni(volume); l.Text = Marshal.StringToHGlobalUni(label);
+    IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DString))); Marshal.StructureToPtr(l, p, false); Options o = new Options(); o.Flags = 5u; o.Label = p; return F4(ref d, IntPtr.Zero, ref o, 0) ? 0 : Marshal.GetLastWin32Error(); } }
+'@
+function Refused($w) { foreach ($a in 'state', 'encrypt') { Conv $a X: $pass; check "$w $a refused" "$code $($out.Trim())" '101 open error 50' } }
+# in the middle of the encryption, if it isn't too fast to be stopped
+function Paused($w) { manage-bde -pause X: | Out-Null; $v = Get-BitLockerVolume X:; Note "$w $($v.VolumeStatus) $($v.EncryptionPercentage) %"; if ($v.VolumeStatus -like '*Paused') { Refused $w }; manage-bde -resume X: | Out-Null }
+foreach ($d in 'FA', 'FT') { On $d; Format-Volume -DriveLetter X -FileSystem $(if ($d -eq 'FA') { 'NTFS' } else { 'exFAT' }) -Force -Confirm:$false | Out-Null
+  if ($d -eq 'FA') { Enable-BitLocker X: -EncryptionMethod XtsAes128 -PasswordProtector -Password $pw -WarningAction SilentlyContinue -EA Stop | Out-Null; Paused "$d encrypting" }
+  else { $w = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption Win32_EncryptableVolume | ? DriveLetter -eq 'X:'
+    foreach ($m in @('PrepareVolume', @{ DiscoveryVolumeType = 'FAT32'; ForceEncryptionType = [uint32]0 }), @('ProtectKeyWithPassphrase', @{ FriendlyName = 'x'; PassPhrase = 'Test-1234-abcd' }), @('Encrypt', @{ EncryptionMethod = [uint32]6; EncryptionFlags = [uint32]1 })) { Note ('{0} 0x{1:X8}' -f $m[0], (Invoke-CimMethod -InputObject $w -MethodName $m[0] -Arguments $m[1]).ReturnValue) } }
+  foreach ($t in 1..120) { Start-Sleep 1; if ((Get-BitLockerVolume X:).VolumeStatus -ne 'EncryptionInProgress') { break } }
+  check "$d format" ([Uext]::Format('\??\X:', $d)) 0; Start-Sleep 2; check "$d BitLocker" (Get-BitLockerVolume X:).VolumeStatus FullyEncrypted; check "$d ext4" (Fs X) EXT4
+  $b = New-Object byte[] 50000000; (New-Object Random 5).NextBytes($b); [IO.File]::WriteAllBytes('X:\f.bin', $b); Write-VolumeCache X -EA 0; $h = (Get-FileHash X:\f.bin).Hash
+  Refused "$d unlocked"; Start-Sleep 2; check "$d mounted again" (Fs X) EXT4; check "$d file" ((Get-FileHash X:\f.bin).Hash -eq $h) True
+  Suspend-BitLocker X: -EA SilentlyContinue | Out-Null; Refused "$d suspended"; Resume-BitLocker X: -EA SilentlyContinue | Out-Null
+  Lock-BitLocker X: -ForceDismount -EA Stop | Out-Null; Refused "$d locked"; Unlock-BitLocker X: -Password $pw -EA Stop | Out-Null; Start-Sleep 2
+  check "$d still encrypted" (Get-BitLockerVolume X:).VolumeStatus FullyEncrypted; check "$d file after unlocking" ((Get-FileHash X:\f.bin).Hash -eq $h) True
+  if ($d -eq 'FA') { Disable-BitLocker X: | Out-Null; Paused "$d decrypting"; foreach ($t in 1..300) { if ((Get-BitLockerVolume X:).VolumeStatus -eq 'FullyDecrypted') { break }; Start-Sleep 1 }
+    # without BitLocker the size is looked at, it is the next reason to refuse
+    Conv encrypt X: $pass; check "$d without BitLocker: only its size is refused" $code 10; Start-Sleep 2; check "$d file at the end" ((Get-FileHash X:\f.bin).Hash -eq $h) True }
+  Off }
 Note "failed: $bad"; Note ' FIN'

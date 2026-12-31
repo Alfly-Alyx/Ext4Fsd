@@ -3,15 +3,15 @@
 . $TOP/suites/vm.sh; DEBIAN_FRONTEND=noninteractive apt-get install -y cryptsetup-bin gcc-mingw-w64-x86-64 libssl-dev git >/dev/null || exit 1
 git clone -q --depth 1 -b feature/encryption "https://github.com/$GITHUB_REPOSITORY" /mnt/key || exit 1; git -C /mnt/key log -1 --format='key %h %s'
 bash $TOP/convert/build.sh /mnt/key/Ext2Key $W/bin || exit 1; bash mkdisks.sh $W 2>&1 | sed 's/^/linux: /'; [ -f $W/CO.raw ] || exit 1
-printf premier-mot1 > k; cp --sparse=always $W/C1.raw $W/C1.start; R=0
+for s in FA FT; do truncate -s 402M $W/$s.raw; echo '2048,819200,7' | sfdisk -q $W/$s.raw; done; printf premier-mot1 > k; cp --sparse=always $W/C1.raw $W/C1.start; R=0
 printf '. C:\\t\\note.ps1; . C:\\t\\driver.ps1\r\ntrap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }\r\n. C:\\t\\lib.ps1\r\n' > guest/common.ps1
-FILES="$DRV/Ext2Fsd.sys $PK/test.cer $TOP/suites/driver.ps1 $TOP/suites/menu.ps1 $TOP/suites/luks/lib.ps1 FILES.txt $SYS/extkey.dll $W/bin/convert.exe"
+FILES="$DRV/Ext2Fsd.sys $PK/test.cer $TOP/suites/driver.ps1 $TOP/suites/menu.ps1 $TOP/suites/luks/lib.ps1 FILES.txt $SYS/extkey.dll $SYS/uext.dll $W/bin/convert.exe"
 eval "$(declare -f vm | sed -e 's#D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O -device#if [ $s$PHASE = C11 ]; then : >$W/$s.log; X="-blockdev driver=file,node-name=f$i,filename=$W/$s.raw -blockdev driver=raw,node-name=r$i,file=f$i -blockdev driver=file,node-name=l$i,filename=$W/$s.log -blockdev driver=blklogwrites,node-name=d$i,file=r$i,log=l$i,log-sector-size=512"; else X="-drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O"; fi; D="$D $X -device#' \
   -e 's#\*" KEY "\*)#*" CUT") echo "host: power cut"; kill -9 $Q ;; &#')"
 declare -f vm | grep -q blklogwrites && declare -f vm | grep -q 'power cut' || { echo 'ERROR vm not changed'; exit 1; }
 dev() { losetup -f --show -o 1048576 --sizelimit $2 $W/$1.raw; }
 state() { local l=$(dev $1 $2); echo "linux: $1 state $($W/bin/cli state $l), $3 expected"; [ "$($W/bin/cli state $l)" = $3 ] || { echo "FAIL $1 state"; R=1; }; losetup -d $l; }
-export PHASE; for PHASE in 1 2 3; do echo $PHASE > guest/phase.txt; vm 25 C1 C2 CB CO; r=$?
+export PHASE; for PHASE in 1 2 3; do echo $PHASE > guest/phase.txt; vm 35 C1 C2 CB CO FA FT; r=$?
   case $PHASE in 3) [ $r = 0 ] || R=1; state C2 1572864000 2;; *) state C2 1572864000 1;; esac
 done
 mkdir -p m; for s in CB CO; do l=$(dev $s 314572800); e2fsck -fn $l 2>&1 | tail -1 && mount -o ro $l m && (cd m && sha256sum -c --quiet ../FILES.txt) && echo "OK   linux: $s refused, all files right" || { echo "FAIL linux: $s"; R=1; }; umount m; losetup -d $l; done
