@@ -353,6 +353,7 @@
     <ClCompile Include="lock.c" />
     <ClCompile Include="memory.c" />
     <ClCompile Include="misc.c" />
+    <ClCompile Include="move.c" />
     <ClCompile Include="nls.c" />
     <ClCompile Include="nls\nls_ascii.c" />
     <ClCompile Include="nls\nls_base.c" />

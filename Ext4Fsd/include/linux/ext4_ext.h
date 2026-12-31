@@ -254,4 +254,20 @@ int ext4_ext_get_blocks(void *icb, handle_t *handle, struct inode *inode, ext4_f
 int ext4_ext_tree_init(void *icb, handle_t *handle, struct inode *inode);
 int ext4_ext_truncate(void *icb, struct inode *inode, unsigned long start);
 
+/* all the extents of a file, and the blocks of its tree */
+struct ext4_ext_list {
+	struct ext4_extent *extents;
+	unsigned int count;
+	unsigned int max;
+	uint32_t *blocks;
+	unsigned int num_blocks;
+	unsigned int max_blocks;
+};
+
+void ext4_ext_list_free(struct ext4_ext_list *list);
+int ext4_ext_list_add(struct ext4_ext_list *list, struct ext4_extent *ex);
+int ext4_ext_list_load(struct inode *inode, struct ext4_ext_list *list);
+int ext4_ext_list_store(void *icb, struct inode *inode,
+			struct ext4_ext_list *list, uint32_t hint, uint32_t *root);
+
 #endif	/* _LINUX_EXT4_EXT */

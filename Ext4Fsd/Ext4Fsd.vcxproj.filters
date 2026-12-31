@@ -94,6 +94,9 @@
     <ClCompile Include="linux.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="move.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="lock.c">
       <Filter>Source Files</Filter>
     </ClCompile>
