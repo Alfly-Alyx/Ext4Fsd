@@ -268,18 +268,44 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                                                                 FCB_ALLOC_IN_SETINFO) ){
 
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_SETINFO)) {
+
+                    Ext2FlushMappedData(Fcb, Fcb->Header.FileSize.QuadPart);
                     if (Fcb->Header.ValidDataLength.QuadPart < Fcb->Header.FileSize.QuadPart) {
-                        if (!INODE_HAS_EXTENT(Fcb->Inode)) {
-                        #if EXT2_PRE_ALLOCATION_SUPPORT
+
+                        LARGE_INTEGER ZeroEnd = Fcb->Header.AllocationSize;
+                        BOOLEAN       Zeroed;
+
+                        /* the new blocks of extents are marked as unwritten, but
+                           not the block with the old end of the file */
+                    #if EXT2_PRE_ALLOCATION_SUPPORT
+                        if (INODE_HAS_EXTENT(Fcb->Inode))
+                    #endif
+                        {
+                            ZeroEnd.QuadPart = CEILING_ALIGNED(ULONGLONG,
+                                (ULONGLONG)Fcb->Header.ValidDataLength.QuadPart,
+                                (ULONGLONG)BLOCK_SIZE);
+                        }
+
+                        if (ZeroEnd.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
                             __try {
-                                CcZeroData( FileObject,
-                                           &Fcb->Header.ValidDataLength,
-                                           &Fcb->Header.AllocationSize,
-                                           TRUE);
+                                /* without a cache map CcZeroData can only write
+                                   whole sectors */
+                                if (FileObject->PrivateCacheMap == NULL) {
+                                    CcInitializeCacheMap(
+                                        FileObject,
+                                        (PCC_FILE_SIZES)(&Fcb->Header.AllocationSize),
+                                        FALSE,
+                                        &Ext2Global->CacheManagerCallbacks,
+                                        Fcb );
+                                }
+                                Ext2ZeroCache( FileObject,
+                                               &Fcb->Header.ValidDataLength,
+                                               &ZeroEnd,
+                                               TRUE,
+                                               &Zeroed);
                             } __except (EXCEPTION_EXECUTE_HANDLER) {
                                 DbgBreak();
                             }
-                        #endif
                         }
                     }
                 }
@@ -317,12 +343,20 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (!IsDirectory(Fcb)) {
 
+            IO_STATUS_BLOCK FlushIoStatus = {0};
+
             if ( IsFlagOn(FileObject->Flags, FO_CACHE_SUPPORTED) &&
                     (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) &&
                     (Fcb->SectionObject.DataSectionObject != NULL)) {
 
-                if (!IsVcbReadOnly(Vcb)) {
-                    CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                /* The lazy writer writes the data later, as it does for the
+                   file systems of Windows, unless the device can be unplugged
+                   or the cache is about to be purged. */
+                if (!IsVcbReadOnly(Vcb) &&
+                    (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) ||
+                     IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) ||
+                     Fcb->NonCachedOpenCount > 0)) {
+                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                 }
 
@@ -348,7 +382,13 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 /* the file is still opened by others, but the device could be
                    removed before the last handle is closed */
-                CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
+            }
+
+            /* closing a file can't return an error to the program */
+            if (!NT_SUCCESS(FlushIoStatus.Status) &&
+                !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
+                Ext2ReportLostWrite(Vcb, Fcb, FlushIoStatus.Status);
             }
 
             CcUninitializeCacheMap(FileObject, NULL, NULL);
@@ -436,6 +476,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             if (!NT_SUCCESS(FlushStatus)) {
                 DEBUG(DL_ERR, ( "Ext2Cleanup: failed to flush metadata: %xh\n",
                                 FlushStatus));
+                Ext2ReportLostWrite(Vcb, NULL, FlushStatus);
             }
         }
 

@@ -108,6 +108,30 @@ Ext2ExceptionFilter (
 }
 
 
+/*
+ *  Ext2VerifyAndRetry
+ *
+ *    A noncached request of a program failed with Status. If it's because the
+ *    device was reset, raise an exception: Ext2ExceptionHandler has the volume
+ *    verified and does the request again, as for the other requests.
+ */
+
+VOID
+Ext2VerifyAndRetry (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN NTSTATUS          Status
+)
+{
+    if (Status == STATUS_VERIFY_REQUIRED && IrpContext->Irp &&
+        !IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO) &&
+        IrpContext->IsTopLevel && Ext2CanIWait()) {
+
+        IoSetHardErrorOrVerifyDevice(IrpContext->Irp, Vcb->Vpb->RealDevice);
+        Ext2NormalizeAndRaiseStatus(IrpContext, Status);
+    }
+}
+
 NTSTATUS
 Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -233,12 +257,17 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
 
                         if (Irp) {
 
+                            /* nothing would catch an exception raised here */
                             if (!NT_SUCCESS(Status)) {
-                                IoSetHardErrorOrVerifyDevice(Irp, RealDevice);
-                                ASSERT (STATUS_VERIFY_REQUIRED != Status);
-                                Ext2NormalizeAndRaiseStatus(IrpContext, Status);
+                                Status = FsRtlNormalizeNtstatus(Status,
+                                                                STATUS_UNEXPECTED_IO_ERROR);
+                                Ext2CompleteIrpContext(IrpContext, Status);
+                                Irp = NULL;
+                                goto errorout;
                             }
 
+                            /* otherwise the request would never be completed */
+                            IrpContext->ExceptionInProgress = FALSE;
                             Status = Ext2QueueRequest(IrpContext);
                         }
 

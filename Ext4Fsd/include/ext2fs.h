@@ -263,6 +263,11 @@ Ext2ClearFlag(PULONG Flags, ULONG FlagBit)
 #define IsSpecialFile(Fcb)  IsMcbSpecialFile((Fcb)->Mcb)
 #define IsSymLink(Fcb)      IsMcbSymLink((Fcb)->Mcb)
 #define IsInodeSymLink(I)   S_ISLNK((I)->i_mode)
+
+/* names and data of these inodes can't be used without the key (fscrypt) */
+#define IsInodeEncrypted(Vcb, Inode)                                        \
+    (IsFlagOn((Inode)->i_flags, EXT4_ENCRYPT_FL) &&                         \
+     EXT3_HAS_INCOMPAT_FEATURE(&(Vcb)->sb, EXT4_FEATURE_INCOMPAT_ENCRYPT))
 #define IsRoot(Fcb)         IsMcbRoot((Fcb)->Mcb)
 
 //
@@ -436,7 +441,9 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = ':BCC',
     EXT2ICX  = ':XCI',
     EXT2FSD  = ':DSF',
-    EXT2MCB  = ':BCM'
+    EXT2MCB  = ':BCM',
+    EXT2LUK  = ':KUL',
+    EXT2LVD  = ':DVL'
 #else
     EXT2FGD  = 0xE2FD0001,
     EXT2VCB  = 0xE2FD0002,
@@ -444,7 +451,9 @@ typedef enum _EXT2_IDENTIFIER_TYPE {
     EXT2CCB  = 0xE2FD0004,
     EXT2ICX  = 0xE2FD0005,
     EXT2FSD  = 0xE2FD0006,
-    EXT2MCB  = 0xE2FD0007
+    EXT2MCB  = 0xE2FD0007,
+    EXT2LUK  = 0xE2FD0008,
+    EXT2LVD  = 0xE2FD0009
 #endif
 } EXT2_IDENTIFIER_TYPE;
 
@@ -462,6 +471,8 @@ typedef struct _EXT2_IDENTIFIER {
 #define NodeType(Ptr) (*((EXT2_IDENTIFIER_TYPE *)(Ptr)))
 
 typedef struct _EXT2_MCB  EXT2_MCB, *PEXT2_MCB;
+typedef struct _EXT2_CRYPT_INFO EXT2_CRYPT_INFO, *PEXT2_CRYPT_INFO;
+typedef struct _EXT2_LUKS_DEVICE EXT2_LUKS_DEVICE, *PEXT2_LUKS_DEVICE;
 
 
 typedef PVOID   PBCB;
@@ -669,6 +680,10 @@ typedef struct _EXT2_JOURNAL {
     LONG                        DataWrites;
     KEVENT                      DataWritten;
 
+    // The disk refused a write or a flush: what it had accepted before could
+    // be lost, so nothing can be committed until the volume is mounted again
+    LONG                        WriteFailed;
+
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
 
@@ -701,6 +716,33 @@ typedef struct _EXT2_JOURNAL {
     ULONG                       BufferBlocks;
 
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
+
+//
+// EXT2_TRIM
+//
+// Requests to trim blocks, see ext3\trim.c
+//
+
+typedef struct _EXT2_TRIM {
+
+    // Free blocks to be trimmed, that can be allocated until then, and the
+    // requests in progress. Both are protected by Vcb->MetaBlock.
+    LARGE_MCB                   Pending;
+    LIST_ENTRY                  Requests;
+    ULONGLONG                   Blocks;         /* sum of the requests */
+
+    // Ext2TrimWorker will handle what is added to Pending
+    BOOLEAN                     Queued;
+    PIO_WORKITEM                WorkItem;
+    LONG                        Workers;
+
+    // No request can begin if this isn't 0
+    LONG                        Suspended;
+
+    // Set at the end of a request
+    KEVENT                      Done;
+
+} EXT2_TRIM, *PEXT2_TRIM;
 
 //
 // EXT2_VCB Volume Control Block
@@ -819,6 +861,9 @@ typedef struct _EXT2_VCB {
     // Metadata was modified since the last Ext2FlushVcb
     LONG                        MetadataDirty;
 
+    // s_mtime as it was on the disk when the volume was mounted
+    ULONG                       PreviousMountTime;
+
     // Journal of the metadata
     EXT2_JOURNAL                Journal;
 
@@ -826,6 +871,7 @@ typedef struct _EXT2_VCB {
     // the volume is mounted, TrimFailed is set if the device refuses.
     BOOLEAN                     TrimEnabled;
     BOOLEAN                     TrimFailed;
+    EXT2_TRIM                   Trim;
 
     // Streaming File Object
     PFILE_OBJECT                Volume;
@@ -862,6 +908,14 @@ typedef struct _EXT2_VCB {
     ULONG                       max_data_blocks;
     loff_t                      max_bitmap_bytes;
     loff_t                      max_bytes;
+
+    /* keys of encrypted directories given by the user */
+    ERESOURCE                   CryptLock;
+    LIST_ENTRY                  CryptKeys;
+    ULONG                       CryptKeyCount;
+
+    /* if TargetDeviceObject is the one of an unlocked LUKS volume */
+    PEXT2_LUKS_DEVICE           Luks;
 } EXT2_VCB, *PEXT2_VCB;
 
 //
@@ -878,9 +932,13 @@ typedef struct _EXT2_VCB {
 #define VCB_GD_LOADED           0x00000100  /* group desc loaded */
 
 #define VCB_DEFERRED_FLUSH      0x00000200  /* flush when files are closed */
+#define VCB_NEEDS_REPAIR        0x00001000  /* e2fsck should be run */
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
+#define VCB_RAID_MIRROR         0x00010000  /* one disk of a Linux RAID1 */
+#define VCB_METADATA_LOST       0x00020000  /* a lost write was reported */
+#define VCB_MARKED_IN_USE       0x00040000  /* EXT4_VALID_FS was cleared */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
 #define VCB_RO_COMPAT_READ_ONLY 0x01000000
@@ -895,6 +953,7 @@ typedef struct _EXT2_VCB {
 #define IsMounted(Vcb)     (IsFlagOn((Vcb)->Flags, VCB_MOUNTED))
 #define IsDispending(Vcb)  (IsFlagOn((Vcb)->Flags, VCB_DISMOUNT_PENDING))
 #define IsVcbReadOnly(Vcb) (IsFlagOn((Vcb)->Flags, VCB_READ_ONLY) ||    \
+                            IsFlagOn((Vcb)->Flags, VCB_RAID_MIRROR) ||    \
                             IsFlagOn((Vcb)->Flags, VCB_RO_COMPAT_READ_ONLY) ||    \
                             IsFlagOn((Vcb)->Flags, VCB_WRITE_PROTECTED))
 
@@ -905,6 +964,10 @@ typedef struct _EXT2_VCB {
 #define IsVcbJournaling(Vcb) ((Vcb)->Journal.State != EXT2_JOURNAL_NONE)
 /* Journal.Lock is held shared while blocks are freed or allocated */
 #define IsVcbUsingJournalLock(Vcb) (IsVcbJournaling(Vcb) || (Vcb)->TrimEnabled)
+/* Some free blocks can't be allocated, see Ext2JournalHideFreed */
+#define IsVcbHidingBlocks(Vcb) \
+    (((Vcb)->Journal.FreedBlocks && IsVcbJournaling(Vcb)) || \
+     !IsListEmpty(&(Vcb)->Trim.Requests))
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -965,11 +1028,13 @@ typedef struct _EXT2_FCB {
 
 #define FCB_FROM_POOL               0x00000001
 #define FCB_PAGE_FILE               0x00000002
+#define FCB_MAPPED_TO_WRITE         0x00000010  /* by a program, now or before */
 #define FCB_FILE_MODIFIED           0x00000020
 
 #define FCB_ALLOC_IN_CREATE         0x00000080
 #define FCB_ALLOC_IN_WRITE          0x00000100
 #define FCB_ALLOC_IN_SETINFO        0x00000200
+#define FCB_LOST_WRITE              0x00000400  /* a lost write was reported */
 
 #define FCB_DELETE_PENDING          0x80000000
 
@@ -1036,6 +1101,9 @@ struct _EXT2_MCB {
 
     struct inode                    Inode;
     struct dentry                  *de;
+
+    // Key of an encrypted inode
+    PEXT2_CRYPT_INFO                Crypt;
 };
 
 //
@@ -1141,6 +1209,7 @@ typedef struct _EXT2_CCB {
 #define CCB_LAST_WRITE_UPDATED      0x00000004
 #define CCB_OPEN_REPARSE_POINT      0x00000008
 #define CCB_DELETE_ON_CLOSE         0x00000010
+#define CCB_MANAGE_VOLUME           0x00000020  /* opened by an administrator */
 
 #define CCB_ALLOW_EXTENDED_DASD_IO  0x80000000
 
@@ -1293,6 +1362,7 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
     NTSTATUS                efc_status;
     FILE_INFORMATION_CLASS  efc_fi;
     BOOLEAN                 efc_single;
+    PUCHAR                  efc_name;       /* for a decrypted name */
 } EXT2_FILLDIR_CONTEXT, *PEXT2_FILLDIR_CONTEXT;
 
 //
@@ -1302,6 +1372,16 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
 
 int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
+
+//
+// bitlocker.c
+//
+
+BOOLEAN
+Ext2IsBitLockerUnsafe(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2IsBitLockerFile(PEXT2_MCB Mcb, BOOLEAN Folder);
 
 //
 // Block.c
@@ -1325,6 +1405,15 @@ Ext2LockUserBuffer (
 PVOID
 Ext2GetUserBuffer (IN PIRP Irp);
 
+
+NTSTATUS
+Ext2CheckMedia (
+    IN PDEVICE_OBJECT   TargetDevice,
+    OUT PULONG          ChangeCount
+);
+
+BOOLEAN
+Ext2IsSameMedia (IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2ReadWriteBlocks(
@@ -1780,6 +1869,12 @@ Ext2ExceptionFilter (
     IN PEXCEPTION_POINTERS ExceptionPointer
 );
 
+VOID
+Ext2VerifyAndRetry (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN NTSTATUS          Status );
+
 NTSTATUS
 Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext);
 
@@ -1924,6 +2019,21 @@ Ext2SaveSuper(
     IN PEXT2_VCB            Vcb
 );
 
+VOID
+Ext2LogDamage(
+    IN PEXT2_VCB            Vcb
+);
+
+VOID
+Ext2SendMediaEvents(
+    IN PDEVICE_OBJECT       Device
+);
+
+VOID
+Ext2ReportDamage(
+    IN PEXT2_VCB            Vcb
+);
+
 BOOLEAN
 Ext2RefreshSuper(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1950,6 +2060,9 @@ Ext2DropBH(IN PEXT2_VCB Vcb);
 
 VOID
 Ext2WaitForLazyWriter(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2MarkInUse(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2FlushVcb(IN PEXT2_VCB Vcb);
@@ -2356,6 +2469,13 @@ Ext2PreAcquireForCreateSection(
 NTSTATUS
 Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext);
 
+ULONG
+Ext2GetLinkCount(
+    IN PEXT2_FCB        Fcb,
+    IN PEXT2_CCB        Ccb,
+    IN struct inode    *Inode
+);
+
 NTSTATUS
 Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext);
 
@@ -2429,6 +2549,13 @@ Ext2DeleteFile(
 //
 // Flush.c
 //
+
+VOID
+Ext2ReportLostWrite (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN NTSTATUS             Status
+);
 
 NTSTATUS
 Ext2FlushFiles(
@@ -2559,12 +2686,6 @@ ULONG Ext2StudyMode(VOID);
 
 NTSTATUS
 Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext);
-
-NTSTATUS
-Ext2CheckMedia (
-    IN PDEVICE_OBJECT   TargetDevice,
-    OUT PULONG          ChangeCount
-);
 
 BOOLEAN
 Ext2IsMediaWriteProtected (
@@ -3230,6 +3351,9 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext);
 VOID
 Ext2JournalEndRequest(IN PEXT2_VCB Vcb);
 
+BOOLEAN
+Ext2JournalWaitForData(IN PEXT2_VCB Vcb);
+
 VOID
 Ext2JournalDataStart(IN PEXT2_VCB Vcb);
 
@@ -3289,8 +3413,190 @@ Ext2TrimForget(
 VOID
 Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
 
+VOID
+Ext2TrimInitialize(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimDestroy(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimHideRequests(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        First,
+    IN PRTL_BITMAP  Bitmap
+);
+
+VOID
+Ext2TrimWaitRequest(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimSuspend(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimResume(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimFinish(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimLocked(IN PEXT2_VCB Vcb);
+
 NTSTATUS
 Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// crypt.c
+//
+
+VOID
+Ext2CryptInitVcb(PEXT2_VCB Vcb);
+
+VOID
+Ext2CryptDestroyVcb(PEXT2_VCB Vcb);
+
+ULONG
+Ext2CryptForgetKeys(PEXT2_VCB Vcb, PUCHAR Identifier);
+
+VOID
+Ext2CryptFreeInfo(PEXT2_CRYPT_INFO Info);
+
+NTSTATUS
+Ext2CryptPrepare(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb
+);
+
+BOOLEAN
+Ext2CryptDecryptName(PEXT2_MCB Mcb, const char *Name, ULONG Size, PUCHAR Out, PULONG OutSize);
+
+BOOLEAN
+Ext2CryptMatchName(PEXT2_MCB Mcb, const char *Name, ULONG Size,
+                   struct ext3_dir_entry_2 *de, const char *Limit);
+
+NTSTATUS
+Ext2CryptReadLink(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    OUT POEM_STRING         Target
+);
+
+NTSTATUS
+Ext2CryptReadFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptWriteFile(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONGLONG            Offset,
+    IN PUCHAR               Buffer OPTIONAL,
+    IN ULONG                Size
+);
+
+NTSTATUS
+Ext2CryptCheckDirectory(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir
+);
+
+NTSTATUS
+Ext2CryptCheckMove(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN PEXT2_MCB            Mcb
+);
+
+NTSTATUS
+Ext2CryptNewInode(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Dir,
+    IN OUT struct inode    *Inode
+);
+
+NTSTATUS
+Ext2CryptEncryptEntry(PEXT2_MCB Dir, struct dentry *de);
+
+NTSTATUS
+Ext2CryptEncryptLink(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN PCHAR        Target,
+    IN ULONG        Length,
+    OUT PCHAR      *Data,
+    OUT PULONG      Size
+);
+
+NTSTATUS
+Ext2CryptControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// luks.c
+//
+
+VOID
+Ext2LuksInitialize(VOID);
+
+VOID
+Ext2LuksUnload(VOID);
+
+BOOLEAN
+Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+
+PEXT2_LUKS_DEVICE
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice);
+
+VOID
+Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksForget(PEXT2_LUKS_DEVICE Luks);
+
+VOID
+Ext2LuksDereference(PEXT2_LUKS_DEVICE Luks);
+
+NTSTATUS
+Ext2LuksControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+//
+// move.c
+//
+
+NTSTATUS
+Ext2GetVolumeBitmap(IN PEXT2_IRP_CONTEXT IrpContext);
+
+NTSTATUS
+Ext2MoveFile(IN PEXT2_IRP_CONTEXT IrpContext);
+
+NTSTATUS
+Ext2QueryBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PULONG              Buffer,
+    OUT PULONG              Length
+);
+
+NTSTATUS
+Ext2ReserveBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Block,
+    IN ULONG                Number
+);
 
 //
 // ext3\recover.c
@@ -3371,6 +3677,20 @@ Ext2StartFloppyFlushDpc (
     PEXT2_VCB   Vcb,
     PEXT2_FCB   Fcb,
     PFILE_OBJECT FileObject );
+
+NTSTATUS
+Ext2ZeroCache (
+    IN PFILE_OBJECT FileObject,
+    IN PLARGE_INTEGER Start,
+    IN PLARGE_INTEGER End,
+    IN BOOLEAN Wait,
+    OUT PBOOLEAN Done );
+
+VOID
+Ext2FlushMappedData (
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          Offset
+);
 
 BOOLEAN
 Ext2ZeroData (

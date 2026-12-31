@@ -12,4 +12,5 @@ USE_MSVCRT=1
 
 SOURCES=Ext2Pipe.cpp   Ext2Srv.cpp  \
         Mount.cpp      AutoMount.cpp \
+        RepairAlert.cpp \
         Ext2Srv.rc

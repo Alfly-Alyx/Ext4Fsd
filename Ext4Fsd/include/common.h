@@ -34,6 +34,17 @@ typedef struct _EXT2_TRIM_OUTPUT {
     LONGLONG    TrimmedClusters;
 } EXT2_TRIM_OUTPUT, *PEXT2_TRIM_OUTPUT;
 
+/* volumes encrypted by Linux (LUKS), with EXT2_LUKS in and out */
+#define IOCTL_APP_LUKS \
+CTL_CODE(FILE_DEVICE_UNKNOWN, 2003, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+/* key of encrypted directories (fscrypt), with EXT2_ENCRYPTION_KEY in and out.
+   Sent to the root directory of the volume, or to an encrypted directory, which then
+   must be of this key: STATUS_WRONG_PASSWORD if it isn't. "\\.\X:" needs to be opened
+   for reading, or Windows doesn't send it to the file system */
+#define FSCTL_EXT2_ENCRYPTION_KEY \
+CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2100, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 
 /* performance / memory allocaiton statistics */
 #define PS_IRP_CONTEXT  0x00
@@ -279,6 +290,106 @@ typedef struct _EXT2_MOUNT_POINT {
 
 #define APP_CMD_ADD_DOS_SYMLINK    0x00000001
 #define APP_CMD_DEL_DOS_SYMLINK    0x00000002
+
+/*
+ * Let the shell look at a damaged volume again, so that it asks for the repair.
+ * Used by Ext2Srv when a user logs on. Does nothing if the volume isn't damaged.
+ * The caller must be an administrator.
+ */
+#define FSCTL_EXT2_ALERT_DAMAGE \
+CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 3010, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+
+/* encrypted directories */
+#define EXT2_ENCRYPTION_KEY_MAGIC   'EKEY'
+#define EXT2_ENCRYPTION_KEY_ADD     0x00000001
+#define EXT2_ENCRYPTION_KEY_REMOVE  0x00000002  /* all of them if Identifier is 0 */
+#define EXT2_ENCRYPTION_KEY_QUERY   0x00000003  /* is the key named by Identifier there?
+                                                   KeySize is its size: 8 (policy of
+                                                   version 1) or 16, or 0 to only get
+                                                   the number of keys */
+
+typedef struct _EXT2_ENCRYPTION_KEY {
+    ULONG                   Magic;
+    ULONG                   Command;
+    ULONG                   KeySize;        /* 32 to 64 */
+    UCHAR                   Key[64];        /* never returned */
+    UCHAR                   Identifier[16]; /* returned by ADD */
+    ULONG                   Busy;           /* returned by REMOVE: still open,
+                                               by QUERY: number of keys */
+} EXT2_ENCRYPTION_KEY, *PEXT2_ENCRYPTION_KEY;
+
+
+/* LUKS volumes: the caller reads the header, asks for the passphrase and finds the key
+   of the volume, always in AES-XTS */
+#define EXT2_LUKS_MAGIC             'LUKS'
+#define EXT2_LUKS_QUERY             0x00000001  /* State and Size of the volume */
+#define EXT2_LUKS_READ              0x00000002  /* the header, from Offset, is returned
+                                                   after the structure */
+#define EXT2_LUKS_UNLOCK            0x00000003  /* only kept if Content is ext: State
+                                                   tells if it is unlocked */
+#define EXT2_LUKS_LOCK              0x00000004  /* ERROR_SHARING_VIOLATION if files are
+                                                   open */
+
+#define EXT2_LUKS_UNLOCK_LVM        0x00000005  /* if Content is LVM: Count EXT2_LUKS_LV then
+                                                   Segments EXT2_LUKS_SEGMENT follow. The
+                                                   ones with ext become volumes of Windows,
+                                                   Count is returned: how many */
+#define EXT2_LUKS_OWNER             0x00000006  /* Volume, N of \Device\Ext2LuksVolumeN, is
+                                                   returned as for the other commands */
+
+#define EXT2_LUKS_FORCE             0x00000001  /* Flags: lock even if files are open */
+#define EXT2_LUKS_READ_ONLY         0x00000002  /* unlock, also for a logical volume */
+#define EXT2_LUKS_DISCARD           0x00000004  /* unlock: the header allows TRIM */
+
+#define EXT2_LUKS_NONE              0           /* State: not a LUKS volume */
+#define EXT2_LUKS_LOCKED            1
+#define EXT2_LUKS_UNLOCKED          2
+
+#define EXT2_LUKS_CONTENT_UNKNOWN   0
+#define EXT2_LUKS_CONTENT_EXT       1
+#define EXT2_LUKS_CONTENT_XFS       2
+#define EXT2_LUKS_CONTENT_REISERFS  3
+#define EXT2_LUKS_CONTENT_BTRFS     4
+#define EXT2_LUKS_CONTENT_NTFS      5
+#define EXT2_LUKS_CONTENT_LVM       6
+
+typedef struct _EXT2_LUKS {
+    ULONG                   Magic;
+    ULONG                   Command;
+    ULONG                   Volume;         /* N of \Device\HarddiskVolumeN */
+    ULONG                   Flags;
+    ULONG                   State;          /* returned */
+    ULONG                   Content;        /* returned by UNLOCK */
+    ULONGLONG               Offset;         /* READ: in the volume, UNLOCK: of the data */
+    ULONGLONG               Size;           /* UNLOCK: of the data, 0 to the end of the
+                                               volume. Returned by QUERY */
+    ULONGLONG               Tweak;          /* number of the first sector for XTS, in
+                                               units of 512 bytes */
+    ULONG                   SectorSize;     /* of the encryption, 512 to 4096 */
+    ULONG                   KeySize;        /* 32 or 64 */
+    UCHAR                   Key[64];        /* never returned */
+    ULONG                   Count;
+    ULONG                   Segments;
+} EXT2_LUKS, *PEXT2_LUKS;
+
+#define EXT2_LUKS_MAX_LV            64
+#define EXT2_LUKS_MAX_SEGMENTS      1024
+
+/* a logical volume (LVM) of the decrypted data, and where its data is there */
+typedef struct _EXT2_LUKS_LV {
+    CHAR                    Id[32];         /* made by Linux, always the same */
+    ULONGLONG               Size;           /* the one of its segments */
+    ULONG                   First;          /* segments, in their order */
+    ULONG                   Count;
+    ULONG                   Flags;          /* EXT2_LUKS_READ_ONLY */
+    ULONG                   Reserved;
+} EXT2_LUKS_LV, *PEXT2_LUKS_LV;
+
+typedef struct _EXT2_LUKS_SEGMENT {
+    ULONGLONG               Offset;
+    ULONGLONG               Size;
+} EXT2_LUKS_SEGMENT, *PEXT2_LUKS_SEGMENT;
 
 
 #endif /* _EXT2_COMMON_INCLUDE_ */

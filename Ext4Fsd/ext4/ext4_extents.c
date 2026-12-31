@@ -401,6 +401,7 @@ static int __ext4_ext_check(const char *function, unsigned int line,
 
 corrupted:
 	ext_debug("corrupted! %s\n", error_msg);
+	Ext2ReportDamage((PEXT2_VCB)inode->i_sb->s_priv);
 	return -EIO;
 }
 
@@ -1914,6 +1915,7 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 	unsigned a, b, block, num;
 	unsigned long ex_ee_block;
 	unsigned short ex_ee_len;
+	int unwritten;
 	struct ext4_extent *ex;
 
 	/* the header must be checked already in ext4_ext_remove_space() */
@@ -1931,6 +1933,7 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 	while (ex >= EXT_FIRST_EXTENT(eh) &&
 			ex_ee_block + ex_ee_len > start) {
 		path[depth].p_ext = ex;
+		unwritten = ext4_ext_is_unwritten(ex);
 
 		a = ex_ee_block > start ? ex_ee_block : start;
 		b = (unsigned long long)ex_ee_block + ex_ee_len - 1 < 
@@ -1989,6 +1992,9 @@ ext4_ext_rm_leaf(void *icb, handle_t *handle, struct inode *inode,
 
 		ex->ee_block = cpu_to_le32(block);
 		ex->ee_len = cpu_to_le16(num);
+		/* otherwise the old data of the disk would be valid */
+		if (unwritten && num)
+			ext4_ext_mark_unwritten(ex);
 
 		err = ext4_ext_dirty(icb, handle, inode, path + depth);
 		if (err)
@@ -2314,6 +2320,7 @@ static int ext4_ext_convert_to_initialized (
 {
 	int depth = ext_depth(inode), err;
 	struct ext4_extent *ex = (*ppath)[depth].p_ext;
+	struct ext4_ext_path *path;
 
 	assert (le32_to_cpu(ex->ee_block) <= split);
 
@@ -2329,14 +2336,40 @@ static int ext4_ext_convert_to_initialized (
 		/* split and initialize left part */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
 								   EXT4_EXT_MARK_UNWRIT2, flags);
+		if (0 == err) {
+			/* merge it with the previous extent, otherwise a file written
+			   from the start to the end gets one extent for each write */
+			path = ext4_find_extent(inode, split, ppath, 0);
+			if (IS_ERR(path)) {
+				*ppath = NULL;
+				return PTR_ERR(path);
+			}
+			*ppath = path;
+			depth = ext_depth(inode);
+			err = ext4_ext_get_access(icb, handle, inode, path + depth);
+			if (0 == err) {
+				ext4_ext_try_to_merge(icb, handle, inode, path,
+									  path[depth].p_ext);
+				err = ext4_ext_dirty(icb, handle, inode,
+									 path + path->p_depth);
+			}
+		}
 
 	} else {
 
-		/* split 1 extent to 3 and initialize the 2nd */
+		/* split 1 extent to 3 and initialize the 2nd. The first two parts
+		   must not be merged again, and the path leads to the last one. */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
 								   EXT4_EXT_MARK_UNWRIT1 |
-								   EXT4_EXT_MARK_UNWRIT2, flags);
+								   EXT4_EXT_MARK_UNWRIT2,
+								   flags | EXT4_GET_BLOCKS_PRE_IO);
 		if (0 == err) {
+			path = ext4_find_extent(inode, split, ppath, 0);
+			if (IS_ERR(path)) {
+				*ppath = NULL;
+				return PTR_ERR(path);
+			}
+			*ppath = path;
 			err = ext4_split_extent_at(icb, handle, inode, ppath, split,
 									   EXT4_EXT_MARK_UNWRIT1, flags);
 		}
@@ -2386,7 +2419,11 @@ int ext4_ext_get_blocks(void *icb, handle_t *handle, struct inode *inode, ext4_f
 			allocated = ee_len + ee_block - iblock;
 
 			if (ext4_ext_is_unwritten(ex)) {
-				if (create) {
+				if (create && !(flags & EXT4_GET_BLOCKS_PRE_IO)) {
+					/* the other blocks aren't written now, and still have
+					   old data of the disk */
+					if (allocated > max_blocks)
+						allocated = max_blocks;
 					newblock = iblock - ee_block + ee_start;
 					err = ext4_ext_convert_to_initialized (
 							icb, handle,
@@ -2448,7 +2485,7 @@ int ext4_ext_get_blocks(void *icb, handle_t *handle, struct inode *inode, ext4_f
 	if (err) {
 		/* free data blocks we just allocated */
 		ext4_free_blocks(icb, handle, inode, NULL, ext4_ext_pblock(&newex),
-				le16_to_cpu(newex.ee_len), get_default_free_blocks_flags(inode));
+				ext4_ext_get_actual_len(&newex), get_default_free_blocks_flags(inode));
 		goto out2;
 	}
 	
@@ -2489,6 +2526,246 @@ int ext4_ext_truncate(void *icb, struct inode *inode, unsigned long start)
 		ret = ext4_mark_inode_dirty(icb, NULL, inode);
 
 	return ret;
+}
+
+/*
+ * Functions to move a file to other blocks. The tree is not modified: it's
+ * loaded, and a new one is written to other blocks. The caller then replaces
+ * the root in the inode, so the old tree is valid until that moment.
+ */
+
+#define EXT4_EXT_LIST_MAGIC 'LE4E'
+
+void ext4_ext_list_free(struct ext4_ext_list *list)
+{
+	if (list->extents)
+		Ext2FreePool(list->extents, EXT4_EXT_LIST_MAGIC);
+	if (list->blocks)
+		Ext2FreePool(list->blocks, EXT4_EXT_LIST_MAGIC);
+	memset(list, 0, sizeof(*list));
+}
+
+/* make place for one more item of the given size */
+static int ext4_ext_list_grow(void **items, unsigned int count,
+		unsigned int *max, unsigned int size)
+{
+	unsigned int num = *max ? *max * 2 : 64;
+	void *p;
+
+	if (count < *max)
+		return 0;
+	if (num > 0x7fffffff / size)
+		return -ENOMEM;
+
+	p = Ext2AllocatePool(PagedPool, (SIZE_T)num * size, EXT4_EXT_LIST_MAGIC);
+	if (!p)
+		return -ENOMEM;
+	if (*items) {
+		memcpy(p, *items, (SIZE_T)count * size);
+		Ext2FreePool(*items, EXT4_EXT_LIST_MAGIC);
+	}
+	*items = p;
+	*max = num;
+	return 0;
+}
+
+/* add an extent at the end, merged with the last one if possible */
+int ext4_ext_list_add(struct ext4_ext_list *list, struct ext4_extent *ex)
+{
+	struct ext4_extent *last;
+	unsigned int len = ext4_ext_get_actual_len(ex), last_len;
+	int unwritten = ext4_ext_is_unwritten(ex);
+	int err;
+
+	if (list->count) {
+		last = &list->extents[list->count - 1];
+		last_len = ext4_ext_get_actual_len(last);
+		if (le32_to_cpu(ex->ee_block) < le32_to_cpu(last->ee_block) + last_len)
+			return -EIO;
+		if (unwritten == ext4_ext_is_unwritten(last) &&
+		    le32_to_cpu(last->ee_block) + last_len == le32_to_cpu(ex->ee_block) &&
+		    ext4_ext_pblock(last) + last_len == ext4_ext_pblock(ex) &&
+		    last_len + len <= (unwritten ? EXT_UNWRITTEN_MAX_LEN : EXT_INIT_MAX_LEN)) {
+			last->ee_len = cpu_to_le16(last_len + len);
+			if (unwritten)
+				ext4_ext_mark_unwritten(last);
+			return 0;
+		}
+	}
+
+	err = ext4_ext_list_grow((void **)&list->extents, list->count,
+			&list->max, sizeof(struct ext4_extent));
+	if (!err)
+		list->extents[list->count++] = *ex;
+	return err;
+}
+
+static int ext4_ext_list_add_block(struct ext4_ext_list *list, __u32 block)
+{
+	int err = ext4_ext_list_grow((void **)&list->blocks, list->num_blocks,
+			&list->max_blocks, sizeof(__u32));
+	if (!err)
+		list->blocks[list->num_blocks++] = block;
+	return err;
+}
+
+static int ext4_ext_list_load_node(struct inode *inode,
+		struct ext4_extent_header *eh, int depth,
+		struct ext4_ext_list *list)
+{
+	struct buffer_head *bh;
+	ext4_fsblk_t pblk;
+	int i, err = 0;
+
+	for (i = 0; i < le16_to_cpu(eh->eh_entries) && !err; i++) {
+
+		if (depth == 0) {
+			err = ext4_ext_list_add(list, EXT_FIRST_EXTENT(eh) + i);
+			continue;
+		}
+
+		pblk = ext4_idx_pblock(EXT_FIRST_INDEX(eh) + i);
+		if (pblk == 0 || pblk >= ext3_blocks_count(EXT4_SB(inode->i_sb)->s_es))
+			return -EIO;
+		err = ext4_ext_list_add_block(list, (__u32)pblk);
+		if (err)
+			break;
+
+		bh = read_extent_tree_block(inode, pblk, depth - 1, 0);
+		if (IS_ERR(bh))
+			return PTR_ERR(bh);
+		if (le16_to_cpu(ext_block_hdr(bh)->eh_max) > ext4_ext_space_block(inode, 1) ||
+		    !ext4_extent_block_csum_verify(inode, ext_block_hdr(bh)))
+			err = -EIO;
+		else
+			err = ext4_ext_list_load_node(inode, ext_block_hdr(bh),
+					depth - 1, list);
+		extents_brelse(bh);
+	}
+
+	return err;
+}
+
+/* get all the extents of a file, and the blocks of its tree */
+int ext4_ext_list_load(struct inode *inode, struct ext4_ext_list *list)
+{
+	struct ext4_extent_header *eh = ext_inode_hdr(inode);
+	int err;
+
+	memset(list, 0, sizeof(*list));
+
+	if (ext_depth(inode) > 5 || ext4_ext_check_inode(inode) ||
+	    le16_to_cpu(eh->eh_max) > ext4_ext_space_root(inode, 1))
+		return -EIO;
+
+	err = ext4_ext_list_load_node(inode, eh, ext_depth(inode), list);
+	if (err)
+		ext4_ext_list_free(list);
+	return err;
+}
+
+/*
+ * Write a tree with these extents to newly allocated blocks, and give its root.
+ * The block numbers are stored in the list. If it fails, nothing is allocated.
+ */
+int ext4_ext_list_store(void *icb, struct inode *inode,
+		struct ext4_ext_list *list, __u32 hint, __u32 *root)
+{
+	PEXT2_VCB vcb = inode->i_sb->s_priv;
+	struct ext4_extent_header *eh;
+	struct ext4_extent *cur = list->extents, *next;
+	struct ext4_extent_idx idx;
+	struct buffer_head *bh;
+	unsigned int count = list->count, num, i, n;
+	int space = ext4_ext_space_block(inode, 0);
+	int depth = 0, err = 0;
+	ULONG block, one;
+	NTSTATUS status;
+
+	list->num_blocks = 0;
+
+	/* extents and indexes have the same size, and both start with the
+	   logical block */
+	while (count > (unsigned int)ext4_ext_space_root(inode, 0)) {
+
+		num = (count + space - 1) / space;
+		next = Ext2AllocatePool(PagedPool, (SIZE_T)num * sizeof(*next),
+				EXT4_EXT_LIST_MAGIC);
+		if (!next) {
+			err = -ENOMEM;
+			break;
+		}
+
+		for (i = 0; i < num; i++) {
+
+			one = 1;
+			if (hint >= ext3_blocks_count(EXT4_SB(inode->i_sb)->s_es))
+				hint = 0;
+			status = Ext2NewBlock((PEXT2_IRP_CONTEXT)icb, vcb, 0, hint,
+					&block, &one);
+			if (!NT_SUCCESS(status)) {
+				err = Ext2LinuxError(status);
+				break;
+			}
+			hint = block + 1;
+			err = ext4_ext_list_add_block(list, block);
+			if (err) {
+				Ext2FreeBlock((PEXT2_IRP_CONTEXT)icb, vcb, block, 1);
+				break;
+			}
+
+			bh = extents_bwrite(inode->i_sb, block);
+			if (!bh) {
+				err = -ENOMEM;
+				break;
+			}
+			n = min((unsigned int)space, count - i * space);
+			memset(bh->b_data, 0, inode->i_sb->s_blocksize);
+			eh = ext_block_hdr(bh);
+			eh->eh_magic = cpu_to_le16(EXT4_EXT_MAGIC);
+			eh->eh_entries = cpu_to_le16(n);
+			eh->eh_max = cpu_to_le16(space);
+			eh->eh_depth = cpu_to_le16(depth);
+			memcpy(EXT_FIRST_EXTENT(eh), cur + i * space, n * sizeof(*cur));
+			ext4_extent_block_csum_set(inode, eh);
+			set_buffer_uptodate(bh);
+			extents_mark_buffer_dirty(bh);
+			extents_brelse(bh);
+
+			memset(&idx, 0, sizeof(idx));
+			idx.ei_block = cur[i * space].ee_block;
+			ext4_idx_store_pblock(&idx, block);
+			memcpy(&next[i], &idx, sizeof(idx));
+		}
+
+		if (cur != list->extents)
+			Ext2FreePool(cur, EXT4_EXT_LIST_MAGIC);
+		cur = next;
+		count = num;
+		depth++;
+		if (err)
+			break;
+	}
+
+	if (!err) {
+		memcpy(root, inode->i_block, sizeof(inode->i_block));
+		eh = (struct ext4_extent_header *)root;
+		memset(EXT_FIRST_EXTENT(eh), 0,
+				sizeof(inode->i_block) - sizeof(*eh));
+		eh->eh_entries = cpu_to_le16(count);
+		eh->eh_max = cpu_to_le16(ext4_ext_space_root(inode, 0));
+		eh->eh_depth = cpu_to_le16(depth);
+		memcpy(EXT_FIRST_EXTENT(eh), cur, count * sizeof(*cur));
+	} else {
+		for (i = 0; i < list->num_blocks; i++)
+			Ext2FreeBlock((PEXT2_IRP_CONTEXT)icb, vcb, list->blocks[i], 1);
+		list->num_blocks = 0;
+	}
+
+	if (cur != list->extents)
+		Ext2FreePool(cur, EXT4_EXT_LIST_MAGIC);
+
+	return err;
 }
 
 #pragma warning(pop)

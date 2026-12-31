@@ -140,6 +140,12 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 Vcb->PartitionInformation.PartitionLength.QuadPart  ) {
             Irp->IoStatus.Information = 0;
             Status = STATUS_END_OF_FILE;
+
+            /* The partition is smaller than the filesystem. This must be an
+               error, or the cache would show a block that is only zeros */
+            if (PagingIo && ByteOffset.QuadPart < Vcb->Header.FileSize.QuadPart) {
+                Status = STATUS_DISK_CORRUPT_ERROR;
+            }
             __leave;
         }
 
@@ -237,6 +243,14 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             if (!NT_SUCCESS(Status)) {
                 __leave;
+            }
+
+            /* If the metadata can't be read because the volume must be verified,
+               an exception stops the request that needs it, maybe when half of
+               its changes are done. The next request verifies the volume, and
+               nothing is written to the disk before. */
+            if (PagingIo) {
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
             }
 
             BlockArray.Irp = NULL;
@@ -398,12 +412,17 @@ Ext2ReadInode (
             __leave;
         }
 
+        if (bDirectIo && IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = Ext2CryptReadFile(IrpContext, Vcb, Mcb, Offset, Buffer, Size);
+            __leave;
+        }
+
         //
         // Build the scatterred block ranges to be read
         //
 
         if (bDirectIo) {
-            RealSize = CEILING_ALIGNED(ULONG, Size, SECTOR_SIZE - 1);
+            RealSize = CEILING_ALIGNED(ULONG, Size, SECTOR_SIZE);
         } else {
             RealSize = Size;
         }
@@ -563,6 +582,12 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (IsSpecialFile(Fcb) || IsInodeSymLink(Fcb->Inode) ) {
             Status = STATUS_INVALID_DEVICE_REQUEST;
+            __leave;
+        }
+
+        /* the key was loaded when the file was opened */
+        if (IsInodeEncrypted(Vcb, Fcb->Inode) && !Fcb->Mcb->Crypt) {
+            Status = STATUS_FILE_ENCRYPTED;
             __leave;
         }
 
@@ -760,6 +785,9 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
+            /* a request done again has the status of the first try */
+            Irp->IoStatus.Status = STATUS_SUCCESS;
+
             Status = Ext2ReadInode(
                          IrpContext,
                          Vcb,
@@ -769,6 +797,8 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                          BytesRead,
                          TRUE,
                          NULL );
+
+            Ext2VerifyAndRetry(IrpContext, Vcb, Status);
 
             /* we need re-queue this request in case STATUS_CANT_WAIT
                and fail it in other failure cases  */

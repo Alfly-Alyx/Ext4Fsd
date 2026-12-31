@@ -7,6 +7,7 @@
 #include <winternl.h>
 #include <string.h>
 #include "volume.h"
+#include "bitlocker.h"
 
 #ifndef FILE_OPEN
 #define FILE_OPEN                       0x00000001
@@ -243,6 +244,7 @@ static DWORD ConvertError(int rc)
     case MKEXT_ERR_SMALL:
         return ERROR_DISK_FULL;
     case MKEXT_ERR_LARGE:
+    case MKEXT_ERR_RESERVED:
         return ERROR_NOT_SUPPORTED;
     case MKEXT_ERR_MEMORY:
         return ERROR_NOT_ENOUGH_MEMORY;
@@ -254,6 +256,7 @@ DWORD ExtFormatVolume(const EXT_FORMAT *Format)
 {
     FORMAT_CONTEXT          Fc;
     MKEXT_PARAMS            Params;
+    MKEXT_RANGE             Reserved[BITLOCKER_MAX_RANGES];
     GET_LENGTH_INFORMATION  Length;
     DISK_GEOMETRY           Geometry;
     FILETIME                Time;
@@ -314,6 +317,14 @@ DWORD ExtFormatVolume(const EXT_FORMAT *Format)
         /* filesystems hide the sectors after their own end, ignore errors */
         Control(Fc.Handle, FSCTL_ALLOW_EXTENDED_DASD_IO, NULL, 0);
 
+        rc = GetBitLockerRanges(Fc.Handle, (ULONGLONG)Length.Length.QuadPart,
+                                Geometry.BytesPerSector, Fc.Buffer, Reserved,
+                                &Params.ReservedCount);
+    }
+
+    if (rc == ERROR_SUCCESS) {
+
+        Params.Reserved = Reserved;
         Params.Version = Format->Version;
         Params.VolumeSize = (uint64_t)Length.Length.QuadPart;
         Params.SectorSize = Geometry.BytesPerSector;

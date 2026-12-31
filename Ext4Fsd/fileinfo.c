@@ -42,6 +42,25 @@ static int Ext2IterateAllEa(struct ext4_xattr_ref *xattr_ref, struct ext4_xattr_
     return EXT4_XATTR_ITERATE_CONT;
 }
 
+/* The number of names of a file, as NTFS counts them: a directory has only one
+   (Linux counts it's subdirectories as well, and programs took it for a hard
+   link), and a name which is going to be deleted isn't counted any more. */
+ULONG
+Ext2GetLinkCount(
+    IN PEXT2_FCB        Fcb,
+    IN PEXT2_CCB        Ccb,
+    IN struct inode    *Inode
+)
+{
+    ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
+
+    if (Count && IsDeletePending(Fcb, Ccb)) {
+        Count--;
+    }
+
+    return Count;
+}
+
 NTSTATUS
 Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -173,7 +192,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             FSI = (PFILE_STANDARD_INFORMATION) Buffer;
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;
@@ -343,7 +362,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 FileBasicInformation->FileAttributes = FILE_ATTRIBUTE_NORMAL;
             }
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;
@@ -512,6 +531,53 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
     return Status;
 }
 
+static NTSTATUS
+Ext2ZeroBeforeNewEnd (
+    IN PEXT2_VCB                Vcb,
+    IN PEXT2_FCB                Fcb,
+    IN PFILE_OBJECT             FileObject,
+    IN PLARGE_INTEGER           NewSize,
+    IN FILE_INFORMATION_CLASS   Class
+    )
+{
+    LARGE_INTEGER   End = *NewSize;
+    NTSTATUS        Status;
+    BOOLEAN         Zeroed;
+
+    if (Class == FileAllocationInformation) {
+        End.QuadPart = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)End.QuadPart,
+                                       (ULONGLONG)BLOCK_SIZE);
+    }
+
+    Ext2FlushMappedData(Fcb, End.QuadPart);
+
+    /* extents have a mark for the blocks that were never written */
+    if (INODE_HAS_EXTENT(Fcb->Inode) ||
+        End.QuadPart >= Fcb->Header.FileSize.QuadPart ||
+        End.QuadPart <= Fcb->Header.ValidDataLength.QuadPart ||
+        0 == (End.LowPart & (PAGE_SIZE - 1))) {
+        return STATUS_SUCCESS;
+    }
+
+    if (FileObject->PrivateCacheMap == NULL) {
+        CcInitializeCacheMap(
+            FileObject,
+            (PCC_FILE_SIZES)(&Fcb->Header.AllocationSize),
+            FALSE,
+            &Ext2Global->CacheManagerCallbacks,
+            Fcb );
+    }
+
+    Status = Ext2ZeroCache(FileObject, &Fcb->Header.ValidDataLength, &End,
+                           TRUE, &Zeroed);
+    if (NT_SUCCESS(Status) &&
+        Fcb->Header.ValidDataLength.QuadPart < End.QuadPart) {
+        Fcb->Header.ValidDataLength = End;
+    }
+
+    return Status;
+}
+
 NTSTATUS
 Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -671,6 +737,41 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             FcbMainResourceAcquired = TRUE;
+
+            /* Pages can stay in memory after the last handle was closed. The
+               cache manager only drops those after the new end of the file if
+               it has a cache map. */
+            if ((FileInformationClass == FileAllocationInformation ||
+                 (FileInformationClass == FileEndOfFileInformation &&
+                  !IoStackLocation->Parameters.SetFile.AdvanceOnly)) &&
+                !IsDirectory(Fcb) && !IsSpecialFile(Fcb) &&
+                Fcb->SectionObject.DataSectionObject != NULL &&
+                Fcb->SectionObject.SharedCacheMap == NULL &&
+                !IsFlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE)) {
+                CcInitializeCacheMap(
+                    FileObject,
+                    (PCC_FILE_SIZES)(&Fcb->Header.AllocationSize),
+                    FALSE,
+                    &Ext2Global->CacheManagerCallbacks,
+                    Fcb );
+            }
+
+            /* When the size is reduced, the cache manager writes the page with the
+               new end of the file. This makes everything before it valid, so
+               this must not be old data of the disk. */
+            if ((FileInformationClass == FileAllocationInformation ||
+                 (FileInformationClass == FileEndOfFileInformation &&
+                  !IoStackLocation->Parameters.SetFile.AdvanceOnly)) &&
+                !IsDirectory(Fcb) && !IsSpecialFile(Fcb) &&
+                !IsFlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE)) {
+
+                Status = Ext2ZeroBeforeNewEnd(Vcb, Fcb, FileObject,
+                                              (PLARGE_INTEGER)Buffer,
+                                              FileInformationClass);
+                if (!NT_SUCCESS(Status)) {
+                    __leave;
+                }
+            }
 
             if ( FileInformationClass == FileAllocationInformation ||
                  FileInformationClass == FileEndOfFileInformation ||
@@ -900,43 +1001,40 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 /* we are luck ;) */
                 Status = STATUS_SUCCESS;
 
+                /* the end of the last block has to be zeroed on cleanup */
+                if (EndOfFile.QuadPart > Fcb->Header.FileSize.QuadPart) {
+                    SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                }
+
             } else {
 
-                /* don't truncate file data since it's still being written */
-                if (IsFlagOn(Fcb->Flags, FCB_ALLOC_IN_WRITE)) {
-
-                    Status = STATUS_SUCCESS;
-
-                } else {
-
-                    if (!MmCanFileBeTruncated(&(Fcb->SectionObject), &NewSize)) {
-                        Status = STATUS_USER_MAPPED_FILE;
-                        DbgBreak();
-                        __leave;
-                    }
-
-                    /* truncate file blocks */
-                    Status = Ext2TruncateFile(IrpContext, Vcb, Mcb, &NewSize);
-
-                    /* restore original file size */
-                    if (NT_SUCCESS(Status)) {
-                        ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE);
-                    }
-
-                    /* update file allocateion size */
-                    Fcb->Header.AllocationSize.QuadPart = NewSize.QuadPart;
-
-                    ASSERT((loff_t)NewSize.QuadPart >= Mcb->Inode.i_size);
-                    if ((loff_t)Fcb->Header.FileSize.QuadPart < Mcb->Inode.i_size) {
-                        Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size;
-                    }
-                    if (Fcb->Header.ValidDataLength.QuadPart > Fcb->Header.FileSize.QuadPart) {
-                        Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
-                    }
-
-                    SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
-                    SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+                if (!MmCanFileBeTruncated(&(Fcb->SectionObject), &NewSize)) {
+                    Status = STATUS_USER_MAPPED_FILE;
+                    DbgBreak();
+                    __leave;
                 }
+
+                /* truncate file blocks */
+                Status = Ext2TruncateFile(IrpContext, Vcb, Mcb, &NewSize);
+
+                /* restore original file size */
+                if (NT_SUCCESS(Status)) {
+                    ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE);
+                }
+
+                /* update file allocateion size */
+                Fcb->Header.AllocationSize.QuadPart = NewSize.QuadPart;
+
+                ASSERT((loff_t)NewSize.QuadPart >= Mcb->Inode.i_size);
+                if ((loff_t)Fcb->Header.FileSize.QuadPart < Mcb->Inode.i_size) {
+                    Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size;
+                }
+                if (Fcb->Header.ValidDataLength.QuadPart > Fcb->Header.FileSize.QuadPart) {
+                    Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
+                }
+
+                SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
+                SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
                 NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
             }
@@ -944,6 +1042,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             if (NT_SUCCESS(Status)) {
 
                 Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size = EndOfFile.QuadPart;
+
+                /* otherwise the old data would be valid again if the file grows */
+                if (Fcb->Header.ValidDataLength.QuadPart > EndOfFile.QuadPart) {
+                    Fcb->Header.ValidDataLength.QuadPart = EndOfFile.QuadPart;
+                }
                 if (CcIsFileCached(FileObject)) {
                     CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
                 }
@@ -1305,6 +1408,11 @@ Ext2IsFileRemovable(
         return STATUS_CANNOT_DELETE;
     }
 
+    /* only the system can delete the files of BitLocker */
+    if (IrpContext->Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        return STATUS_ACCESS_DENIED;
+    }
+
     if (IsMcbDirectory(Mcb)) {
         if (!Ext2IsDirectoryEmpty(IrpContext, Vcb, Mcb)) {
             return STATUS_DIRECTORY_NOT_EMPTY;
@@ -1439,6 +1547,13 @@ Ext2SetRenameInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1548,6 +1663,16 @@ Ext2SetRenameInfo(
         goto errorout;
     }
 
+    /* before anything is changed */
+    if (bMove) {
+        Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    } else {
+        Status = Ext2CryptCheckDirectory(IrpContext, Vcb, TargetMcb);
+    }
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     DEBUG(DL_RES, ("Ext2SetRenameInfo: rename %wZ to %wZ\\%wZ\n",
                    &Mcb->FullName, &TargetMcb->FullName, &FileName));
 
@@ -1580,6 +1705,11 @@ Ext2SetRenameInfo(
                                            FILE_NOTIFY_CHANGE_FILE_NAME,
                                            FILE_ACTION_REMOVED);
                 }
+                goto errorout;
+            }
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
@@ -1815,6 +1945,13 @@ Ext2SetLinkInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1917,6 +2054,11 @@ Ext2SetLinkInfo(
         goto errorout;
     }
 
+    Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     DEBUG(DL_RES, ("Ext2SetLinkInfo: %wZ\\%wZ -> %wZ\n",
                    &TargetMcb->FullName, &FileName, &Mcb->FullName));
 
@@ -1935,6 +2077,11 @@ Ext2SetLinkInfo(
 
             /* it's already a name of this file */
             if (Ext2InodeMcb(ExistingMcb) == Ext2InodeMcb(Mcb)) {
+                goto errorout;
+            }
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
@@ -2179,6 +2326,9 @@ Ext2DeleteFile(
                     }
                 }
             }
+
+            /* the extended attributes can be in a block of their own */
+            ext4_fs_delete_xattr_block(IrpContext, Vcb, Mcb);
 
             /* set delete time and free the inode */
             KeQuerySystemTime(&SysTime);

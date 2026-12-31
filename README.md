@@ -100,14 +100,26 @@ Changes to the source code in git after latest release
       (ext2, ext3, ext4)..." in the right-click menu of a drive in
       the Windows Explorer. If the superblock is damaged, all of these
       refuse the volume, use "e2fsck X:" then.
-    - The installation program adds the filesystems to VolFormat, a
-      separate program that formats volumes with any installed
-      filesystem, see Ext2Fmt/volfmt.h. VolFormat is downloaded and
-      installed first if it is missing.
 
-    - An installation program that contains e2fsck.exe must be offered
-      together with the source code of e2fsck.exe. Ext2Fsck/source.sh
-      makes the archive with it.
+    - Volumes can be made bigger or smaller, together with their
+      partition: "Change Size..." in Ext2Mgr, "Ext2Mgr /resize X:" for
+      the same window and "Ext2Mgr /resize X: SIZE" without a window,
+      with the size in MB or "max". A partition can only grow into the
+      free space directly after it. Disk Management and diskpart
+      can't be used for this: Windows only accepts NTFS there. The
+      volume can't be used while its size is changed, and an open file
+      stops it before anything is done. This needs resize2fs from
+      e2fsprogs, built for Windows by Ext2Fsck/build.sh.
+
+    - The filesystems can be added to VolFormat, a separate program that
+      formats volumes with any installed filesystem, see INSTALL.md and
+      Ext2Fmt/volfmt.h.
+
+    - e2fsck.exe and resize2fs.exe must be offered with their source code.
+      Ext2Fsck/source.sh makes the archive with it.
+
+    - This version has no installation program, see INSTALL.md to install
+      it by hand.
 
 
 About
@@ -135,9 +147,8 @@ Test
     Unsigned driver for Windows XP, Windows Vista, Windows 7 and Windows 8:
     https://www.accum.se/~bosse/ext2fsd/0.71/Ext2Fsd-0.71-setup-xp.exe
 
-    If you compile the driver yourself you only need to run the installation
-    program once, then you can copy your driver file over the old in
-    \windows\system32\drivers.
+    These are the release 0.71 by Bo Branten. If you compile the driver
+    yourself, see INSTALL.md (INSTALL.fr.md in French) to install it by hand.
     Now you can read and write ext4 filesystems using the new features
     metadata checksums and 64-bit blocknumbers from Windows.
 
@@ -214,5 +225,4 @@ Unsupported Ext4 Features
     1, EXT4_FEATURE_INCOMPAT_EA_INODE (extended attributes)
     2, EXT4_FEATURE_INCOMPAT_MMP (multiple mount protection)
     3, EXT4_FEATURE_INCOMPAT_INLINE_DATA (storing small files in inode)
-    4, EXT4_FEATURE_INCOMPAT_ENCRYPT
-    5, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)
+    4, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)

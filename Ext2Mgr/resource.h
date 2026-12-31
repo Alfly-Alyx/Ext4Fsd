@@ -114,6 +114,13 @@
 #define ID_ABOUT                        32771
 #define ID_NEW                          32772
 #define ID_CHANGE                       32773
+#define IDD_RESIZE_VOLUME               192
+#define IDC_RESIZE_CURRENT              1081
+#define IDC_RESIZE_MINIMUM              1082
+#define IDC_RESIZE_MAXIMUM              1083
+#define IDC_RESIZE_SIZE                 1084
+#define IDC_RESIZE_LARGEST              1085
+#define IDC_RESIZE_STATUS               1086
 #define ID_REFRESH                      32774
 #define ID_EXIT                         32775
 #define ID_SERVICE                      32776
@@ -140,6 +147,8 @@
 #define ID_DRV_QUICK_MOUNT              32797
 #define ID_DRV_QUICK_REMOVE             32798
 #define ID_CHECK_VOLUME                 32799
+#define ID_DEFRAGMENT                   32800
+#define ID_RESIZE_VOLUME                32801
 #define IDS_LISTITEM_FILESYSTEM         57671
 #define IDS_LISTITEM_VOLUME             57672
 #define IDS_LISTITEM_TYPE               57673
@@ -171,14 +180,16 @@
 #define IDS_PERFSTAT_PROCESSED          57698
 #define IDS_DRV_QUICK_MOUNT             57699
 #define IDS_CHECK_VOLUME                57701
+#define IDS_DEFRAGMENT                  57702
+#define IDS_RESIZE_VOLUME               57703
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        192
-#define _APS_NEXT_COMMAND_VALUE         32800
-#define _APS_NEXT_CONTROL_VALUE         1071
+#define _APS_NEXT_RESOURCE_VALUE        193
+#define _APS_NEXT_COMMAND_VALUE         32802
+#define _APS_NEXT_CONTROL_VALUE         1087
 #define _APS_NEXT_SYMED_VALUE           106
 #endif
 #endif

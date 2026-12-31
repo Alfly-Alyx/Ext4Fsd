@@ -734,6 +734,8 @@ int submit_bh_pin(int rw, struct buffer_head *bh)
             goto errorout;
         }
 
+        Ext2MarkInUse(Vcb);
+
         SetFlag(Vcb->Volume->Flags, FO_FILE_MODIFIED);
         Offset.QuadPart = ((LONGLONG)bh->b_blocknr) << BLOCK_BITS;
 
@@ -837,6 +839,39 @@ void __bforget(struct buffer_head *bh)
     __brelse(bh);
 }
 
+/* These blocks were freed: whoever still holds one of their buffers must not
+   write it when it's released, since the block can belong to another file. */
+void forget_freed_blocks(struct block_device *bdev, sector_t block,
+                         unsigned long count)
+{
+    struct rb_node     *node, *first = NULL;
+    struct buffer_head *bh;
+
+    ExAcquireSharedStarveExclusive(&bdev->bd_bh_lock, TRUE);
+
+    /* find the first buffer that is not before the freed blocks */
+    node = bdev->bd_bh_root.rb_node;
+    while (node) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block) {
+            first = node;
+            node = node->rb_left;
+        } else {
+            node = node->rb_right;
+        }
+    }
+
+    for (node = first; node; node = rb_next(node)) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block + count) {
+            break;
+        }
+        clear_buffer_dirty(bh);
+    }
+
+    ExReleaseResourceLite(&bdev->bd_bh_lock);
+}
+
 void __lock_buffer(struct buffer_head *bh)
 {
 }
@@ -910,9 +945,19 @@ void mark_buffer_dirty(struct buffer_head *bh)
 int sync_blockdev(struct block_device *bdev)
 {
     PEXT2_VCB Vcb = (PEXT2_VCB) bdev->bd_priv;
+    NTSTATUS  Status;
+
+    /* what could not be written is still in Vcb->Extents */
     Ext2FlushVolume(NULL, Vcb, FALSE);
-    Ext2WriteRemainingMetadata(Vcb);
-    return 0;
+    Status = Ext2WriteRemainingMetadata(Vcb);
+
+    /* The journal can only be marked as empty when the device has written the
+       recovered blocks, and those that it accepted before the mount. */
+    if (NT_SUCCESS(Status)) {
+        Status = Ext2FlushDisk(Vcb);
+    }
+
+    return NT_SUCCESS(Status) ? 0 : -EIO;
 }
 
 /*

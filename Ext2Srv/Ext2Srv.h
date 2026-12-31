@@ -130,6 +130,14 @@ VOID Ext2StopAutoMount();
 VOID Ext2RequestAutoMount();
 
 /*
+ * RepairAlert.cpp
+ */
+
+BOOL Ext2StartRepairAlert();
+VOID Ext2StopRepairAlert();
+VOID Ext2RequestRepairAlert();
+
+/*
  * Ext2Srv.cpp
  */
 

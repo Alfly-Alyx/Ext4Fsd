@@ -118,6 +118,16 @@ Ext2FollowLink (
             __leave;
         }
 
+        /* read the symlink target path */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            bOemBuffer = TRUE;
+            goto converted;
+        }
+
         /* the path can't be longer than one block, the inode is corrupted
            otherwise */
         if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
@@ -149,6 +159,8 @@ Ext2FollowLink (
         if (!NT_SUCCESS(Status)) {
             __leave;
         }
+
+converted:
 
         /* convert Linux slash to Windows backslash */
         for (i=0; i < OemName.Length; i++) {
@@ -666,6 +678,13 @@ Ext2ScanDir (
             }
         }
 
+        /* the names on the disk can't be compared without the key */
+        Status = Ext2CryptPrepare(IrpContext, Vcb, Parent);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
+        Status = STATUS_NO_SUCH_FILE;
+
         de = Ext2BuildEntry(Vcb, Parent, FileName);
         if (!de) {
             DEBUG(DL_ERR, ( "Ex2ScanDir: failed to allocate dentry.\n"));
@@ -688,7 +707,15 @@ Ext2ScanDir (
              * does not. Keep the name as it is on disk, otherwise the entry
              * can't be found later when it is to be deleted or renamed.
              */
-            if (de->d_name.len == dir_entry->name_len) {
+            if (Parent->Crypt) {
+                UCHAR Name[EXT3_NAME_LEN + 1];
+                ULONG Length;
+
+                if (Ext2CryptDecryptName(Parent, dir_entry->name, dir_entry->name_len,
+                                         Name, &Length) && Length == de->d_name.len) {
+                    RtlCopyMemory(de->d_name.name, Name, Length);
+                }
+            } else if (de->d_name.len == dir_entry->name_len) {
                 RtlCopyMemory(de->d_name.name, dir_entry->name,
                               dir_entry->name_len);
             }
@@ -830,9 +857,10 @@ Ext2OverwriteEa(
         XattrRefAcquired = TRUE;
 
         //
-        // Remove all existing EA entries.
+        // Remove the existing EA entries. The attributes that Windows doesn't
+        // know, as the access rights of Linux, are kept.
         //
-        ext4_xattr_purge_items(&xattr_ref);
+        ext4_xattr_remove_user_items(&xattr_ref);
         xattr_ref.dirty = TRUE;
         Status = STATUS_SUCCESS;
 
@@ -862,36 +890,28 @@ Ext2OverwriteEa(
                 &EaBuffer[EaBufferLength] :
                 (PCHAR)FullEa + FullEa->NextEntryOffset)) {
 
-            int ret;
             OEM_STRING EaName;
 
             EaName.MaximumLength = EaName.Length = FullEa->EaNameLength;
             EaName.Buffer = &FullEa->EaName[0];
 
-            Status = Ext2WinntError(ret =
-                ext4_fs_set_xattr(&xattr_ref,
+            if (FullEa->EaValueLength == 0) {
+                ext4_fs_remove_xattr(&xattr_ref,
+                    EXT4_XATTR_INDEX_USER,
+                    EaName.Buffer,
+                    EaName.Length);
+                continue;
+            }
+
+            Status = Ext2WinntError(
+                ext4_fs_replace_xattr(&xattr_ref,
                     EXT4_XATTR_INDEX_USER,
                     EaName.Buffer,
                     EaName.Length,
                     &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                    FullEa->EaValueLength,
-                    TRUE));
-            if (!NT_SUCCESS(Status) && ret != -ENODATA)
+                    FullEa->EaValueLength));
+            if (!NT_SUCCESS(Status))
                 __leave;
-
-            if (ret == -ENODATA) {
-                Status = Ext2WinntError(
-                    ext4_fs_set_xattr(&xattr_ref,
-                        EXT4_XATTR_INDEX_USER,
-                        EaName.Buffer,
-                        EaName.Length,
-                        &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                        FullEa->EaValueLength,
-                        FALSE));
-                if (!NT_SUCCESS(Status))
-                    __leave;
-
-            }
         }
     }
     __finally {
@@ -1435,6 +1455,20 @@ Openit:
                 }
             }
 
+            /* The names and the data can't be used without the key. Opening it
+               for the attributes is still possible. */
+            if (FlagOn(DesiredAccess, FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA) ||
+                CreateDisposition == FILE_SUPERSEDE ||
+                CreateDisposition == FILE_OVERWRITE ||
+                CreateDisposition == FILE_OVERWRITE_IF ||
+                (!IsMcbDirectory(Mcb) && FlagOn(DesiredAccess, FILE_EXECUTE))) {
+                Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2DerefMcb(Mcb);
+                    __leave;
+                }
+            }
+
             // Check readonly flag
             if (BooleanFlagOn(DesiredAccess,  FILE_GENERIC_READ) &&
                 !Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanRead)) {
@@ -1450,6 +1484,19 @@ Openit:
                     Status = STATUS_CANNOT_DELETE;
                     __leave;
                 }
+            }
+
+            /* only the system can change the files of BitLocker */
+            if (Irp->RequestorMode != KernelMode && !bCreated && Ext2IsBitLockerFile(Mcb, FALSE) &&
+                (DeleteOnClose || CreateDisposition == FILE_SUPERSEDE ||
+                 CreateDisposition == FILE_OVERWRITE ||
+                 CreateDisposition == FILE_OVERWRITE_IF ||
+                 FlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA |
+                                       FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                                       DELETE | WRITE_DAC | WRITE_OWNER |
+                                       MAXIMUM_ALLOWED))) {
+                Status = STATUS_ACCESS_DENIED;
+                __leave;
             }
 
             Fcb = Mcb->Fcb;
@@ -1622,8 +1669,15 @@ Openit:
                             if (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) {
 
                                 if (!IsVcbReadOnly(Vcb)) {
-                                    CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                                    IO_STATUS_BLOCK FlushIoStatus = {0};
+
+                                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+                                    /* thrown away below */
+                                    if (!NT_SUCCESS(FlushIoStatus.Status)) {
+                                        Ext2ReportLostWrite(Vcb, Fcb, FlushIoStatus.Status);
+                                    }
                                 }
 
                                 CcPurgeCacheSection(&Fcb->SectionObject,
@@ -1920,6 +1974,8 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     PIO_STACK_LOCATION  IrpSp;
     PIRP                Irp;
     PEXT2_CCB           Ccb;
+    PRIVILEGE_SET       Privileges;
+    PACCESS_STATE       AccessState;
 
     NTSTATUS            Status;
 
@@ -2012,6 +2068,20 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     IrpSp->FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
     IrpSp->FileObject->FsContext  = Vcb;
     IrpSp->FileObject->FsContext2 = Ccb;
+
+    /* administrators and those who have the privilege can mark the volume */
+    AccessState = IrpSp->Parameters.Create.SecurityContext->AccessState;
+    Privileges.PrivilegeCount = 1;
+    Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    Privileges.Privilege[0].Luid = RtlConvertLongToLuid(SE_MANAGE_VOLUME_PRIVILEGE);
+    Privileges.Privilege[0].Attributes = 0;
+    if (SeTokenIsAdmin(SeQuerySubjectContextToken(&AccessState->SubjectSecurityContext)) ||
+        SePrivilegeCheck(&Privileges, &AccessState->SubjectSecurityContext,
+                         IsFlagOn(IrpSp->Flags, SL_FORCE_ACCESS_CHECK) ?
+                         UserMode : Irp->RequestorMode)) {
+        SetFlag(Ccb->Flags, CCB_MANAGE_VOLUME);
+    }
+
     IrpSp->FileObject->Vpb = Vcb->Vpb;
 
     Ext2ReferXcb(&Vcb->ReferenceCount);
@@ -2097,6 +2167,15 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
                 VcbResourceAcquired = FALSE;
                 Ext2JournalSync(Vcb, (Vcb->LockFile == IrpSp->FileObject));
             }
+
+            /* the volume was locked by Ext2CreateVolume */
+            if (NT_SUCCESS(Status) && Vcb->LockFile == IrpSp->FileObject) {
+                if (VcbResourceAcquired) {
+                    ExReleaseResourceLite(&Vcb->MainResource);
+                    VcbResourceAcquired = FALSE;
+                }
+                Ext2TrimLocked(Vcb);
+            }
         } else {
 
             Status = Ext2CreateFile(IrpContext, Vcb, &PostIrp);
@@ -2146,6 +2225,11 @@ Ext2CreateInode(
                    Parent->Mcb->ShortName.Buffer,
                    Parent->Inode->i_ino));
 
+    Status = Ext2CryptCheckDirectory(IrpContext, Vcb, Parent->Mcb);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     Status = Ext2NewInode(IrpContext, Vcb, iGrp, Type, &iNo);
     if (!NT_SUCCESS(Status)) {
         goto errorout;
@@ -2191,6 +2275,14 @@ Ext2CreateInode(
     } else {
         /* save inode body to cache */
         Ext2SaveInode(IrpContext, Vcb, &Inode);
+    }
+
+    if (IsInodeEncrypted(Vcb, &Parent->Mcb->Inode)) {
+        Status = Ext2CryptNewInode(IrpContext, Vcb, Parent->Mcb, &Inode);
+        if (!NT_SUCCESS(Status)) {
+            Ext2FreeInode(IrpContext, Vcb, iNo, Type);
+            goto errorout;
+        }
     }
 
     /* add new entry to its parent */

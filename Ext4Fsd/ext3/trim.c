@@ -17,14 +17,25 @@
  * Ext2FreeBlock records the blocks in Journal.Freed, on volumes that have a
  * journal and on those that don't. Then
  *
- *    - with a journal, a commit trims them once it has written everything to
- *      its final place. They can't be allocated until then.
- *    - without a journal, Ext2FlusherThread trims them after it has written all
- *      the metadata. The blocks that were allocated again in the meantime are
- *      removed from the list by Ext2NewBlock.
+ *    - with a journal, a commit moves them to Trim.Pending once it has written
+ *      everything to its final place. They can't be allocated until then.
+ *    - without a journal, Ext2FlusherThread does it after it has written all
+ *      the metadata.
  *
  * In both cases Journal.Lock is held exclusive, so no operation that frees or
  * allocates blocks is in progress.
+ *
+ * Ext2TrimWorker sends the blocks of Trim.Pending to the device. No lock is held
+ * during a request: the device could need one to end it. BitLocker makes the
+ * request wait until it has modified its own files, which are on the volume.
+ * Instead
+ *
+ *    - Ext2NewBlock removes the blocks that it allocates from Trim.Pending.
+ *    - The blocks of a request are in Trim.Requests until its end, and can't be
+ *      allocated (Ext2TrimHideRequests). At least half of the free blocks stay
+ *      available.
+ *    - Before somebody else can write to the device (volume locked, dismounted
+ *      or mounted again), Ext2TrimSuspend waits for the end of the requests.
  *
  * Trimming is only a hint: when anything fails, the blocks are just forgotten.
  *
@@ -51,11 +62,25 @@ extern PEXT2_GLOBAL Ext2Global;
 /* groups that FSCTL_EXT2_TRIM_FREE_SPACE handles before it returns */
 #define EXT2_TRIM_MAX_GROUPS    16
 
+/* ranges in Trim.Pending. They are forgotten if there are more. */
+#define EXT2_TRIM_MAX_PENDING   65536
+
 typedef struct _EXT2_TRIM_REQUEST {
     DEVICE_MANAGE_DATA_SET_ATTRIBUTES   Attributes;
     DECLSPEC_ALIGN(8)
     DEVICE_DATA_SET_RANGE               Ranges[EXT2_TRIM_RANGES];
 } EXT2_TRIM_REQUEST, *PEXT2_TRIM_REQUEST;
+
+/* a request, and its place in Trim.Requests */
+typedef struct _EXT2_TRIM_WORK {
+    LIST_ENTRY                          Link;
+    ULONGLONG                           Blocks;
+    ULONG                               Count;
+    DECLSPEC_ALIGN(8)
+    EXT2_TRIM_REQUEST                   Request;
+} EXT2_TRIM_WORK, *PEXT2_TRIM_WORK;
+
+static IO_WORKITEM_ROUTINE Ext2TrimWorker;
 
 /* FUNCTIONS ***************************************************************/
 
@@ -107,35 +132,237 @@ Ext2TrimSetup(IN PEXT2_VCB Vcb)
                                &Trim, &Size);
 
     if (NT_SUCCESS(Status) && Size >= sizeof(Trim) && Trim.TrimEnabled) {
-        Vcb->TrimEnabled = TRUE;
+        Vcb->Trim.WorkItem = IoAllocateWorkItem(Vcb->DeviceObject);
+        Vcb->TrimEnabled = (Vcb->Trim.WorkItem != NULL);
     }
 
     DEBUG(DL_INF, ("Ext2TrimSetup: Status=%xh TrimEnabled=%u\n",
                    Status, Vcb->TrimEnabled));
 }
 
-static BOOLEAN
-Ext2TrimSend(
-    IN PEXT2_VCB            Vcb,
-    IN PEXT2_TRIM_REQUEST   Request,
-    IN ULONG                Count
+/* May raise an exception if there is not enough memory */
+VOID
+Ext2TrimInitialize(IN PEXT2_VCB Vcb)
+{
+    PEXT2_TRIM  Trim = &Vcb->Trim;
+
+    RtlZeroMemory(Trim, sizeof(EXT2_TRIM));
+
+    InitializeListHead(&Trim->Requests);
+    KeInitializeEvent(&Trim->Done, NotificationEvent, FALSE);
+    FsRtlInitializeLargeMcb(&Trim->Pending, PagedPool);
+}
+
+static VOID
+Ext2TrimWaitDone(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Milliseconds
 )
 {
-    PDEVICE_MANAGE_DATA_SET_ATTRIBUTES  Attributes = &Request->Attributes;
+    LARGE_INTEGER   Timeout;
+
+    Timeout.QuadPart = (LONGLONG)-10 * 1000 * Milliseconds;
+    KeWaitForSingleObject(&Vcb->Trim.Done, Executive, KernelMode, FALSE,
+                          &Timeout);
+}
+
+VOID
+Ext2TrimDestroy(IN PEXT2_VCB Vcb)
+{
+    PEXT2_TRIM  Trim = &Vcb->Trim;
+
+    /* only possible if the device was removed */
+    while (Trim->Workers != 0) {
+        Ext2TrimWaitDone(Vcb, 10);
+    }
+    ASSERT(IsListEmpty(&Trim->Requests));
+
+    if (Trim->WorkItem) {
+        IoFreeWorkItem(Trim->WorkItem);
+        Trim->WorkItem = NULL;
+    }
+    FsRtlUninitializeLargeMcb(&Trim->Pending);
+}
+
+/* Can a request begin ? Vcb->MetaBlock must be held. */
+static BOOLEAN
+Ext2TrimIsAllowed(IN PEXT2_VCB Vcb)
+{
+    return (Vcb->TrimEnabled && !Vcb->TrimFailed &&
+            !Ext2Global->TrimDisabled && Vcb->Trim.Suspended == 0 &&
+            IsMounted(Vcb) && !IsVcbReadOnly(Vcb) &&
+            !FlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING | VCB_VOLUME_LOCKED |
+                                VCB_DEVICE_REMOVED));
+}
+
+/* How many blocks can be added to the requests ? The others are kept for the
+   files that are written meanwhile. Vcb->MetaBlock must be held. */
+static ULONGLONG
+Ext2TrimQueryLimit(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG   Free = ext3_free_blocks_count(SUPER_BLOCK);
+
+    if (IsVcbJournaling(Vcb)) {
+        Free -= min(Free, Vcb->Journal.FreedBlocks);
+    }
+    Free = (Free + 1) / 2;
+
+    return Free - min(Free, Vcb->Trim.Blocks);
+}
+
+static VOID
+Ext2TrimRemoveBlocks(
+    IN PLARGE_MCB   Mcb,
+    IN ULONGLONG    Block,
+    IN ULONGLONG    Number
+)
+{
+    __try {
+        FsRtlRemoveLargeMcbEntry(Mcb, (LONGLONG)Block + 1, (LONGLONG)Number);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        /* not enough memory to split a run: forget all of them, since these
+           blocks must not be trimmed */
+        Ext2ClearAllExtents(Mcb);
+    }
+}
+
+/* Blocks are being allocated. Vcb->MetaBlock must be held exclusive. */
+VOID
+Ext2TrimForget(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Block,
+    IN ULONG        Number
+)
+{
+    if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+        Ext2TrimRemoveBlocks(&Vcb->Journal.Freed, Block, Number);
+    }
+    Ext2TrimRemoveBlocks(&Vcb->Trim.Pending, Block, Number);
+}
+
+/* Set the bits of the blocks that are being trimmed in the copy of a block
+   bitmap that starts with First. Vcb->MetaBlock must be held exclusive. */
+VOID
+Ext2TrimHideRequests(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        First,
+    IN PRTL_BITMAP  Bitmap
+)
+{
+    PLIST_ENTRY             Link;
+    PEXT2_TRIM_WORK         Work;
+    PDEVICE_DATA_SET_RANGE  Range;
+    ULONGLONG               Start, End;
+    ULONGLONG               Last = (ULONGLONG)First + Bitmap->SizeOfBitMap;
+    ULONG                   i;
+
+    for (Link = Vcb->Trim.Requests.Flink; Link != &Vcb->Trim.Requests;
+         Link = Link->Flink) {
+
+        Work = CONTAINING_RECORD(Link, EXT2_TRIM_WORK, Link);
+
+        for (i = 0; i < Work->Count; i++) {
+            Range = &Work->Request.Ranges[i];
+            Start = (ULONGLONG)Range->StartingOffset >> BLOCK_BITS;
+            End = Start + (Range->LengthInBytes >> BLOCK_BITS);
+            Start = max(Start, First);
+            End = min(End, Last);
+            if (Start < End) {
+                RtlSetBits(Bitmap, (ULONG)(Start - First), (ULONG)(End - Start));
+            }
+        }
+    }
+}
+
+/* Add free blocks to a request. From now on they can't be allocated, so
+   Vcb->MetaBlock must be held exclusive until Ext2TrimBegin was called. */
+static VOID
+Ext2TrimAdd(
+    IN PEXT2_VCB            Vcb,
+    IN OUT PEXT2_TRIM_WORK  Work,
+    IN ULONGLONG            Block,
+    IN ULONGLONG            Number
+)
+{
+    PDEVICE_DATA_SET_RANGE  Range = &Work->Request.Ranges[Work->Count];
+
+    ASSERT(Work->Count < EXT2_TRIM_RANGES);
+
+    Range->StartingOffset = (LONGLONG)(Block << BLOCK_BITS);
+    Range->LengthInBytes = Number << BLOCK_BITS;
+
+    Work->Count++;
+    Work->Blocks += Number;
+}
+
+static VOID
+Ext2TrimBegin(
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_TRIM_WORK  Work
+)
+{
+    ULONG   i;
+
+    /* they must not be trimmed twice: the end of the first request would allow
+       to allocate them */
+    for (i = 0; i < Work->Count; i++) {
+        Ext2TrimRemoveBlocks(&Vcb->Trim.Pending,
+                             (ULONGLONG)Work->Request.Ranges[i].StartingOffset
+                                        >> BLOCK_BITS,
+                             Work->Request.Ranges[i].LengthInBytes
+                                        >> BLOCK_BITS);
+    }
+
+    InsertTailList(&Vcb->Trim.Requests, &Work->Link);
+    Vcb->Trim.Blocks += Work->Blocks;
+}
+
+/* Trim what is in Trim.Pending. Vcb->MetaBlock must be held exclusive. */
+static VOID
+Ext2TrimStart(IN PEXT2_VCB Vcb)
+{
+    PEXT2_TRIM  Trim = &Vcb->Trim;
+
+    if (Trim->Queued || !Ext2TrimIsAllowed(Vcb) ||
+        FsRtlNumberOfRunsInLargeMcb(&Trim->Pending) == 0) {
+        return;
+    }
+
+    /* the Vcb must stay valid until the end of Ext2TrimWorker */
+    Trim->Queued = TRUE;
+    InterlockedIncrement(&Trim->Workers);
+    Ext2ReferXcb(&Vcb->ReferenceCount);
+    IoQueueWorkItem(Trim->WorkItem, Ext2TrimWorker, DelayedWorkQueue, Vcb);
+}
+
+/* Send a request that began, and wait for its end. No lock may be held. */
+static BOOLEAN
+Ext2TrimSend(
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_TRIM_WORK  Work
+)
+{
+    PDEVICE_MANAGE_DATA_SET_ATTRIBUTES  Attributes = &Work->Request.Attributes;
     NTSTATUS                            Status;
+
+    ASSERT(!ExIsResourceAcquiredSharedLite(&Ext2Global->Resource));
+    ASSERT(!ExIsResourceAcquiredSharedLite(&Vcb->Journal.Lock));
+    ASSERT(!ExIsResourceAcquiredSharedLite(&Vcb->MainResource));
+    ASSERT(!ExIsResourceAcquiredSharedLite(&Vcb->MetaBlock));
 
     RtlZeroMemory(Attributes, sizeof(*Attributes));
     Attributes->Size = sizeof(*Attributes);
     Attributes->Action = DeviceDsmAction_Trim;
     Attributes->Flags = DEVICE_DSM_FLAG_TRIM_NOT_FS_ALLOCATED;
     Attributes->DataSetRangesOffset = FIELD_OFFSET(EXT2_TRIM_REQUEST, Ranges);
-    Attributes->DataSetRangesLength = Count * sizeof(DEVICE_DATA_SET_RANGE);
+    Attributes->DataSetRangesLength = Work->Count *
+                                      sizeof(DEVICE_DATA_SET_RANGE);
 
     /* this waits for the end of the request, so the blocks can be used again
        as soon as it returns */
     Status = Ext2DiskIoControl(Vcb->TargetDeviceObject,
                                IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES,
-                               Request,
+                               &Work->Request,
                                Attributes->DataSetRangesOffset +
                                Attributes->DataSetRangesLength,
                                NULL, NULL);
@@ -144,106 +371,246 @@ Ext2TrimSend(
         /* don't try again until the next mount */
         DbgPrint("Ext2Fsd: TRIM failed (%xh), it won't be used.\n", Status);
         Vcb->TrimFailed = TRUE;
-        return FALSE;
     }
 
-    return TRUE;
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    RemoveEntryList(&Work->Link);
+    Vcb->Trim.Blocks -= Work->Blocks;
+    /* Ext2TrimWorker could have stopped because of the limit */
+    Ext2TrimStart(Vcb);
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    KeSetEvent(&Vcb->Trim.Done, 0, FALSE);
+
+    return NT_SUCCESS(Status);
 }
 
-/* Add a range to the request, and send it when it's full. Returns FALSE if the
-   device refused it. */
-static BOOLEAN
-Ext2TrimAdd(
-    IN PEXT2_VCB                Vcb,
-    IN OUT PEXT2_TRIM_REQUEST   Request,
-    IN OUT PULONG               Count,
-    IN ULONGLONG                Block,
-    IN ULONGLONG                Number
+/* Choose the blocks of the next request in Trim.Pending. Vcb->MetaBlock must be
+   held exclusive. */
+static VOID
+Ext2TrimTakePending(
+    IN PEXT2_VCB        Vcb,
+    OUT PEXT2_TRIM_WORK Work
 )
 {
-    BOOLEAN rc = TRUE;
+    ULONGLONG   Limit = Ext2TrimQueryLimit(Vcb);
+    LONGLONG    Vbn, Lbn, Length;
+    ULONG       Index;
 
-    Request->Ranges[*Count].StartingOffset = (LONGLONG)(Block << BLOCK_BITS);
-    Request->Ranges[*Count].LengthInBytes = Number << BLOCK_BITS;
+    Work->Count = 0;
+    Work->Blocks = 0;
 
-    if (++(*Count) == EXT2_TRIM_RANGES) {
-        rc = Ext2TrimSend(Vcb, Request, *Count);
-        *Count = 0;
+    for (Index = 0;
+         Work->Count < EXT2_TRIM_RANGES && Work->Blocks < Limit &&
+         FsRtlGetNextLargeMcbEntry(&Vcb->Trim.Pending, Index,
+                                   &Vbn, &Lbn, &Length);
+         Index++) {
+
+        /* Vbn is the block number plus 1, Lbn is -1 for what isn't there */
+        if (Lbn == -1 || Vbn <= 0 || Length <= 0) {
+            continue;
+        }
+
+        Ext2TrimAdd(Vcb, Work, Vbn - 1,
+                    min((ULONGLONG)Length, Limit - Work->Blocks));
     }
-
-    return rc;
 }
 
-/* Trim the blocks of Journal.Freed. Journal.Lock must be held exclusive, and
-   the metadata must have been written and flushed. The caller clears the list
-   afterwards. */
+static VOID
+Ext2TrimWorker(
+    IN PDEVICE_OBJECT   DeviceObject,
+    IN PVOID            Context
+)
+{
+    PEXT2_VCB       Vcb = (PEXT2_VCB)Context;
+    PEXT2_TRIM_WORK Work;
+    BOOLEAN         bBegun;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    Work = Ext2AllocatePool(PagedPool, sizeof(EXT2_TRIM_WORK), EXT2_TRIM_MAGIC);
+
+    FsRtlEnterFileSystem();
+
+    do {
+        bBegun = FALSE;
+
+        ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+        if (Work && Ext2TrimIsAllowed(Vcb)) {
+            Ext2TrimTakePending(Vcb, Work);
+            if (Work->Count) {
+                Ext2TrimBegin(Vcb, Work);
+                bBegun = TRUE;
+            }
+        }
+        if (!bBegun) {
+            /* Ext2TrimStart will start another one if needed */
+            Vcb->Trim.Queued = FALSE;
+        }
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+
+        if (bBegun) {
+            Ext2TrimSend(Vcb, Work);
+        }
+    } while (bBegun);
+
+    FsRtlExitFileSystem();
+
+    if (Work) {
+        Ext2FreePool(Work, EXT2_TRIM_MAGIC);
+    }
+
+    /* The Vcb can be destroyed now. Its memory stays valid until this function
+       returns, because the work item has a reference to the device object. */
+    Ext2DerefXcb(&Vcb->ReferenceCount);
+    InterlockedDecrement(&Vcb->Trim.Workers);
+    KeSetEvent(&Vcb->Trim.Done, 0, FALSE);
+    if (!IsMounted(Vcb)) {
+        KeSetEvent(&Ext2Global->FcbReaper.Wait, 0, FALSE);
+    }
+}
+
+/* Wait until no request is in progress. Gives up after some time if Tries isn't
+   0, a try lasts at most 100 ms. */
+static VOID
+Ext2TrimWaitIdle(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Tries
+)
+{
+    BOOLEAN bIdle;
+    ULONG   i;
+
+    for (i = 0; Tries == 0 || i < Tries; i++) {
+
+        KeClearEvent(&Vcb->Trim.Done);
+
+        ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+        bIdle = (Vcb->Trim.Workers == 0 && IsListEmpty(&Vcb->Trim.Requests));
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+
+        if (bIdle || IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+            break;
+        }
+        Ext2TrimWaitDone(Vcb, 100);
+    }
+}
+
+/* Wait for the end of a request, at most 100 ms */
+VOID
+Ext2TrimWaitRequest(IN PEXT2_VCB Vcb)
+{
+    BOOLEAN bIdle;
+
+    KeClearEvent(&Vcb->Trim.Done);
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    bIdle = IsListEmpty(&Vcb->Trim.Requests);
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    if (!bIdle) {
+        Ext2TrimWaitDone(Vcb, 100);
+    }
+}
+
+/* No request is in progress afterwards, until Ext2TrimResume is called. The
+   caller should not hold a lock that is needed to modify files. */
+VOID
+Ext2TrimSuspend(IN PEXT2_VCB Vcb)
+{
+    InterlockedIncrement(&Vcb->Trim.Suspended);
+    if (Vcb->TrimEnabled) {
+        Ext2TrimWaitIdle(Vcb, 0);
+    }
+}
+
+VOID
+Ext2TrimResume(IN PEXT2_VCB Vcb)
+{
+    if (InterlockedDecrement(&Vcb->Trim.Suspended) == 0 && Vcb->TrimEnabled) {
+        ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+        Ext2TrimStart(Vcb);
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+    }
+}
+
+/* The volume is going to be locked or dismounted: trim what was deleted just
+   before. The caller must not hold any lock. */
+VOID
+Ext2TrimFinish(IN PEXT2_VCB Vcb)
+{
+    if (!Vcb->TrimEnabled || IsVcbReadOnly(Vcb) ||
+        FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED | VCB_DEVICE_REMOVED)) {
+        return;
+    }
+
+    Ext2JournalSync(Vcb, FALSE);
+    Ext2TrimWaitIdle(Vcb, 50);
+}
+
+/* The volume was just locked. Its new owner can write anywhere, so nothing that
+   was free before can be trimmed any more. */
+VOID
+Ext2TrimLocked(IN PEXT2_VCB Vcb)
+{
+    if (!Vcb->TrimEnabled) {
+        return;
+    }
+
+    Ext2TrimSuspend(Vcb);
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    Ext2ClearAllExtents(&Vcb->Trim.Pending);
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    Ext2TrimResume(Vcb);
+}
+
+/* Move the blocks of Journal.Freed to Trim.Pending. Journal.Lock must be held
+   exclusive, and the metadata must have been written and flushed. The caller
+   clears the list afterwards. */
 VOID
 Ext2TrimFreed(IN PEXT2_VCB Vcb)
 {
-    PEXT2_TRIM_REQUEST  Request;
-    LONGLONG            Vbn, Lbn, Length;
-    ULONG               Index, Count = 0;
+    LONGLONG    Vbn, Lbn, Length;
+    ULONG       Index;
+    BOOLEAN     rc = TRUE;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Journal.Lock));
 
     if (!Vcb->TrimEnabled || Vcb->TrimFailed || Ext2Global->TrimDisabled ||
         Vcb->Journal.FreedBlocks == 0 || IsVcbReadOnly(Vcb) ||
-        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+        FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED | VCB_DEVICE_REMOVED)) {
         return;
     }
 
-    Request = Ext2AllocatePool(PagedPool, sizeof(EXT2_TRIM_REQUEST),
-                               EXT2_TRIM_MAGIC);
-    if (Request == NULL) {
-        return;
-    }
-
-    /* no block can be allocated while this is held */
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
 
     for (Index = 0;
-         FsRtlGetNextLargeMcbEntry(&Vcb->Journal.Freed, Index,
-                                   &Vbn, &Lbn, &Length);
+         rc && FsRtlGetNextLargeMcbEntry(&Vcb->Journal.Freed, Index,
+                                         &Vbn, &Lbn, &Length);
          Index++) {
 
-        /* Vbn is the block number plus 1, Lbn is -1 for what isn't freed */
         if (Lbn == -1 || Vbn <= 0 || Length <= 0) {
             continue;
         }
 
-        if (!Ext2TrimAdd(Vcb, Request, &Count, Vbn - 1, Length)) {
-            break;
+        __try {
+            rc = FsRtlAddLargeMcbEntry(&Vcb->Trim.Pending, Vbn, Vbn, Length);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
         }
     }
 
-    if (Count > 0) {
-        Ext2TrimSend(Vcb, Request, Count);
+    /* the device could be too slow */
+    if (FsRtlNumberOfRunsInLargeMcb(&Vcb->Trim.Pending) >
+        EXT2_TRIM_MAX_PENDING) {
+        Ext2ClearAllExtents(&Vcb->Trim.Pending);
     }
+
+    Ext2TrimStart(Vcb);
 
     ExReleaseResourceLite(&Vcb->MetaBlock);
-
-    Ext2FreePool(Request, EXT2_TRIM_MAGIC);
-}
-
-/* Blocks are being allocated again, on a volume without a journal.
-   Vcb->MetaBlock must be held exclusive. */
-VOID
-Ext2TrimForget(
-    IN PEXT2_VCB    Vcb,
-    IN ULONG        Block,
-    IN ULONG        Number
-)
-{
-    __try {
-        FsRtlRemoveLargeMcbEntry(&Vcb->Journal.Freed,
-                                 (LONGLONG)Block + 1, Number);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        /* not enough memory to split a run: forget all of them, since these
-           blocks must not be trimmed. FSCTL_EXT2_TRIM_FREE_SPACE needs a
-           complete list, so stop trimming. */
-        Ext2ClearAllExtents(&Vcb->Journal.Freed);
-        Vcb->TrimFailed = TRUE;
-    }
 }
 
 /* Same as what a commit does with the freed blocks, for the volumes without a
@@ -335,8 +702,8 @@ Ext2TrimLoadBitmap(
         goto errorout;
     }
 
-    /* the disk still refers to these */
-    if (Vcb->Journal.FreedBlocks) {
+    /* the disk still refers to these, or they are already being trimmed */
+    if (IsVcbHidingBlocks(Vcb)) {
         Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
                                   EXT2_FIRST_DATA_BLOCK, Bitmap);
     }
@@ -351,60 +718,86 @@ errorout:
     return Status;
 }
 
-/* Trim the free blocks of a group that are in the range [Start, End) of the
-   volume. Journal.Lock must be held exclusive. */
+/* Begin a request for free blocks in the range [*Next, End) of the volume, that
+   are in the same group. *Next is moved after them, or to the next group if there
+   are no others. Journal.Lock must be held exclusive. */
 static NTSTATUS
-Ext2TrimGroup(
-    IN PEXT2_VCB            Vcb,
-    IN ULONG                Group,
-    IN ULONGLONG            Start,
-    IN ULONGLONG            End,
-    IN ULONGLONG            Minimum,
-    IN PEXT2_TRIM_REQUEST   Request,
-    IN PULONG               Buffer,
-    IN OUT PULONGLONG       Trimmed
+Ext2TrimChooseFree(
+    IN PEXT2_VCB        Vcb,
+    IN OUT PULONGLONG   Next,
+    IN ULONGLONG        End,
+    IN ULONGLONG        Minimum,
+    OUT PEXT2_TRIM_WORK Work,
+    IN PULONG           Buffer
 )
 {
     RTL_BITMAP  Bitmap;
-    ULONGLONG   First, Blocks = 0;
-    ULONG       From, To, Index, Number, Count = 0;
-    BOOLEAN     rc = TRUE;
+    ULONGLONG   First, Limit;
+    ULONG       Group = 0, From, To, Index, Number;
     NTSTATUS    Status;
 
+    Work->Count = 0;
+    Work->Blocks = 0;
+
+    if (*Next > EXT2_FIRST_DATA_BLOCK) {
+        Group = (ULONG)((*Next - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP);
+    }
     First = (ULONGLONG)Group * BLOCKS_PER_GROUP + EXT2_FIRST_DATA_BLOCK;
 
     /* no block can be allocated while this is held */
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    /* as for a volume that is locked, see Ext2TrimSuspend */
+    if (!Ext2TrimIsAllowed(Vcb)) {
+        Status = STATUS_DEVICE_BUSY;
+        goto errorout;
+    }
+
+    /* too many free blocks are already in use by requests */
+    Limit = Ext2TrimQueryLimit(Vcb);
+    if (Limit == 0 && !IsListEmpty(&Vcb->Trim.Requests)) {
+        Status = STATUS_DEVICE_BUSY;
+        goto errorout;
+    }
 
     Status = Ext2TrimLoadBitmap(Vcb, Group, Buffer, &Bitmap);
     if (!NT_SUCCESS(Status)) {
         goto errorout;
     }
 
-    From = (Start > First) ? (ULONG)(Start - First) : 0;
+    From = (*Next > First) ? (ULONG)(*Next - First) : 0;
     To = (ULONG)min(Bitmap.SizeOfBitMap, End - First);
 
-    while (rc && From < To) {
+    while (From < To) {
         Number = RtlFindNextForwardRunClear(&Bitmap, From, &Index);
         if (Number == 0 || Index >= To) {
+            From = To;
             break;
         }
         Number = min(Number, To - Index);
-        if (Number >= Minimum) {
-            rc = Ext2TrimAdd(Vcb, Request, &Count, First + Index, Number);
-            Blocks += Number;
-        }
         From = Index + Number;
+        if (Number < Minimum) {
+            continue;
+        }
+        if (Work->Count == EXT2_TRIM_RANGES || Work->Blocks >= Limit) {
+            From = Index;
+            break;
+        }
+        if (Number > Limit - Work->Blocks) {
+            Number = (ULONG)(Limit - Work->Blocks);
+            From = Index + Number;
+        }
+        Ext2TrimAdd(Vcb, Work, First + Index, Number);
     }
 
-    if (rc && Count > 0) {
-        rc = Ext2TrimSend(Vcb, Request, Count);
+    if (Work->Count) {
+        Ext2TrimBegin(Vcb, Work);
     }
 
-    if (rc) {
-        *Trimmed += Blocks;
+    if (From < To) {
+        *Next = First + From;
     } else {
-        Status = STATUS_NOT_SUPPORTED;
+        *Next = min(End, First + BLOCKS_PER_GROUP);
     }
 
 errorout:
@@ -459,10 +852,10 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_FCBVCB                Xcb;
     EXT2_TRIM_INPUT             Input;
     PEXT2_TRIM_OUTPUT           Output;
-    PEXT2_TRIM_REQUEST          Request = NULL;
+    PEXT2_TRIM_WORK             Work = NULL;
     PULONG                      Buffer = NULL;
-    ULONGLONG                   Start, End, Next, Trimmed = 0;
-    ULONG                       Group, i;
+    ULONGLONG                   Start, End, Next, Last, Trimmed = 0;
+    ULONG                       Tries = 0;
     NTSTATUS                    Status = STATUS_SUCCESS;
 
     __try {
@@ -512,42 +905,58 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
         End = Start + min((ULONGLONG)Input.ClusterCount, TOTAL_BLOCKS - Start);
         Next = Start;
 
-        Request = Ext2AllocatePool(PagedPool, sizeof(EXT2_TRIM_REQUEST),
-                                   EXT2_TRIM_MAGIC);
+        Work = Ext2AllocatePool(PagedPool, sizeof(EXT2_TRIM_WORK),
+                                EXT2_TRIM_MAGIC);
         Buffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE, EXT2_TRIM_MAGIC);
-        if (Request == NULL || Buffer == NULL) {
+        if (Work == NULL || Buffer == NULL) {
             Status = STATUS_INSUFFICIENT_RESOURCES;
             __leave;
         }
 
         Ext2TrimReadSetting();
 
-        for (i = 0; i < EXT2_TRIM_MAX_GROUPS; i++) {
+        /* what was deleted is already being trimmed */
+        Ext2TrimWaitIdle(Vcb, 50);
+
+        Last = min(End, Start + (ULONGLONG)EXT2_TRIM_MAX_GROUPS *
+                                BLOCKS_PER_GROUP);
+
+        while (TRUE) {
+
+            Work->Count = 0;
 
             /* no operation can be in progress: a block must not be trimmed
                between its allocation and its use, or while a bitmap is being
-               initialized. Other threads can work between two groups. */
+               initialized. Other threads can work during the request. */
             ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
 
             Status = Ext2TrimCheckVolume(Vcb);
-            if (NT_SUCCESS(Status) && Next < End) {
-                Group = 0;
-                if (Next > EXT2_FIRST_DATA_BLOCK) {
-                    Group = (ULONG)((Next - EXT2_FIRST_DATA_BLOCK) /
-                                    BLOCKS_PER_GROUP);
-                }
-                Status = Ext2TrimGroup(Vcb, Group, Next, End,
-                                       max(Input.MinimumClusters, 1),
-                                       Request, Buffer, &Trimmed);
-                if (NT_SUCCESS(Status)) {
-                    Next = min(End, ((ULONGLONG)Group + 1) * BLOCKS_PER_GROUP +
-                                    EXT2_FIRST_DATA_BLOCK);
-                }
+            if (NT_SUCCESS(Status) && Next < Last) {
+                Status = Ext2TrimChooseFree(Vcb, &Next, Last,
+                                            max(Input.MinimumClusters, 1),
+                                            Work, Buffer);
             }
 
             ExReleaseResourceLite(&Vcb->Journal.Lock);
 
-            if (!NT_SUCCESS(Status) || Next >= End) {
+            if (Status == STATUS_DEVICE_BUSY && ++Tries <= 300) {
+                Ext2Sleep(10);
+                continue;
+            }
+            if (!NT_SUCCESS(Status)) {
+                break;
+            }
+            Tries = 0;
+
+            if (Work->Count) {
+                if (!Ext2TrimSend(Vcb, Work)) {
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+                }
+                Trimmed += Work->Blocks;
+            }
+
+            if (Next >= Last) {
                 break;
             }
         }
@@ -560,8 +969,8 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
 
     } __finally {
 
-        if (Request) {
-            Ext2FreePool(Request, EXT2_TRIM_MAGIC);
+        if (Work) {
+            Ext2FreePool(Work, EXT2_TRIM_MAGIC);
         }
         if (Buffer) {
             Ext2FreePool(Buffer, EXT2_TRIM_MAGIC);

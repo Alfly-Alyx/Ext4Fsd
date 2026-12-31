@@ -521,6 +521,9 @@ int Ext2LinuxError (NTSTATUS Status)
     case STATUS_INSUFFICIENT_RESOURCES:
         return (-ENOMEM);
 
+    case STATUS_DISK_FULL:
+        return (-ENOSPC);
+
     case STATUS_PAGEFILE_QUOTA:
     case STATUS_NO_MEMORY:
     case STATUS_CONFLICTING_ADDRESSES:
