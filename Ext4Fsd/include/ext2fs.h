@@ -647,9 +647,15 @@ typedef struct _EXT2_JOURNAL {
     // Protects the Stash
     ERESOURCE                   StashLock;
 
-    // Blocks freed since the last commit, protected by Vcb->MetaBlock
+    // Blocks freed since the metadata was last written to its final place,
+    // protected by Vcb->MetaBlock
     LARGE_MCB                   Freed;
     ULONGLONG                   FreedBlocks;
+
+    // Metadata that is committed but was only written to the log
+    LARGE_MCB                   Pending;
+    ULONG                       PendingBlocks;  /* used in the log */
+    BOOLEAN                     PendingSuper;   /* with the superblock */
 
     // Modified metadata that left the cache before being committed
     LIST_ENTRY                  Stash[EXT2_JOURNAL_HASH];
@@ -683,7 +689,7 @@ typedef struct _EXT2_JOURNAL {
     ULONG                       First;
     ULONG                       Last;
     ULONG                       Head;           /* next block to be used */
-    ULONG                       TailBlocks;     /* size of last transaction */
+    ULONG                       TailBlocks;     /* size of what the log had */
     ULONG                       Sequence;       /* next transaction */
 
     // Where the journal file is on the disk
@@ -3201,6 +3207,9 @@ Ext2JournalSync(
     IN PEXT2_VCB    Vcb,
     IN BOOLEAN      bClean
 );
+
+NTSTATUS
+Ext2JournalSyncLog(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2JournalTryCommit(IN PEXT2_VCB Vcb);

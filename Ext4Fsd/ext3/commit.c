@@ -19,9 +19,13 @@
  *    3. to its final place on the disk,                   then flushes.
  *
  * If the machine stops before the end of 2, the transaction never happened. If
- * it stops later, Linux, e2fsck or Ext2RecoverJournal finish the work. Since 3
- * is always done before the next commit, only one transaction is ever needed in
- * the journal, so revoke records are not needed.
+ * it stops later, Linux, e2fsck or Ext2RecoverJournal finish the work.
+ *
+ * When a file is closed on a device that can be unplugged, 3 is delayed until
+ * the next regular commit, so that many small files don't need many writes at
+ * the same places. Journal.Pending records what is only in the log. The blocks
+ * freed in the meantime are not allocated again before 3, so a transaction that
+ * is replayed can't overwrite anything else: revoke records are not needed.
  *
  * In the meantime, uncommitted metadata must not reach its final place:
  * when the memory manager writes a page of the volume stream, the modified
@@ -36,8 +40,8 @@
  * a checksum that Linux verifies before it replays the journal, so the volume
  * can't be mounted if the machine stops when half of it is written.
  *
- * Blocks freed since the last commit are not allocated again before the next
- * one: the metadata on the disk still refers to them.
+ * Blocks freed since 3 was last done are not allocated again before the next
+ * time: the metadata on the disk still refers to them.
  *
  * Journal.Lock is held shared by whoever modifies the metadata, and exclusive
  * by a commit. It must be acquired before Vcb->MainResource and the Fcb locks,
@@ -79,12 +83,26 @@ typedef struct _EXT2_JOURNAL_STASH {
 
 /* enumeration of the modified blocks */
 typedef struct _EXT2_JOURNAL_CURSOR {
-    ULONG           Index;      /* next run in Vcb->Extents */
+    PLARGE_MCB      Mcb;        /* Vcb->Extents or Journal.Pending */
+    BOOLEAN         SkipSuper;  /* without the superblock */
+    ULONG           Index;      /* next run in Mcb */
     ULONGLONG       Block;      /* current block */
     ULONGLONG       End;        /* end of the current run */
 } EXT2_JOURNAL_CURSOR, *PEXT2_JOURNAL_CURSOR;
 
 /* FUNCTIONS ***************************************************************/
+
+/* Start an enumeration of the blocks that are not committed */
+static VOID
+Ext2JournalInitCursor(
+    IN PEXT2_VCB                    Vcb,
+    OUT PEXT2_JOURNAL_CURSOR        Cursor
+)
+{
+    RtlZeroMemory(Cursor, sizeof(*Cursor));
+    Cursor->Mcb = &Vcb->Extents;
+    Cursor->SkipSuper = Vcb->Journal.SkipSuper;
+}
 
 static BOOLEAN
 Ext2JournalNextRun(
@@ -95,7 +113,7 @@ Ext2JournalNextRun(
     LONGLONG    Vbn, Lbn, Length;
     ULONGLONG   Start, End;
 
-    while (FsRtlGetNextLargeMcbEntry(&Vcb->Extents, Cursor->Index,
+    while (FsRtlGetNextLargeMcbEntry(Cursor->Mcb, Cursor->Index,
                                      &Vbn, &Lbn, &Length)) {
 
         Cursor->Index++;
@@ -103,7 +121,7 @@ Ext2JournalNextRun(
             continue;
         }
 
-        /* from units of Vcb->Extents to blocks */
+        /* from units to blocks */
         Start = ((ULONGLONG)(Vbn - 1) << Vcb->IoUnitBits) >> BLOCK_BITS;
         End = (((ULONGLONG)(Vbn - 1 + Length) << Vcb->IoUnitBits) +
                BLOCK_SIZE - 1) >> BLOCK_BITS;
@@ -112,7 +130,7 @@ Ext2JournalNextRun(
         if (Start < Cursor->End) {
             Start = Cursor->End;
         }
-        if (Vcb->Journal.SkipSuper &&
+        if (Cursor->SkipSuper &&
             Start == (SUPER_BLOCK_OFFSET >> BLOCK_BITS)) {
             Start++;
         }
@@ -145,9 +163,10 @@ Ext2JournalNextBlock(
 static ULONG
 Ext2JournalCountBlocks(IN PEXT2_VCB Vcb)
 {
-    EXT2_JOURNAL_CURSOR Cursor = {0};
+    EXT2_JOURNAL_CURSOR Cursor;
     ULONGLONG           Count = 0;
 
+    Ext2JournalInitCursor(Vcb, &Cursor);
     while (Ext2JournalNextRun(Vcb, &Cursor)) {
         Count += Cursor.End - Cursor.Block;
     }
@@ -459,36 +478,80 @@ Ext2JournalIsSuperWritten(IN PEXT2_VCB Vcb)
     return RtlEqualMemory(Disk, es, sizeof(*es));
 }
 
-/* Write all the modified metadata to its final place */
+/* Write the metadata that a cursor enumerates to its final place */
 static NTSTATUS
 Ext2JournalWriteHome(
-    IN PEXT2_VCB    Vcb,
-    IN PVOID        Buffer,
-    IN ULONG        BufferBlocks
+    IN PEXT2_VCB                    Vcb,
+    IN OUT PEXT2_JOURNAL_CURSOR     Cursor,
+    IN PVOID                        Buffer,
+    IN ULONG                        BufferBlocks
 )
 {
-    EXT2_JOURNAL_CURSOR Cursor = {0};
     ULONG               Count;
     NTSTATUS            Status = STATUS_SUCCESS;
 
-    while (NT_SUCCESS(Status) && Ext2JournalNextRun(Vcb, &Cursor)) {
+    while (NT_SUCCESS(Status) && Ext2JournalNextRun(Vcb, Cursor)) {
 
-        while (Cursor.Block < Cursor.End) {
+        while (Cursor->Block < Cursor->End) {
 
-            Count = (ULONG)min(Cursor.End - Cursor.Block, BufferBlocks);
-            Status = Ext2JournalReadCache(Vcb, Cursor.Block, Count, Buffer);
+            Count = (ULONG)min(Cursor->End - Cursor->Block, BufferBlocks);
+            Status = Ext2JournalReadCache(Vcb, Cursor->Block, Count, Buffer);
             if (NT_SUCCESS(Status)) {
-                Status = Ext2WriteSync(Vcb, Cursor.Block << BLOCK_BITS,
+                Status = Ext2WriteSync(Vcb, Cursor->Block << BLOCK_BITS,
                                        Count << BLOCK_BITS, Buffer);
             }
             if (!NT_SUCCESS(Status)) {
                 break;
             }
-            Cursor.Block += Count;
+            Cursor->Block += Count;
         }
     }
 
     return Status;
+}
+
+/* Same for what is only in the log. If that fails, the log still has it. */
+static NTSTATUS
+Ext2JournalWritePending(
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bSkipSuper
+)
+{
+    PEXT2_JOURNAL       Journal = &Vcb->Journal;
+    EXT2_JOURNAL_CURSOR Cursor;
+
+    Ext2JournalInitCursor(Vcb, &Cursor);
+    Cursor.Mcb = &Journal->Pending;
+    Cursor.SkipSuper = bSkipSuper;
+
+    return Ext2JournalWriteHome(Vcb, &Cursor, Journal->Buffer,
+                                Journal->BufferBlocks);
+}
+
+/* Add what was just committed to Journal.Pending. Returns FALSE if there is not
+   enough memory, a part of it can be missing then. */
+static BOOLEAN
+Ext2JournalAddPending(IN PEXT2_VCB Vcb)
+{
+    LONGLONG    Vbn, Lbn, Length;
+    ULONG       Index;
+    BOOLEAN     rc = TRUE;
+
+    __try {
+        for (Index = 0;
+             rc && FsRtlGetNextLargeMcbEntry(&Vcb->Extents, Index,
+                                             &Vbn, &Lbn, &Length);
+             Index++) {
+            if (Lbn != -1 && Vbn > 0 && Length > 0) {
+                rc = FsRtlAddLargeMcbEntry(&Vcb->Journal.Pending,
+                                           Vbn, Lbn, Length);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        rc = FALSE;
+    }
+
+    return rc;
 }
 
 static VOID
@@ -524,6 +587,10 @@ Ext2JournalSetWritten(IN PEXT2_VCB Vcb)
     Ext2JournalDropStash(Vcb);
     ExReleaseResourceLite(&Journal->StashLock);
 
+    Ext2ClearAllExtents(&Journal->Pending);
+    Journal->PendingBlocks = 0;
+    Journal->PendingSuper = FALSE;
+
     if (Journal->FreedBlocks) {
         Ext2ClearAllExtents(&Journal->Freed);
         Journal->FreedBlocks = 0;
@@ -533,8 +600,31 @@ Ext2JournalSetWritten(IN PEXT2_VCB Vcb)
     InterlockedExchange(&Vcb->MetadataDirty, 0);
 }
 
-/* The journal can't be trusted any more. Its last transaction is complete or
-   does not exist, so leave it to the next mount and stop writing. */
+/* The log is now the same as the cache. Returns FALSE if something has to be
+   written to its final place at once, because it's not in the cache. */
+static BOOLEAN
+Ext2JournalSetCommitted(IN PEXT2_VCB Vcb)
+{
+    PEXT2_JOURNAL   Journal = &Vcb->Journal;
+    BOOLEAN         rc = FALSE;
+
+    ExAcquireResourceExclusiveLite(&Journal->StashLock, TRUE);
+    if (Journal->StashCount == 0) {
+        Ext2ClearAllExtents(&Vcb->Extents);
+        rc = TRUE;
+    }
+    ExReleaseResourceLite(&Journal->StashLock);
+
+    if (rc) {
+        InterlockedExchange(&Journal->DirtyUnits, 0);
+        InterlockedExchange(&Vcb->MetadataDirty, 0);
+    }
+
+    return rc;
+}
+
+/* The journal can't be trusted any more. Its last transactions are complete or
+   do not exist, so leave it to the next mount and stop writing. */
 static VOID
 Ext2JournalAbort(
     IN PEXT2_VCB    Vcb,
@@ -588,13 +678,15 @@ Ext2JournalWriteBody(
 )
 {
     PEXT2_JOURNAL       Journal = &Vcb->Journal;
-    EXT2_JOURNAL_CURSOR Cursor = {0};
+    EXT2_JOURNAL_CURSOR Cursor;
     journal_header_t   *Header = (journal_header_t *)Journal->Buffer;
     ULONGLONG           Block;
     PUCHAR              Data, Tag;
     ULONG               i, Count, Flags, Checksum;
     __be32              Sequence = cpu_to_be32(Journal->Sequence);
     NTSTATUS            Status = STATUS_SUCCESS;
+
+    Ext2JournalInitCursor(Vcb, &Cursor);
 
     while (Number > 0) {
 
@@ -717,11 +809,12 @@ Ext2JournalWriteCommitBlock(
 static NTSTATUS
 Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
 {
-    PEXT2_JOURNAL   Journal = &Vcb->Journal;
-    __le16          State = Vcb->SuperBlock->s_state;
-    NTSTATUS        Status;
+    PEXT2_JOURNAL       Journal = &Vcb->Journal;
+    EXT2_JOURNAL_CURSOR Cursor;
+    __le16              State = Vcb->SuperBlock->s_state;
+    NTSTATUS            Status;
 
-    /* the last transaction must not be replayed over what follows */
+    /* the last transactions must not be replayed over what follows */
     Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
@@ -737,7 +830,12 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
     Ext2SaveSuper(NULL, Vcb);
 
-    Status = Ext2JournalWriteHome(Vcb, Journal->Buffer, Journal->BufferBlocks);
+    Ext2JournalInitCursor(Vcb, &Cursor);
+    Status = Ext2JournalWriteHome(Vcb, &Cursor, Journal->Buffer,
+                                  Journal->BufferBlocks);
+    if (NT_SUCCESS(Status)) {
+        Status = Ext2JournalWritePending(Vcb, TRUE);
+    }
     if (NT_SUCCESS(Status)) {
         Status = Ext2FlushDisk(Vcb);
     }
@@ -781,13 +879,19 @@ Ext2JournalWaitForData(IN PEXT2_VCB Vcb)
     return (Journal->DataWrites == 0);
 }
 
-/* Commit everything that was modified. Journal.Lock must be held exclusive. */
+/* Commit everything that was modified. If bLogOnly is set, it can be written to
+   its final place by a later commit. Journal.Lock must be held exclusive. */
 static NTSTATUS
-Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
+Ext2JournalCommitAll(
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bLogOnly
+)
 {
-    PEXT2_JOURNAL   Journal = &Vcb->Journal;
-    ULONG           Number, Needed, Size, Start, Head;
-    NTSTATUS        Status;
+    PEXT2_JOURNAL       Journal = &Vcb->Journal;
+    EXT2_JOURNAL_CURSOR Cursor;
+    ULONG               Number, Needed, Size, Head;
+    BOOLEAN             bAdded = TRUE;
+    NTSTATUS            Status;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Journal->Lock));
 
@@ -795,7 +899,7 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         return STATUS_MEDIA_WRITE_PROTECTED;
     }
 
-    if (Ext2JournalCountBlocks(Vcb) == 0) {
+    if (Ext2JournalCountBlocks(Vcb) == 0 && Journal->PendingBlocks == 0) {
         Ext2JournalSetWritten(Vcb);
         return STATUS_SUCCESS;
     }
@@ -823,14 +927,17 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
     Number = Ext2JournalCountBlocks(Vcb);
     if (Number == 0) {
         /* Ext2JournalDeactivate will write the superblock */
-        Ext2JournalSetWritten(Vcb);
-        return STATUS_SUCCESS;
+        if (Journal->PendingBlocks == 0) {
+            Ext2JournalSetWritten(Vcb);
+            return STATUS_SUCCESS;
+        }
+        goto writehome;
     }
     Needed = Number + (Number + Journal->TagsPerBlock - 1) /
              Journal->TagsPerBlock + 1;
     Size = Journal->Last - Journal->First;
 
-    if (Needed + 1 > Size) {
+    if (Journal->PendingBlocks + Needed + 1 > Size) {
         Status = Ext2JournalWriteOversized(Vcb);
         if (!NT_SUCCESS(Status)) {
             Ext2JournalAbort(Vcb, Status);
@@ -838,14 +945,17 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         return Status;
     }
 
-    Start = Head = Journal->Head;
+    Head = Journal->Head;
+    Status = STATUS_SUCCESS;
 
     /* The new start of the log reaches the disk with the transaction. But the
-       superblock must not refer to the last transaction while it's being
-       overwritten. */
-    Status = Ext2JournalWriteJsb(Vcb, Start, Journal->Sequence);
-    if (NT_SUCCESS(Status) && Needed + Journal->TailBlocks >= Size) {
-        Status = Ext2FlushDisk(Vcb);
+       superblock must not refer to the last transactions while they are being
+       overwritten. If they are still needed, this one is added after them. */
+    if (Journal->PendingBlocks == 0) {
+        Status = Ext2JournalWriteJsb(Vcb, Head, Journal->Sequence);
+        if (NT_SUCCESS(Status) && Needed + Journal->TailBlocks >= Size) {
+            Status = Ext2FlushDisk(Vcb);
+        }
     }
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalWriteBody(Vcb, Number, &Head);
@@ -863,8 +973,32 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
     if (NT_SUCCESS(Status)) {
         Status = Ext2FlushDisk(Vcb);
     }
-    if (NT_SUCCESS(Status)) {
-        Status = Ext2JournalWriteHome(Vcb, Journal->Buffer,
+    if (!NT_SUCCESS(Status)) {
+        Ext2JournalAbort(Vcb, Status);
+        return Status;
+    }
+
+    RtlCopyMemory(Journal->Super, Vcb->SuperBlock, sizeof(*Journal->Super));
+    Journal->Head = Head;
+    Journal->Sequence++;
+    Journal->PendingBlocks += Needed;
+    if (!Journal->SkipSuper) {
+        Journal->PendingSuper = TRUE;
+    }
+
+    /* keep enough space in the log for the next transactions */
+    bAdded = Ext2JournalAddPending(Vcb);
+    if (bLogOnly && bAdded && Journal->PendingBlocks <= Size / 4 &&
+        Ext2JournalSetCommitted(Vcb)) {
+        return STATUS_SUCCESS;
+    }
+
+writehome:
+
+    Status = Ext2JournalWritePending(Vcb, !Journal->PendingSuper);
+    if (NT_SUCCESS(Status) && !bAdded) {
+        Ext2JournalInitCursor(Vcb, &Cursor);
+        Status = Ext2JournalWriteHome(Vcb, &Cursor, Journal->Buffer,
                                       Journal->BufferBlocks);
     }
     if (NT_SUCCESS(Status)) {
@@ -875,10 +1009,7 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         return Status;
     }
 
-    RtlCopyMemory(Journal->Super, Vcb->SuperBlock, sizeof(*Journal->Super));
-    Journal->TailBlocks = Needed;
-    Journal->Head = Head;
-    Journal->Sequence++;
+    Journal->TailBlocks = Journal->PendingBlocks;
 
     /* a crash can't bring back the freed blocks any more */
     Ext2TrimFreed(Vcb);
@@ -888,9 +1019,12 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
 }
 
 static NTSTATUS
-Ext2JournalCommit(IN PEXT2_VCB Vcb)
+Ext2JournalCommit(
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bLogOnly
+)
 {
-    NTSTATUS        Status = Ext2JournalCommitAll(Vcb);
+    NTSTATUS        Status = Ext2JournalCommitAll(Vcb, bLogOnly);
 
     Vcb->Journal.SkipSuper = FALSE;
 
@@ -966,7 +1100,7 @@ Ext2JournalSync(
 
     ExAcquireResourceExclusiveLite(&Journal->Lock, TRUE);
     __try {
-        Status = Ext2JournalCommit(Vcb);
+        Status = Ext2JournalCommit(Vcb, FALSE);
         if (NT_SUCCESS(Status) && bClean) {
             Status = Ext2JournalDeactivate(Vcb);
         }
@@ -979,6 +1113,33 @@ Ext2JournalSync(
         ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
         Ext2FlushVcb(Vcb);
         ExReleaseResourceLite(&Vcb->MainResource);
+    }
+
+    return Status;
+}
+
+/* The device could be unplugged: commit, but write only to the log. The regular
+   commit does the rest. Same locks as Ext2JournalSync. */
+NTSTATUS
+Ext2JournalSyncLog(IN PEXT2_VCB Vcb)
+{
+    PEXT2_JOURNAL   Journal = &Vcb->Journal;
+    NTSTATUS        Status;
+
+    if (!IsVcbJournaling(Vcb) ||
+        ExIsResourceAcquiredSharedLite(&Journal->Lock)) {
+        return STATUS_SUCCESS;
+    }
+
+    ExAcquireResourceExclusiveLite(&Journal->Lock, TRUE);
+    __try {
+        /* another thread could have done it while this one was waiting */
+        Status = STATUS_SUCCESS;
+        if (Vcb->MetadataDirty) {
+            Status = Ext2JournalCommit(Vcb, TRUE);
+        }
+    } __finally {
+        ExReleaseResourceLite(&Journal->Lock);
     }
 
     return Status;
@@ -998,7 +1159,7 @@ Ext2JournalTryCommit(IN PEXT2_VCB Vcb)
     }
 
     __try {
-        Status = Ext2JournalCommit(Vcb);
+        Status = Ext2JournalCommit(Vcb, FALSE);
     } __finally {
         ExReleaseResourceLite(&Journal->Lock);
     }
@@ -1049,7 +1210,7 @@ Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb)
     Journal->BusyCount = 0;
 
     __try {
-        Status = Ext2JournalCommit(Vcb);
+        Status = Ext2JournalCommit(Vcb, FALSE);
         if (NT_SUCCESS(Status) && !bDirty) {
             /* nothing was modified since the last time */
             Status = Ext2JournalDeactivate(Vcb);
@@ -1409,7 +1570,8 @@ Ext2JournalHideFreed(
 BOOLEAN
 Ext2IsMetadataWritten(IN PEXT2_VCB Vcb)
 {
-    return (Ext2JournalCountBlocks(Vcb) == 0);
+    return (Vcb->Journal.PendingBlocks == 0 &&
+            Ext2JournalCountBlocks(Vcb) == 0);
 }
 
 /* Write what Ext2FlushVcb had to skip, when nothing is journaled yet. Used by
@@ -1417,9 +1579,10 @@ Ext2IsMetadataWritten(IN PEXT2_VCB Vcb)
 NTSTATUS
 Ext2WriteRemainingMetadata(IN PEXT2_VCB Vcb)
 {
-    PVOID       Buffer;
-    ULONG       Blocks = max(EXT2_JOURNAL_BUFFER_SIZE >> BLOCK_BITS, 1);
-    NTSTATUS    Status;
+    EXT2_JOURNAL_CURSOR Cursor;
+    PVOID               Buffer;
+    ULONG               Blocks = max(EXT2_JOURNAL_BUFFER_SIZE >> BLOCK_BITS, 1);
+    NTSTATUS            Status;
 
     if (IsVcbJournaling(Vcb) || Ext2JournalCountBlocks(Vcb) == 0) {
         return STATUS_SUCCESS;
@@ -1431,7 +1594,8 @@ Ext2WriteRemainingMetadata(IN PEXT2_VCB Vcb)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Status = Ext2JournalWriteHome(Vcb, Buffer, Blocks);
+    Ext2JournalInitCursor(Vcb, &Cursor);
+    Status = Ext2JournalWriteHome(Vcb, &Cursor, Buffer, Blocks);
     if (NT_SUCCESS(Status)) {
         Status = Ext2FlushDisk(Vcb);
     }
@@ -1626,6 +1790,13 @@ Ext2JournalInitialize(IN PEXT2_VCB Vcb)
     RtlZeroMemory(Journal, sizeof(EXT2_JOURNAL));
 
     FsRtlInitializeLargeMcb(&Journal->Freed, PagedPool);
+    __try {
+        FsRtlInitializeLargeMcb(&Journal->Pending, PagedPool);
+    } __finally {
+        if (AbnormalTermination()) {
+            FsRtlUninitializeLargeMcb(&Journal->Freed);
+        }
+    }
     ExInitializeResourceLite(&Journal->Lock);
     ExInitializeResourceLite(&Journal->StashLock);
     KeInitializeEvent(&Journal->DataWritten, NotificationEvent, FALSE);
@@ -1652,6 +1823,7 @@ Ext2JournalDestroy(IN PEXT2_VCB Vcb)
 
     Ext2JournalDropStash(Vcb);
     Ext2JournalFreeBuffers(Vcb);
+    FsRtlUninitializeLargeMcb(&Journal->Pending);
     FsRtlUninitializeLargeMcb(&Journal->Freed);
     ExDeleteResourceLite(&Journal->StashLock);
     ExDeleteResourceLite(&Journal->Lock);
