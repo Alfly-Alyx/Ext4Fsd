@@ -347,6 +347,61 @@ out:
     return rc;
 }
 
+/*
+ * BitLocker keeps three copies of its keys at fixed places in the partition.
+ * The filesystem has these blocks marked as bad, but resize2fs forgets that
+ * when it moves blocks, and a smaller partition would cut a copy off. The
+ * volume itself is decrypted, so this can only be seen on the disk. Also TRUE
+ * if it can't be found out.
+ */
+static BOOL IsBitLocker(HANDLE Volume)
+{
+    static const UCHAR ToGo[2][16] = {
+        { 0x3B, 0xD6, 0x67, 0x49, 0x29, 0x2E, 0xD8, 0x4A,
+          0x83, 0x99, 0xF6, 0xA3, 0x39, 0xE3, 0xD0, 0x01 },
+        { 0x3B, 0x4D, 0xA8, 0x92, 0x80, 0xDD, 0x0E, 0x4D,
+          0x9E, 0x4E, 0xB1, 0xE3, 0x28, 0x4E, 0xAE, 0xD8 }
+    };
+    VOLUME_DISK_EXTENTS Extents;
+    CHAR                Path[40];
+    PUCHAR              Buffer;
+    HANDLE              Disk;
+    DWORD               Bytes;
+    BOOL                Found = TRUE;
+    int                 i;
+
+    if (!Control(Volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0,
+                 &Extents, sizeof(Extents))) {
+        /* a volume of another program, or one with several parts */
+        return FALSE;
+    }
+    _snprintf(Path, sizeof(Path), "\\\\.\\PhysicalDrive%lu",
+              Extents.Extents[0].DiskNumber);
+    Disk = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_EXISTING, 0, NULL);
+    if (Disk == INVALID_HANDLE_VALUE) {
+        return TRUE;
+    }
+    Buffer = (PUCHAR)VirtualAlloc(NULL, 4096, MEM_COMMIT, PAGE_READWRITE);
+    if (Buffer &&
+        SetFilePointerEx(Disk, Extents.Extents[0].StartingOffset, NULL,
+                         FILE_BEGIN) &&
+        ReadFile(Disk, Buffer, 4096, &Bytes, NULL) && Bytes == 4096) {
+        Found = memcmp(Buffer + 3, "-FVE-FS-", 8) == 0;
+        for (i = 0; i < 2; i++) {
+            if (memcmp(Buffer + 160, ToGo[i], 16) == 0 ||
+                memcmp(Buffer + 424, ToGo[i], 16) == 0) {
+                Found = TRUE;
+            }
+        }
+    }
+    if (Buffer) {
+        VirtualFree(Buffer, 0, MEM_RELEASE);
+    }
+    CloseHandle(Disk);
+    return Found;
+}
+
 BOOL Ext2ResizeQuerySizes(PEXT2_RESIZE Resize)
 {
     PARTITION_INFORMATION_EX    Partition;
@@ -364,6 +419,11 @@ BOOL Ext2ResizeQuerySizes(PEXT2_RESIZE Resize)
         return FailError(Resize, "The drive can't be opened", GetLastError());
     }
     if (!ReadSuperblock(Resize, Handle)) {
+        goto out;
+    }
+    if (IsBitLocker(Handle)) {
+        Fail(Resize, "This drive uses BitLocker. The size of an ext2, ext3 or "
+             "ext4 volume in BitLocker can't be changed.");
         goto out;
     }
     if (!Control(Handle, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &Length,

@@ -86,7 +86,8 @@ Changes to the source code in git after latest release
       free space directly after it. Disk Management and diskpart
       can't be used for this: Windows only accepts NTFS there. The
       volume can't be used while its size is changed, and an open file
-      stops it before anything is done. This needs resize2fs from
+      stops it before anything is done. Volumes in BitLocker are
+      refused. This needs resize2fs from
       e2fsprogs, built for Windows by Ext2Fsck/build.sh.
 
     - An installation program that contains e2fsck.exe or resize2fs.exe
