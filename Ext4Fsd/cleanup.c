@@ -284,7 +284,13 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) &&
                     (Fcb->SectionObject.DataSectionObject != NULL)) {
 
-                if (!IsVcbReadOnly(Vcb)) {
+                /* The lazy writer writes the data later, as it does for the
+                   file systems of Windows, unless the device can be unplugged
+                   or the cache is about to be purged. */
+                if (!IsVcbReadOnly(Vcb) &&
+                    (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) ||
+                     IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) ||
+                     Fcb->NonCachedOpenCount > 0)) {
                     CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                 }
