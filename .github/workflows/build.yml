@@ -4,11 +4,11 @@ permissions: { contents: read }
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 120
-    strategy: { fail-fast: false, matrix: { part: [ 0, 1 ] } }
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { part: [ 0 ] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
-        run: ./build/build.ps1 ${{ matrix.part }} 2
+        run: ./build/build.ps1 ${{ matrix.part }} 1
