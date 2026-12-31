@@ -194,6 +194,12 @@ def kept(serial, l):
     w = lambda x: ' '.join('%s=%d' % (k, x[k]) for k in ('Fcb', 'Mcb', 'Extent', 'BufferHead')); o = []; do('repeat', 'list', l, 1, t=900, quiet=True)
     for i in range(5): do('load', '%s:\\load%d' % (l, i), 40, 4, 0, t=200, quiet=True); a = counters(); time.sleep(45); o.append('%s, 45 s later %s' % (w(a), w(counters())))
     rec('kept while mounted ' + serial, ' | '.join(o)); time.sleep(240); rec('kept, 4 minutes idle', w(counters()))
+def held(serial, l):
+    """Refused opens, volume still mounted: a file that stays referenced is never freed before the dismount, an unused one is after a while."""
+    for op, n in (('absent', 1500), ('denied', 500)):
+        do('dismount', l, t=300, quiet=True); a = counters(); say(do('repeat', op, l, n, t=900, quiet=True)); v = [a, counters()]
+        for i in range(3): time.sleep(60); v.append(counters())
+        rec('refused opens while mounted, %s x %d: before, after, then each minute' % (op, n), ' | '.join(' '.join('%s=%d' % (k, x[k]) for k in ('Fcb', 'Ccb', 'Mcb', 'McbName', 'NameEntries', 'DirEntry')) for x in v))
 def clock(serial, l):
     """The clock jumps forward, as after a sleep of the computer, then the volume is used again."""
     v = lambda: counters()['BufferHead']; o = []
@@ -229,7 +235,7 @@ ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(t
 N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))

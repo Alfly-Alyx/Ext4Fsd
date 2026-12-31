@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: next, ref: test/next }, { n: fix, ref: test/next } ] } }
+    strategy: { matrix: { include: [ { n: master, ref: master }, { n: fix, ref: test/next } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ next ], part: [ part1, part2 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ master, fix ], part: [ part1, part2 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
