@@ -17,6 +17,9 @@ if ($env:ONLY -match 'vlog') {
   & "$bin\cl.exe" /nologo /c /kernel /GS- /W3 /O2 /D_AMD64_ /DAMD64 /D_WIN64 /D_WIN32_WINNT=0x0A00 "/I$kit\Include\$v\km" "/I$kit\Include\$v\shared" "/I$kit\Include\$v\km\crt" vlog\vlog.c; if ($LASTEXITCODE) { throw 'vlog' }
   & "$bin\link.exe" /nologo /DRIVER:WDM /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /OUT:pkg\vlog.sys vlog.obj "$kit\Lib\$v\km\x64\ntoskrnl.lib"; if ($LASTEXITCODE) { throw 'vlog' }
   $null = Set-AuthenticodeSignature pkg\vlog.sys -Certificate $c -HashAlgorithm SHA256 }
+# the window that formats, from its own project, for the suite format
+if ($env:ONLY -match 'volformat') { git clone -q https://github.com/Alfly-Alyx/VolFormat volformat; git -C volformat checkout -q f89e1fd530b113922e28ae5f3202446830f36e2a; if ($LASTEXITCODE) { throw 'volformat' }
+  Push-Location volformat; msbuild src\VolFormat.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:PlatformToolset=v143 /v:q /nologo; if ($LASTEXITCODE) { throw 'volformat' }; Copy-Item build\Release\x64\VolFormat.exe "$top\pkg"; Pop-Location }
 # v071 : the published version of Bo, for comparison
 mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryIntervalSec 10 https://github.com/bobranten/Ext4Fsd/releases/download/v0.71/Ext2Fsd-0.71-setup.exe -OutFile pkg\v071\Ext2Fsd-setup.exe
 7z x -aou -ox071 pkg\v071\Ext2Fsd-setup.exe | Out-Null; 'v0.71 published by Bo' > pkg\v071\commit.txt
