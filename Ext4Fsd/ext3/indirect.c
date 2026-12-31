@@ -21,6 +21,36 @@ extern PEXT2_GLOBAL Ext2Global;
 #endif
 
 
+/* An index block stays pinned while blocks are allocated. If the blocks are smaller than
+   a page, the bitmap that sb_getblk reads then can be in the same page, so in the same
+   Bcb: CcSetBcbOwnerPointer would give both references of this thread to the bitmap, and
+   CcUnpinData would stop Windows with RESOURCE_NOT_OWNED (0xE3). So this pin gets an owner
+   of its own at once: the address of the Bcb pointer, on the stack of the caller */
+
+static BOOLEAN
+Ext2PinIndex(
+    IN PFILE_OBJECT     Volume,
+    IN PLARGE_INTEGER   Offset,
+    IN ULONG            Length,
+    OUT PBCB *          Bcb,
+    OUT PULONG *        Data
+)
+{
+    if (!CcPinRead(Volume, Offset, Length, PIN_WAIT, (PVOID *)Bcb, (PVOID *)Data)) {
+        return FALSE;
+    }
+    CcSetBcbOwnerPointer(*Bcb, (PVOID)((ERESOURCE_THREAD)Bcb | 0x3));
+
+    return TRUE;
+}
+
+static VOID
+Ext2UnpinIndex(IN OUT PBCB *Bcb)
+{
+    CcUnpinDataForThread(*Bcb, (ERESOURCE_THREAD)Bcb | 0x3);
+    *Bcb = NULL;
+}
+
 NTSTATUS
 Ext2ExpandLast(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -214,12 +244,7 @@ Ext2GetBlock(
 
         /* map memory in cache for the index block */
         Offset.QuadPart = ((LONGLONG)BlockArray[0]) << BLOCK_BITS;
-        if ( !CcPinRead( Vcb->Volume,
-                         (PLARGE_INTEGER) (&Offset),
-                         BLOCK_SIZE,
-                         PIN_WAIT,
-                         &Bcb,
-                         &pData )) {
+        if (!Ext2PinIndex(Vcb->Volume, &Offset, BLOCK_SIZE, &Bcb, &pData)) {
 
             DEBUG(DL_ERR, ( "Ext2GetBlock: Failed to PinLock block: %xh ...\n",
                             BlockArray[0] ));
@@ -326,7 +351,7 @@ errorout:
 
     /* free the memory of pData */
     if (Bcb) {
-        CcUnpinData(Bcb);
+        Ext2UnpinIndex(&Bcb);
     }
 
     if (!NT_SUCCESS(Status)) {
@@ -515,13 +540,7 @@ Ext2ExpandBlock(
             } else {
 
                 Offset.QuadPart = (((LONGLONG)BlockArray[i]) << BLOCK_BITS);
-                if (!CcPinRead(
-                            Vcb->Volume,
-                            &Offset,
-                            BLOCK_SIZE,
-                            PIN_WAIT,
-                            &Bcb,
-                            &pData )) {
+                if (!Ext2PinIndex(Vcb->Volume, &Offset, BLOCK_SIZE, &Bcb, &pData)) {
 
                     DEBUG(DL_ERR, ( "Ext2ExpandInode: failed to PinLock offset :%I64xh...\n",
                                     Offset.QuadPart));
@@ -586,8 +605,7 @@ Ext2ExpandBlock(
 
             if (pData) {
                 if (Bcb) {
-                    CcUnpinData(Bcb);
-                    Bcb = NULL;
+                    Ext2UnpinIndex(&Bcb);
                 } else {
                     Ext2FreePool(pData, EXT2_DATA_MAGIC);
                     DEC_MEM_COUNT(PS_BLOCK_DATA, pData, BLOCK_SIZE);
@@ -721,12 +739,7 @@ Ext2TruncateBlock(
                 Offset = (LONGLONG) (BlockArray[SizeArray - i - 1]);
                 Offset = Offset << BLOCK_BITS;
 
-                if (!CcPinRead( Vcb->Volume,
-                                (PLARGE_INTEGER) (&Offset),
-                                BLOCK_SIZE,
-                                PIN_WAIT,
-                                &Bcb,
-                                &pData )) {
+                if (!Ext2PinIndex(Vcb->Volume, (PLARGE_INTEGER)&Offset, BLOCK_SIZE, &Bcb, &pData)) {
 
                     DEBUG(DL_ERR, ( "Ext2TruncateBlock: PinLock failed on block %xh ...\n",
                                     BlockArray[SizeArray - i - 1]));
@@ -776,8 +789,7 @@ Ext2TruncateBlock(
                 }
 
                 if (pData) {
-                    CcUnpinData(Bcb);
-                    Bcb = NULL;
+                    Ext2UnpinIndex(&Bcb);
                     pData = NULL;
                 }
 
@@ -813,7 +825,7 @@ Ext2TruncateBlock(
 errorout:
 
     if (pData) {
-        CcUnpinData(Bcb);
+        Ext2UnpinIndex(&Bcb);
     }
 
     return Status;
