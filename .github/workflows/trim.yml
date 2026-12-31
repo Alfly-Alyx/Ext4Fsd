@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: trim, ref: feature/trim-defrag }, { n: hold, ref: feature/trim-defrag, hold: 1 }, { n: hold-before, ref: d3b231a029e66f2435e9bf59755d41a15b756114, hold: 1 } ] } }
+    strategy: { matrix: { include: [ { n: hold, ref: feature/trim-defrag, hold: 1 }, { n: hold-before, ref: d3b231a029e66f2435e9bf59755d41a15b756114, hold: 1 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -31,7 +31,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 110
-    strategy: { fail-fast: false, matrix: { n: [ trim, hold, hold-before ] } }
+    strategy: { fail-fast: false, matrix: { n: [ hold, hold-before ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

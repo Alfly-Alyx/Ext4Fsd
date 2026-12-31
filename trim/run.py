@@ -88,7 +88,7 @@ plugged = set(); nplug = 0
 def plug(serial, letter, uas=False):
     global nplug; nplug += 1; k = 'u%d' % nplug
     mon('drive_add 0 if=none,id=d%s,format=raw,file=%s/%s.raw,cache=writeback,discard=unmap' % (k, W, serial))
-    if uas: mon('device_add scsi-hd,bus=sas.0,id=%s,drive=d%s,serial=%s,rotation_rate=1' % (k, k, serial))
+    if uas: mon('device_add usb-uas,bus=xhci.0,id=%s,attached=off' % k); mon('device_add scsi-hd,bus=%s.0,id=h%s,drive=d%s,serial=%s,rotation_rate=1' % (k, k, k, serial)); mon('qom-set /machine/peripheral/%s attached true' % k)
     else: mon('device_add usb-storage,bus=xhci.0,id=%s,drive=d%s,serial=%s,removable=on' % (k, k, serial))
     plugged.add(k)
     attach(serial, letter); return k
@@ -189,7 +189,7 @@ def off(serial, l):
 def damaged(serial, l):
     attach(serial, l); rec('whole free space of a damaged volume ' + serial, do('trim', l, 0, 1000)); rec('dismount ' + serial, do('dismount', l, t=90))
 def uas(serial, l):
-    """Unplugs of a SAS disk that supports UNMAP, just after and during deletions."""
+    """Unplugs of a UAS key that supports UNMAP, just after and during deletions."""
     kept = []
     for i in range(1, 7):
         k = plug(serial, l, True); old = {do('read', l + ':\\' + p.replace('/', '\\'), s, n, quiet=True) for p, s, n in kept}
@@ -226,7 +226,7 @@ c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-sm
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 for i, (s, m) in enumerate(sata): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s/%s.raw,cache=writeback,discard=unmap' % (i, W, s), '-device', 'ide-hd,bus=ahci.%d,drive=s%d,serial=%s,rotation_rate=1' % (i, i, s)]
-c += ['-device', 'ich9-ahci,id=ahci2', '-device', 'ich9-ahci,id=ahci3', '-device', 'mptsas1068,id=sas']
+c += ['-device', 'ich9-ahci,id=ahci2', '-device', 'ich9-ahci,id=ahci3']
 for i, (s, m) in enumerate(cuts): c += ['-blockdev', 'driver=file,node-name=f%d,discard=unmap,filename=%s/%s.raw' % (i, W, s), '-blockdev', 'driver=raw,node-name=r%d,discard=unmap,file=f%d' % (i, i), '-blockdev', 'driver=file,node-name=l%d,filename=%s/%s.log' % (i, W, s),
       '-blockdev', 'driver=blklogwrites,node-name=w%d,file=r%d,log=l%d,discard=unmap,log-sector-size=512' % (i, i, i), '-device', 'ide-hd,bus=ahci%d.%d,drive=w%d,serial=%s,rotation_rate=1' % (2 + i // 6, i % 6, i, s)]
 for s, _ in cuts: open('%s/%s.log' % (W, s), 'wb').close()

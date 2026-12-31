@@ -5,7 +5,7 @@ s = open(F, 'rb').read().decode('latin-1').replace('\r\n', '\n')
 CODE = r'''
 #include <ntstrsafe.h>
 typedef struct { KEVENT Done; LONG Refs; NTSTATUS Status; UNICODE_STRING Name; WCHAR Buffer[200]; ULONG Step; } HOLD, *PHOLD;
-static LONG HoldSeen, HoldCount, HoldOk, HoldErrors, HoldTimeouts, HoldWorst, HoldFile;
+static LONG HoldSeen, HoldCount, HoldOk, HoldErrors, HoldTimeouts, HoldWorst, HoldFile, HoldCounts[2], HoldLate[2];
 static VOID HoldSet(PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"Ext2Fsd\\Hold", Name, REG_DWORD, &Value, sizeof(Value));
@@ -32,10 +32,11 @@ static VOID HoldThread(PVOID Context)
 }
 static VOID HoldTest(PEXT2_VCB Vcb)
 {
-    PHOLD h; HANDLE t; ULONG n = InterlockedIncrement(&HoldSeen), len, ms; LARGE_INTEGER to, a, b; NTSTATUS Status;
+    PHOLD h; HANDLE t; ULONG n = InterlockedIncrement(&HoldSeen), len, ms, j = IsVcbJournaling(Vcb) != 0; LARGE_INTEGER to, a, b; NTSTATUS Status;
     union { OBJECT_NAME_INFORMATION o; UCHAR b[512]; } name; WCHAR v[16], txt[200];
     HoldSet(L"Seen", n);
-    if ((n > 20 && n % 5) || HoldTimeouts >= 5 || HoldCount >= 400) return;
+    /* volumes with and without a journal have their own limits */
+    if ((j && n > 20 && n % 5) || HoldLate[j] >= 5 || HoldCounts[j] >= 300) return;
     if (!NT_SUCCESS(ObQueryNameString(Vcb->Vpb->RealDevice, &name.o, sizeof(name), &len))) return;
     h = ExAllocatePoolWithTag(NonPagedPool, sizeof(HOLD), 'dloH'); if (!h) return;
     RtlZeroMemory(h, sizeof(*h)); KeInitializeEvent(&h->Done, NotificationEvent, FALSE); h->Refs = 2;
@@ -43,13 +44,13 @@ static VOID HoldTest(PEXT2_VCB Vcb)
     RtlInitUnicodeString(&h->Name, h->Buffer);
     if (!NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, NULL, NULL, NULL, HoldThread, h))) { ExFreePool(h); return; }
     ZwClose(t);
-    HoldSet(L"Count", InterlockedIncrement(&HoldCount));
+    InterlockedIncrement(&HoldCount); HoldSet(j ? L"CountJournal" : L"CountNoJournal", InterlockedIncrement(&HoldCounts[j]));
     KeQuerySystemTime(&a); to.QuadPart = -200000000LL;
     Status = KeWaitForSingleObject(&h->Done, Executive, KernelMode, FALSE, &to);
     KeQuerySystemTime(&b); ms = (ULONG)((b.QuadPart - a.QuadPart) / 10000);
     if ((LONG)ms > HoldWorst) { HoldWorst = ms; HoldSet(L"WorstMs", ms); }
     if (Status == STATUS_TIMEOUT) {
-        HoldSet(L"Timeouts", n = InterlockedIncrement(&HoldTimeouts));
+        InterlockedIncrement(&HoldLate[j]); HoldSet(L"Timeouts", n = InterlockedIncrement(&HoldTimeouts));
         RtlStringCbPrintfW(v, sizeof(v), L"Timeout%d", n);
         RtlStringCbPrintfW(txt, sizeof(txt), L"%s step %d journal=%d", h->Buffer, h->Step, IsVcbJournaling(Vcb) != 0);
         RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"Ext2Fsd\\Hold", v, REG_SZ, txt, (ULONG)(wcslen(txt) + 1) * 2);
