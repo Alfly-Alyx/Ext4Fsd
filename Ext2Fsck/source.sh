@@ -4,9 +4,8 @@
 #
 # The GNU General Public License requires that everybody who gets e2fsck.exe can
 # also get its source code. So the archive must be offered for download in the
-# same place as each installation program that contains e2fsck.exe. Run this
-# directly after build.sh, in the same directory, for the files that go into the
-# installation program.
+# same place as e2fsck.exe. Run this directly after build.sh, in the same
+# directory, for the e2fsck.exe that is offered.
 #
 # The result is Release/e2fsck-1.47.4-ext2fsd-src.tar.gz
 

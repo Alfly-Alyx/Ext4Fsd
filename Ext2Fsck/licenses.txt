@@ -11,7 +11,7 @@ Source code
 -----------
 
 The complete source code is in e2fsck-1.47.4-ext2fsd-src.tar.gz. This file is
-offered for download in the same place as the installation program. It
+offered for download in the same place as e2fsck.exe. It
 contains the sources of e2fsprogs, the added files and the script build.sh
 that builds e2fsck.exe from them.
 
