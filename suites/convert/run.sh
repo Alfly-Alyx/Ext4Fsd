@@ -4,9 +4,9 @@
 git clone -q --depth 1 -b feature/encryption "https://github.com/$GITHUB_REPOSITORY" /mnt/key || exit 1; git -C /mnt/key log -1 --format='key %h %s'
 bash $TOP/convert/build.sh /mnt/key/Ext2Key $W/bin || exit 1; bash mkdisks.sh $W 2>&1 | sed 's/^/linux: /'; [ -f $W/CO.raw ] || exit 1
 printf premier-mot1 > k; cp --sparse=always $W/C1.raw $W/C1.start; R=0
-sed '/^Note "language/,$d' $TOP/suites/luks/guest/go.ps1 > guest/common.ps1; grep -q 'function Differ' guest/common.ps1 || { echo 'ERROR common.ps1'; exit 1; }
-FILES="$DRV/Ext2Fsd.sys $PK/test.cer $TOP/suites/driver.ps1 FILES.txt $SYS/extkey.dll $W/bin/convert.exe"
-eval "$(declare -f vm | sed -e 's#D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device#if [ $s$PHASE = C11 ]; then : >$W/$s.log; X="-blockdev driver=file,node-name=f$i,filename=$W/$s.raw -blockdev driver=raw,node-name=r$i,file=f$i -blockdev driver=file,node-name=l$i,filename=$W/$s.log -blockdev driver=blklogwrites,node-name=d$i,file=r$i,log=l$i,log-sector-size=512"; else X="-drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback"; fi; D="$D $X -device#' \
+printf '. C:\\t\\note.ps1; . C:\\t\\driver.ps1\r\ntrap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }\r\n. C:\\t\\lib.ps1\r\n' > guest/common.ps1
+FILES="$DRV/Ext2Fsd.sys $PK/test.cer $TOP/suites/driver.ps1 $TOP/suites/menu.ps1 $TOP/suites/luks/lib.ps1 FILES.txt $SYS/extkey.dll $W/bin/convert.exe"
+eval "$(declare -f vm | sed -e 's#D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O -device#if [ $s$PHASE = C11 ]; then : >$W/$s.log; X="-blockdev driver=file,node-name=f$i,filename=$W/$s.raw -blockdev driver=raw,node-name=r$i,file=f$i -blockdev driver=file,node-name=l$i,filename=$W/$s.log -blockdev driver=blklogwrites,node-name=d$i,file=r$i,log=l$i,log-sector-size=512"; else X="-drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback$O"; fi; D="$D $X -device#' \
   -e 's#\*" KEY "\*)#*" CUT") echo "host: power cut"; kill -9 $Q ;; &#')"
 declare -f vm | grep -q blklogwrites && declare -f vm | grep -q 'power cut' || { echo 'ERROR vm not changed'; exit 1; }
 dev() { losetup -f --show -o 1048576 --sizelimit $2 $W/$1.raw; }

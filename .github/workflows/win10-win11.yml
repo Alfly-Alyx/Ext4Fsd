@@ -38,7 +38,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: e1 }, { os: win11, part: e2 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: l1 }, { os: win11, part: l2 } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
