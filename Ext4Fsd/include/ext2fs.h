@@ -873,6 +873,9 @@ typedef struct _EXT2_VCB {
     BOOLEAN                     TrimFailed;
     EXT2_TRIM                   Trim;
 
+    // Last request of Disk Management, see resize.c
+    LARGE_INTEGER               ToolTime;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -2642,6 +2645,32 @@ Ext2PurgeFile (IN PEXT2_FCB Fcb,
 
 BOOLEAN
 Ext2IsHandleCountZero(IN PEXT2_VCB Vcb);
+
+//
+// Resize.c
+//
+
+VOID
+Ext2ResizeInitialize(VOID);
+
+VOID
+Ext2ResizeCleanup(PFILE_OBJECT FileObject);
+
+BOOLEAN
+Ext2IsResizeTool(PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2ResizeNtfsName(PIRP Irp, PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2ResizeRefusesTrim(PIRP Irp, ULONG IoControlCode);
+
+NTSTATUS
+Ext2ResizeServiceControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+BOOLEAN
+Ext2ResizeFsControl(IN PEXT2_IRP_CONTEXT IrpContext, IN ULONG Code,
+                    OUT PNTSTATUS Status);
 
 NTSTATUS
 Ext2LockVcb (IN PEXT2_VCB    Vcb,

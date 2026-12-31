@@ -40,9 +40,12 @@ typedef struct _EXT2_RESIZE {
     void      (*Step)(void *Context, const char *Text);
     void       *Context;
 
+    /* called when a program that changes the volume was started, may be NULL */
+    void      (*Started)(void *Context, DWORD Process);
+
 } EXT2_RESIZE, *PEXT2_RESIZE;
 
-/* Fills everything except Letter, Step and Context. FALSE: see Message */
+/* Fills everything except Letter, Step, Context and Started. FALSE: see Message */
 BOOL Ext2ResizeQuery(PEXT2_RESIZE Resize);
 
 /*
@@ -59,5 +62,12 @@ BOOL Ext2ResizeQuerySizes(PEXT2_RESIZE Resize);
  * filesystem, whenever the computer stops.
  */
 BOOL Ext2ResizeRun(PEXT2_RESIZE Resize, ULONGLONG Size);
+
+/*
+ * Only the filesystem, when Windows changes the partition itself. Only Letter,
+ * Step, Context and Started must be filled. A size of 0 is the size of the
+ * volume. With another size the filesystem never gets bigger.
+ */
+BOOL Ext2ResizeOnlyFilesystem(PEXT2_RESIZE Resize, ULONGLONG Size);
 
 #endif /* _RESIZE_ENGINE_H_ */

@@ -19,7 +19,7 @@ Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `
 | `Ext2Defrag.exe` | `Ext2Defrag` | defragments hard disks and trims SSDs |
 | `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
-| `resize2fs.exe` | `Ext2Fsck/build.sh` | makes the volumes bigger or smaller, for `Ext2Mgr.exe` |
+| `resize2fs.exe` | `Ext2Fsck/build.sh` | makes the volumes bigger or smaller, for `Ext2Mgr.exe` and, with `Ext2Srv.exe`, for Disk Management and diskpart |
 | `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renamed | licenses of `e2fsck.exe` and `resize2fs.exe` and where to get their source code, keep it with the programs |
 | `extkey.dll` | `Ext2Key` | adds Unlock and Lock to the right-click menu |
 

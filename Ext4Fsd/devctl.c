@@ -830,12 +830,21 @@ Ext2DeviceControl (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2LuksControl(IrpContext);
         break;
 
+    case IOCTL_APP_RESIZE:
+        Status = Ext2ResizeServiceControl(IrpContext);
+        break;
+
 #if EXT2_UNLOAD
     case IOCTL_PREPARE_TO_UNLOAD:
         Status = Ext2PrepareToUnload(IrpContext);
         break;
 #endif
     default:
+        if (Ext2ResizeRefusesTrim(Irp, code)) {
+            Status = STATUS_NOT_SUPPORTED;
+            Ext2CompleteIrpContext(IrpContext, Status);
+            break;
+        }
         Status = Ext2DeviceControlNormal(IrpContext);
     }
 
