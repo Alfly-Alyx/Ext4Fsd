@@ -300,6 +300,69 @@ Ext2ZeroDiskRange (
     return Status;
 }
 
+/* Zero the first and the last block of a write that covers only a part of them,
+   if they were never written: the write makes the whole block valid, with the
+   old data of the disk around what is written. */
+static NTSTATUS
+Ext2ZeroNewBlocks (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset,
+    IN ULONG                Length
+    )
+{
+    PEXT2_EXTENT    Chain;
+    PVOID           Zeros;
+    LONGLONG        End = Offset + Length;
+    LONGLONG        Block[2];
+    ULONG           i, Count = 0;
+    NTSTATUS        Status = STATUS_SUCCESS;
+
+    if (Offset & (BLOCK_SIZE - 1)) {
+        Block[Count++] = Offset - (Offset & (BLOCK_SIZE - 1));
+    }
+    if (End & (BLOCK_SIZE - 1)) {
+        Block[Count] = End - (End & (BLOCK_SIZE - 1));
+        if (0 == Count || Block[0] != Block[1]) {
+            Count++;
+        }
+    }
+
+    for (i = 0; i < Count && NT_SUCCESS(Status); i++) {
+
+        /* blocks that were never written are like holes here */
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, (ULONGLONG)Block[i],
+                                  BLOCK_SIZE, FALSE, &Chain);
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+            continue;
+        }
+        if (!NT_SUCCESS(Status)) {
+            break;
+        }
+
+        Zeros = Ext2AllocatePool(NonPagedPool, BLOCK_SIZE, EXT2_DATA_MAGIC);
+        if (!Zeros) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(Zeros, BLOCK_SIZE);
+
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, (ULONGLONG)Block[i],
+                                  BLOCK_SIZE, TRUE, &Chain);
+        if (NT_SUCCESS(Status) && Chain) {
+            Status = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros, Chain->Lba,
+                                  BLOCK_SIZE);
+        }
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+        }
+        Ext2FreePool(Zeros, EXT2_DATA_MAGIC);
+    }
+
+    return Status;
+}
+
 /* CcZeroData can raise STATUS_CANT_WAIT even if it is allowed to wait, when the
    file is written through and its pages are being written by somebody else */
 NTSTATUS
@@ -1360,7 +1423,8 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             if (!PagingIo && !RecursiveWriteThrough && !IsLazyWriter(Fcb)) {
-                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart) {
+                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ||
+                    ((ByteOffset.LowPart | Length) & (BLOCK_SIZE - 1))) {
 
                     /* let this irp wait, since it has to be synchronous */
                     SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
@@ -1396,6 +1460,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         if (!NT_SUCCESS(Status)) {
                             __leave;
                         }
+                    }
+
+                    Status = Ext2ZeroNewBlocks(IrpContext, Vcb, Fcb->Mcb,
+                                               ByteOffset.QuadPart, Length);
+                    if (!NT_SUCCESS(Status)) {
+                        __leave;
                     }
                 }
             }
