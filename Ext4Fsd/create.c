@@ -1676,8 +1676,15 @@ Openit:
                             if (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) {
 
                                 if (!IsVcbReadOnly(Vcb)) {
-                                    CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
+                                    IO_STATUS_BLOCK FlushIoStatus = {0};
+
+                                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+                                    /* thrown away below */
+                                    if (!NT_SUCCESS(FlushIoStatus.Status)) {
+                                        Ext2ReportLostWrite(Vcb, Fcb, FlushIoStatus.Status);
+                                    }
                                 }
 
                                 CcPurgeCacheSection(&Fcb->SectionObject,

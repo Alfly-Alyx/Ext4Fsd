@@ -998,6 +998,7 @@ typedef struct _EXT2_FCB {
 #define FCB_ALLOC_IN_CREATE         0x00000080
 #define FCB_ALLOC_IN_WRITE          0x00000100
 #define FCB_ALLOC_IN_SETINFO        0x00000200
+#define FCB_LOST_WRITE              0x00000400  /* a lost write was reported */
 
 #define FCB_DELETE_PENDING          0x80000000
 

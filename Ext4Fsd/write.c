@@ -1710,6 +1710,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                         SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
                         SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+                        ClearLongFlag(Fcb->Flags, FCB_LOST_WRITE);
                     }
 
                     Ext2CompleteIrpContext(IrpContext, Status);
