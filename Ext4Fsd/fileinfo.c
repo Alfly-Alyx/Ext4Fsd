@@ -1622,6 +1622,7 @@ Ext2SetRenameInfo(
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
 
             DbgBreak();
+            TargetDcb = NULL;
 
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
@@ -1629,6 +1630,7 @@ Ext2SetRenameInfo(
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
@@ -2026,12 +2028,14 @@ Ext2SetLinkInfo(
         TargetDcb = (PEXT2_FCB)(TargetObject->FsContext);
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
             DbgBreak();
+            TargetDcb = NULL;
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
         }
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
