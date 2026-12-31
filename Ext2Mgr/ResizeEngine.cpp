@@ -2,9 +2,9 @@
  * ResizeEngine.cpp: makes an ext2, ext3 or ext4 volume and its partition
  * bigger or smaller.
  *
- * Disk Management and diskpart only do this for NTFS and for volumes without a
- * filesystem. So the partition is changed here, with the same request to the
- * disk that they use, and the filesystem by resize2fs.exe.
+ * The partition is changed with the same request to the disk that Disk
+ * Management uses, and the filesystem by resize2fs.exe. Ext2Srv uses the second
+ * part, for Disk Management and diskpart.
  */
 
 #include <windows.h>
@@ -106,8 +106,8 @@ out:
  * Runs one of the programs of e2fsprogs. Output gets the end of what it wrote.
  * Returns its exit code, or -1 if it can't be started.
  */
-static int RunTool(const char *Name, const char *Arguments, CHAR *Output,
-                   DWORD Size)
+static int RunTool(PEXT2_RESIZE Resize, const char *Name,
+                   const char *Arguments, CHAR *Output, DWORD Size)
 {
     SECURITY_ATTRIBUTES Sa = { sizeof(Sa), NULL, TRUE };
     STARTUPINFOA        Startup;
@@ -137,7 +137,8 @@ static int RunTool(const char *Name, const char *Arguments, CHAR *Output,
     Command[sizeof(Command) - 1] = 0;
     /* not a part of the group of a console: Ctrl-C must not stop it */
     Started = CreateProcessA(NULL, Command, NULL, NULL, TRUE,
-                             CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                             CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP |
+                             CREATE_SUSPENDED,
                              NULL, NULL, &Startup, &Process);
     CloseHandle(Write);
     CloseHandle(Null);
@@ -147,6 +148,11 @@ static int RunTool(const char *Name, const char *Arguments, CHAR *Output,
         Output[Size - 1] = 0;
         return -1;
     }
+
+    if (Resize->Started) {
+        Resize->Started(Resize->Context, Process.dwProcessId);
+    }
+    ResumeThread(Process.hThread);
 
     while (ReadFile(Read, Buffer, sizeof(Buffer), &Bytes, NULL) && Bytes) {
         for (i = 0; i < Bytes; i++) {
@@ -186,7 +192,7 @@ static BOOL CheckFilesystem(PEXT2_RESIZE Resize)
 
     Step(Resize, "Checking the filesystem...");
     _snprintf(Arguments, sizeof(Arguments), "-f -p %c:", Resize->Letter);
-    rc = RunTool("e2fsck.exe", Arguments, Output, sizeof(Output));
+    rc = RunTool(Resize, "e2fsck.exe", Arguments, Output, sizeof(Output));
     if (rc == 0 || rc == 1) {
         return TRUE;
     }
@@ -221,7 +227,7 @@ static BOOL ResizeFilesystem(PEXT2_RESIZE Resize, ULONGLONG Size)
         }
         Step(Resize, "Changing the size of the filesystem. "
                      "Don't switch off the computer...");
-        rc = RunTool("resize2fs.exe", Arguments, Output, sizeof(Output));
+        rc = RunTool(Resize, "resize2fs.exe", Arguments, Output, sizeof(Output));
         if (rc == 0) {
             return TRUE;
         }
@@ -240,7 +246,7 @@ static void QueryMinimum(PEXT2_RESIZE Resize)
 
     Resize->FsMinimum = 0;
     _snprintf(Arguments, sizeof(Arguments), "-P %c:", Resize->Letter);
-    if (RunTool("resize2fs.exe", Arguments, Output, sizeof(Output)) == 0) {
+    if (RunTool(Resize, "resize2fs.exe", Arguments, Output, sizeof(Output)) == 0) {
         p = strstr(Output, "minimum size of the filesystem: ");
         if (p) {
             Resize->FsMinimum = _strtoui64(strchr(p, ':') + 1, NULL, 10) *
@@ -606,4 +612,38 @@ BOOL Ext2ResizeRun(PEXT2_RESIZE Resize, ULONGLONG Size)
         return FALSE;
     }
     return Ext2ResizeQuerySizes(Resize);
+}
+
+BOOL Ext2ResizeOnlyFilesystem(PEXT2_RESIZE Resize, ULONGLONG Size)
+{
+    HANDLE      Handle;
+    const char  *Problem;
+    BOOL        rc;
+
+    if (!Ext2ResizeQuerySizes(Resize)) {
+        return FALSE;
+    }
+    if (Resize->FsSize > Resize->VolumeSize) {
+        return Fail(Resize, "The partition is smaller than its filesystem.");
+    }
+    if (Size && Resize->FsSize <= Size) {
+        return TRUE;
+    }
+    Handle = OpenVolume(Resize, FALSE);
+    if (Handle == INVALID_HANDLE_VALUE) {
+        return FailError(Resize, "The drive can't be opened", GetLastError());
+    }
+    Problem = ExtRepairProblem(Handle);
+    CloseHandle(Handle);
+    if (Problem) {
+        return Fail(Resize, Problem);
+    }
+
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    rc = ResizeFilesystem(Resize, Size);
+    SetThreadExecutionState(ES_CONTINUOUS);
+    if (rc && Size && Ext2ResizeQuerySizes(Resize) && Resize->FsSize > Size) {
+        return Fail(Resize, "The filesystem doesn't have the expected size.");
+    }
+    return rc;
 }

@@ -19,7 +19,7 @@ Mettez ces fichiers dans un nouveau dossier `C:\Program Files\Ext2Fsd`. Les proj
 | `Ext2Defrag.exe` | `Ext2Defrag` | défragmente les disques durs et envoie le TRIM aux SSD |
 | `uext.dll` | `Ext2Fmt` | permet à `format` et `chkdsk` de Windows de traiter ext2, ext3 et ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | vérifie et répare les volumes |
-| `resize2fs.exe` | `Ext2Fsck/build.sh` | agrandit ou rétrécit les volumes, pour `Ext2Mgr.exe` |
+| `resize2fs.exe` | `Ext2Fsck/build.sh` | agrandit ou rétrécit les volumes, pour `Ext2Mgr.exe` et, avec `Ext2Srv.exe`, pour la Gestion des disques et diskpart |
 | `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renommé | licences de `e2fsck.exe` et de `resize2fs.exe` et adresse de leur code source, à garder avec les programmes |
 | `extkey.dll` | `Ext2Key` | ajoute Déverrouiller et Verrouiller au clic droit |
 

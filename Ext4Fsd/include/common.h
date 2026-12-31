@@ -45,6 +45,9 @@ CTL_CODE(FILE_DEVICE_UNKNOWN, 2003, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define FSCTL_EXT2_ENCRYPTION_KEY \
 CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2100, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+#define IOCTL_APP_RESIZE \
+CTL_CODE(FILE_DEVICE_UNKNOWN, 2004, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 
 /* performance / memory allocaiton statistics */
 #define PS_IRP_CONTEXT  0x00
@@ -290,6 +293,25 @@ typedef struct _EXT2_MOUNT_POINT {
 
 #define APP_CMD_ADD_DOS_SYMLINK    0x00000001
 #define APP_CMD_DEL_DOS_SYMLINK    0x00000002
+
+/*
+ * Disk Management wants to extend or shrink a volume. Ext2Srv waits for such a
+ * request, tells which process does the work, and then if it was successful.
+ * The input and the output are this structure. Only for administrators.
+ */
+#define EXT2_APP_RESIZE_MAGIC 'ERSZ'
+typedef struct _EXT2_RESIZE_REQUEST {
+    ULONG                   Magic;
+    ULONG                   Command;
+    ULONG                   Id;         /* from APP_CMD_RESIZE_WAIT */
+    ULONG                   Value;      /* TOOL: process, DONE: 0 if successful */
+    ULONGLONG               Size;       /* in bytes, 0: as big as the volume */
+    USHORT                  Name[128];  /* \\Device\\HarddiskVolume... */
+} EXT2_RESIZE_REQUEST, *PEXT2_RESIZE_REQUEST;
+
+#define APP_CMD_RESIZE_WAIT        0x00000001
+#define APP_CMD_RESIZE_TOOL        0x00000002
+#define APP_CMD_RESIZE_DONE        0x00000003
 
 /*
  * Let the shell look at a damaged volume again, so that it asks for the repair.

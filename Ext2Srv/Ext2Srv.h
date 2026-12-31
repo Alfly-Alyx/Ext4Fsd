@@ -138,6 +138,13 @@ VOID Ext2StopRepairAlert();
 VOID Ext2RequestRepairAlert();
 
 /*
+ * Resize.cpp
+ */
+
+BOOL Ext2StartResize();
+BOOL Ext2StopResize(DWORD Timeout);
+
+/*
  * Ext2Srv.cpp
  */
 
