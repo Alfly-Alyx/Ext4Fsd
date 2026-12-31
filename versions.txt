@@ -1,4 +1,2 @@
 # name  branch  what
-evt test/alert-media-event setup
-mark fix/mark-volume-in-use sys
-loss fix/data-loss-on-unplug sys
+logon test/alert-at-logon setup
