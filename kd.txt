@@ -2,6 +2,7 @@
 .bugcheck
 !analyze -v
 !thread
+dps @rsp L380
 !running -ti
 !locks
 !stacks 2 Ext2Fsd
