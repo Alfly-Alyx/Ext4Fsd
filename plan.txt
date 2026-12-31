@@ -60,3 +60,5 @@ p2 all-damaged damaged all
 p2 all-damaged-use damaged all gui5
 p2 all-raid raid all
 p2 all-fskey fskey all
+n1 names-links links names all
+n2 names-links links names all
