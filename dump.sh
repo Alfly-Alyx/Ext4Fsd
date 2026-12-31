@@ -10,5 +10,5 @@ mnt; mountpoint -q $M || { losetup -d $L; exit 0; }
 H=$(head -c 8 $M/pagefile.sys | tr -d '\0'); D=$(files); rm -f $M/t/go.ps1; echo "page file starts with '$H', dumps: ${D:-none}"; [ "$H" != PAGEDU64 ] || echo "stop code $(od -An -tx4 -j56 -N4 $M/pagefile.sys), parameters$(od -An -tx8 -w32 -j64 -N32 $M/pagefile.sys)"; un
 [ "$H" = PAGEDU64 ] || [ "$D" ] || exit 0; echo "##### WINDOWS CRASHED in $1"
 if [ "$H" = PAGEDU64 ]; then
-  timeout 420 qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G -drive if=ide,index=0,format=raw,file=/mnt/w/win.raw,cache=unsafe -nic none -vga std -display none -serial null -monitor none; fi
+  timeout 420 qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off -smp 4 -m 6G -drive if=ide,index=0,format=raw,file=/mnt/w/win.raw,cache=unsafe -nic none -vga std -display none -serial null -monitor none; fi
 mnt; O=/mnt/dumps/$1; mkdir -p $O; for f in $(files); do zstd -q -T0 $f -o $O/$(basename $f).zst; done; cp $TOP/pkg/$2/Ext2Fsd.pdb $TOP/pkg/$2/commit.txt $O; un; ls -l $O; exit 0

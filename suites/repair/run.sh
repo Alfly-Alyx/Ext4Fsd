@@ -10,7 +10,7 @@ mkdir m/t; cp guest/* pkg/* $TOP/suites/dialogs.ps1 $TOP/suites/place.ps1 m/t/
 umount m; losetup -d $L; sync
 D=; i=0; for s in GPT GPTFMT RO ROFMT JNL GUI; do D="$D -drive if=none,id=d$i,format=raw,file=$W/$s.raw,cache=writeback -device ide-hd,bus=ahci.$i,drive=d$i,serial=$s"; i=$((i+1)); done
 FW=; fdisk -l $W/win.raw | grep -q "type: gpt" && { apt-get install -y ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd; FW="-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/v.fd"; }
-qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe -device ich9-ahci,id=ahci $D \
+qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe -device ich9-ahci,id=ahci $D \
   -usb -device usb-tablet -nic none -vga std -display none -serial file:out/serial.log -monitor unix:$W/mon,server,nowait -rtc base=localtime &
 Q=$!; set +x; mon() { echo "$1" | socat - unix-connect:$W/mon >/dev/null; }
 shot() { mon "screendump $W/s.ppm"; sleep 1; convert $W/s.ppm out/$1.png; }

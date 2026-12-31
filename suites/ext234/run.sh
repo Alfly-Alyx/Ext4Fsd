@@ -14,7 +14,7 @@ bash -e mkrun.sh $W/E4RUN.raw || exit 1
 truncate -s 2050M $W/E2NEW.raw; echo '2048,4194304,7' | sfdisk -q $W/E2NEW.raw; L=$(losetup -f --show -o 1048576 --sizelimit $((2<<30)) $W/E2NEW.raw); mkfs.ext2 -q -F -L E2NEW -b 4096 -N 100000 $L; losetup -d $L
 D=; i=0; for s in E4BIG E2UNS E3UNS E4CF E4RUN E2NEW; do f=$W/$s.raw; [ $s = E4BIG ] && f=/dev/shm/$s.raw; D="$D -drive if=none,id=d$i,format=raw,file=$f,cache=writeback -device ide-hd,bus=ahci.$i,drive=d$i,serial=$s"; i=$((i+1)); done
 FW=; fdisk -l $W/win.raw | grep -q "type: gpt" && { apt-get install -y ovmf >/dev/null; cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd; FW="-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/v.fd"; }
-qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe -device ich9-ahci,id=ahci $D \
+qemu-system-x86_64 -enable-kvm -machine pc -cpu host,pmu=off -smp 4 -m 6G $FW -drive if=ide,index=0,format=raw,file=$W/win.raw,cache=unsafe -device ich9-ahci,id=ahci $D \
   -nic none -vga std -display none -serial file:out/serial.log -monitor unix:$W/mon,server,nowait -rtc base=localtime &
 Q=$!; for t in $(seq 1 110); do sleep 30; grep -q ' FIN' out/serial.log 2>/dev/null && break; kill -0 $Q || break
   [ $((t%4)) = 0 ] && { echo "screendump $W/s.ppm" | socat - unix-connect:$W/mon >/dev/null; sleep 1; convert $W/s.ppm -resize 50% out/screen-$(printf %03d $t).png; tail -2 out/serial.log; }; done
