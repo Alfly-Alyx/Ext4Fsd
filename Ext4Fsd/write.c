@@ -126,7 +126,8 @@ Ext2StartFloppyFlushDpc (
     LARGE_INTEGER          OneSecond;
     PEXT2_FLPFLUSH_CONTEXT Context;
 
-    ASSERT(IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK));
+    /* no Vcb: only the file has to be flushed */
+    ASSERT(Vcb == NULL || IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK));
 
     Context = Ext2AllocatePool(
                   NonPagedPool,
@@ -1082,6 +1083,20 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 CcSetReadAheadGranularity(
                     FileObject,
                     READ_AHEAD_GRANULARITY );
+
+                /* The device can be unplugged while the file is still opened.
+                   Do as fastfat: large transfers are written through, a small
+                   one is written one second later. */
+                if (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) &&
+                    !IsFlagOn(FileObject->Flags, FO_WRITE_THROUGH)) {
+
+                    if ((ByteOffset.LowPart & (PAGE_SIZE - 1)) == 0 &&
+                        Length >= PAGE_SIZE) {
+                        SetFlag(FileObject->Flags, FO_WRITE_THROUGH);
+                    } else {
+                        Ext2StartFloppyFlushDpc(NULL, Fcb, FileObject);
+                    }
+                }
             }
 
             if (FlagOn(IrpContext->MinorFunction, IRP_MN_MDL)) {
