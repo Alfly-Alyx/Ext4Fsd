@@ -88,6 +88,52 @@ DiskRandom(void *context, void *data, size_t size)
     return Status < 0;
 }
 
+/* BitLocker keeps its metadata at fixed places inside of the volume, and refuses to have
+   anything else written there. An unlocked volume doesn't look different: only the disk
+   below it tells. In doubt the volume is refused */
+static DWORD
+CheckBitLocker(struct lk_volume_disk *d, DWORD Sector)
+{
+    /* 4967d63b-2e29-4ad8-8399-f6a339e3d001 and 92a84d3b-dd80-4d0e-9e4e-b1e3284eaed8 (only
+       the used space is encrypted), in the first sector of BitLocker To Go */
+    static const UCHAR      ToGo[2][16] = {
+        { 0x3B, 0xD6, 0x67, 0x49, 0x29, 0x2E, 0xD8, 0x4A,
+          0x83, 0x99, 0xF6, 0xA3, 0x39, 0xE3, 0xD0, 0x01 },
+        { 0x3B, 0x4D, 0xA8, 0x92, 0x80, 0xDD, 0x0E, 0x4D,
+          0x9E, 0x4E, 0xB1, 0xE3, 0x28, 0x4E, 0xAE, 0xD8 } };
+    VOLUME_DISK_EXTENTS     Extents;
+    LARGE_INTEGER           Position;
+    WCHAR                   Name[40];
+    HANDLE                  Disk;
+    DWORD                   Bytes, rc;
+
+    rc = Control(d->handle, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &Extents, sizeof(Extents));
+    /* a volume of another program, that isn't on a disk, can't have BitLocker */
+    if (rc == ERROR_INVALID_FUNCTION || rc == ERROR_NOT_SUPPORTED)
+        return ERROR_SUCCESS;
+    if (rc)
+        return rc == ERROR_MORE_DATA ? ERROR_NOT_SUPPORTED : rc;
+    if (Extents.NumberOfDiskExtents != 1)
+        return ERROR_NOT_SUPPORTED;
+
+    wsprintfW(Name, L"\\\\.\\PhysicalDrive%u", Extents.Extents[0].DiskNumber);
+    Disk = CreateFileW(Name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+    if (Disk == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    Position = Extents.Extents[0].StartingOffset;
+    if (!SetFilePointerEx(Disk, Position, NULL, FILE_BEGIN) ||
+        !ReadFile(Disk, d->buffer, Sector, &Bytes, NULL))
+        rc = GetLastError();
+    else if (Bytes != Sector)
+        rc = ERROR_HANDLE_EOF;
+    else if (!memcmp(d->buffer + 3, "-FVE-FS-", 8) ||
+             !memcmp(d->buffer + 424, ToGo[0], 16) || !memcmp(d->buffer + 424, ToGo[1], 16))
+        rc = ERROR_NOT_SUPPORTED;
+    CloseHandle(Disk);
+    return rc;
+}
+
 DWORD
 lk_open_disk(struct lk_volume_disk *d, PCWSTR Path, BOOL Write)
 {
@@ -122,13 +168,16 @@ lk_open_disk(struct lk_volume_disk *d, PCWSTR Path, BOOL Write)
                 Sleep(200);
             }
         }
-        /* before the first write, or the driver could write its own data later */
         d->locked = !rc;
-        if (!rc)
-            rc = Control(d->handle, FSCTL_DISMOUNT_VOLUME, NULL, 0);
     }
     if (!rc)
         rc = Control(d->handle, IOCTL_DISK_GET_DRIVE_GEOMETRY, &Geometry, sizeof(Geometry));
+    /* once it is locked, BitLocker can't be turned on any more */
+    if (!rc)
+        rc = CheckBitLocker(d, Geometry.BytesPerSector);
+    /* before the first write, or the driver could write its own data later */
+    if (!rc && Write)
+        rc = Control(d->handle, FSCTL_DISMOUNT_VOLUME, NULL, 0);
     if (!rc)
         rc = Control(d->handle, IOCTL_DISK_GET_LENGTH_INFO, &Length, sizeof(Length));
     if (!rc) {
@@ -140,7 +189,7 @@ lk_open_disk(struct lk_volume_disk *d, PCWSTR Path, BOOL Write)
         d->disk.context = d;
         d->disk.size = (unsigned long long)Length.Length.QuadPart;
         d->disk.sector = Geometry.BytesPerSector;
-        /* already encrypted, and parts of the volume can't be written */
+        /* locked by BitLocker */
         if (DiskTransfer(d, 0, First, sizeof(First), FALSE))
             rc = d->error;
         else if (!memcmp(First + 3, "-FVE-FS-", 8))

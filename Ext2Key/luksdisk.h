@@ -21,7 +21,8 @@ struct lk_volume_disk {
 
 /* Path: \\.\X: or \\?\GLOBALROOT\Device\HarddiskVolumeN. With Write, the volume is locked
    and dismounted: nothing else can use it until lk_close_disk. Returns an error of Windows,
-   ERROR_ACCESS_DENIED if files are open */
+   ERROR_ACCESS_DENIED if files are open, ERROR_NOT_SUPPORTED if BitLocker is on, also when
+   it is unlocked. Without Write first, before the file system is made smaller */
 DWORD lk_open_disk(struct lk_volume_disk *d, PCWSTR Path, BOOL Write);
 void lk_close_disk(struct lk_volume_disk *d);
 
