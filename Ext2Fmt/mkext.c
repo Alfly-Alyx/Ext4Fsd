@@ -40,6 +40,7 @@
 #define MAX_JOURNAL_BLOCKS      32768
 #define MAX_RUNS                64
 #define MAX_HOLES               16
+#define MAX_BAD_INDEX           64      /* children of the double indirect block */
 #define MAX_INDEX_BLOCKS        160     /* 1 + 1 + 32768 / 256, rounded up */
 #define IO_SIZE                 (1024 * 1024)
 
@@ -249,7 +250,10 @@ typedef struct {
     RUN         Holes[MAX_HOLES];
     uint32_t    HoleCount;
     uint32_t    HoleBlocks;
-    uint64_t    BadIndex;           /* indirect block of the bad blocks inode */
+    /* indirect block of the bad blocks inode, its double indirect block and
+       the children of that */
+    uint64_t    BadIndex[2 + MAX_BAD_INDEX];
+    uint32_t    BadIndexCount;
 
     /* allocator: all groups before AllocGroup are full */
     uint32_t    AllocGroup;
@@ -348,6 +352,13 @@ static int FindHole(const MKEXT *Fs, uint32_t Group, uint32_t From,
 {
     uint64_t Base = GroupStart(Fs, Group);
     uint32_t i;
+
+    if (To > Fs->BlocksPerGroup) {
+        To = Fs->BlocksPerGroup;
+    }
+    if (From >= To) {
+        return 0;
+    }
 
     for (i = 0; i < Fs->HoleCount; i++) {
 
@@ -457,6 +468,12 @@ static uint32_t Allocate(MKEXT *Fs, uint32_t Count, uint64_t *Start)
     return Count;
 }
 
+/* the largest number of blocks for the bad blocks inode */
+static uint32_t MaxHoleBlocks(const MKEXT *Fs)
+{
+    return NDIR_BLOCKS + (1 + MAX_BAD_INDEX) * (Fs->BlockSize / 4);
+}
+
 /* convert the reserved parts of the volume to blocks */
 static int LayoutHoles(MKEXT *Fs)
 {
@@ -494,7 +511,9 @@ static int LayoutHoles(MKEXT *Fs)
                 if (Hole->Start + Hole->Count > Last) {
                     Last = Hole->Start + Hole->Count;
                 }
-                *Hole = Fs->Holes[--Fs->HoleCount];
+                Fs->HoleCount--;
+                memmove(Hole, Hole + 1,
+                        (Fs->HoleCount - n) * sizeof(*Hole));
                 n = 0;
             } else {
                 n++;
@@ -503,7 +522,7 @@ static int LayoutHoles(MKEXT *Fs)
 
         /* the bad blocks inode uses 32-bit block numbers */
         if (Fs->HoleCount == MAX_HOLES || Last > 0xFFFFFFFF ||
-            Last - First > NDIR_BLOCKS + Fs->BlockSize / 4) {
+            Last - First > MaxHoleBlocks(Fs)) {
             return MKEXT_ERR_RESERVED;
         }
 
@@ -517,8 +536,7 @@ static int LayoutHoles(MKEXT *Fs)
     for (i = 0; i < Fs->HoleCount; i++) {
         Fs->HoleBlocks += Fs->Holes[i].Count;
     }
-    /* one indirect block is enough for what is expected here */
-    if (Fs->HoleBlocks > NDIR_BLOCKS + Fs->BlockSize / 4) {
+    if (Fs->HoleBlocks > MaxHoleBlocks(Fs)) {
         return MKEXT_ERR_RESERVED;
     }
     return MKEXT_OK;
@@ -617,7 +635,7 @@ static int LayoutSize(MKEXT *Fs, uint32_t Ratio)
     return MKEXT_OK;
 }
 
-static int LayoutGroups(MKEXT *Fs)
+static int LayoutGroups(MKEXT *Fs, uint32_t BlockSize)
 {
     const MKEXT_PARAMS *P = Fs->P;
     uint64_t MB = 1024 * 1024, TB = MB * MB;
@@ -631,7 +649,7 @@ static int LayoutGroups(MKEXT *Fs)
     }
 
     /* the same defaults as mke2fs */
-    Fs->BlockSize = P->BlockSize;
+    Fs->BlockSize = BlockSize;
     if (Fs->BlockSize == 0) {
         Fs->BlockSize = P->VolumeSize < 512 * MB ? 1024 : 4096;
         if (Fs->BlockSize < P->SectorSize) {
@@ -717,9 +735,17 @@ static int LayoutData(MKEXT *Fs)
         return MKEXT_ERR_SMALL;
     }
 
-    if (Fs->HoleBlocks > NDIR_BLOCKS &&
-        Allocate(Fs, 1, &Fs->BadIndex) != 1) {
-        return MKEXT_ERR_SMALL;
+    if (Fs->HoleBlocks > NDIR_BLOCKS) {
+        Fs->BadIndexCount = 1;
+    }
+    if (Fs->HoleBlocks > NDIR_BLOCKS + Pointers) {
+        Left = Fs->HoleBlocks - NDIR_BLOCKS - Pointers;
+        Fs->BadIndexCount = 2 + (Left + Pointers - 1) / Pointers;
+    }
+    for (Count = 0; Count < Fs->BadIndexCount; Count++) {
+        if (Allocate(Fs, 1, &Fs->BadIndex[Count]) != 1) {
+            return MKEXT_ERR_SMALL;
+        }
     }
 
     if (Fs->P->Version == 2) {
@@ -1091,29 +1117,53 @@ static int WriteJournalMap(MKEXT *Fs)
     return rc;
 }
 
+/* number of a reserved block, they are counted from 0 */
+static uint32_t BadBlock(const MKEXT *Fs, uint32_t Index)
+{
+    uint32_t i;
+
+    for (i = 0; i < Fs->HoleCount; i++) {
+        if (Index < Fs->Holes[i].Count) {
+            return (uint32_t)Fs->Holes[i].Start + Index;
+        }
+        Index -= Fs->Holes[i].Count;
+    }
+    return 0;
+}
+
 /* the inode of the reserved blocks, it never uses extents */
 static int WriteBadBlocks(MKEXT *Fs, INODE *Inode)
 {
     uint32_t *Pointer = (uint32_t *)Fs->Block;
-    uint32_t i, n, Logical = 0;
+    uint32_t Pointers = Fs->BlockSize / 4;
+    uint32_t i, n, Logical = NDIR_BLOCKS;
+    int rc;
 
-    memset(Fs->Block, 0, Fs->BlockSize);
-    for (i = 0; i < Fs->HoleCount; i++) {
-        for (n = 0; n < Fs->Holes[i].Count; n++, Logical++) {
-            uint32_t Block = (uint32_t)Fs->Holes[i].Start + n;
-            if (Logical < NDIR_BLOCKS) {
-                Inode->i_block[Logical] = Block;
-            } else {
-                Pointer[Logical - NDIR_BLOCKS] = Block;
+    for (i = 0; i < NDIR_BLOCKS; i++) {
+        Inode->i_block[i] = BadBlock(Fs, i);
+    }
+    for (i = 0; i < 2 && i < Fs->BadIndexCount; i++) {
+        Inode->i_block[NDIR_BLOCKS + i] = (uint32_t)Fs->BadIndex[i];
+    }
+
+    for (i = 0; i < Fs->BadIndexCount; i++) {
+        memset(Fs->Block, 0, Fs->BlockSize);
+        if (i == 1) {
+            /* the double indirect block */
+            for (n = 2; n < Fs->BadIndexCount; n++) {
+                Pointer[n - 2] = (uint32_t)Fs->BadIndex[n];
+            }
+        } else {
+            for (n = 0; n < Pointers; n++) {
+                Pointer[n] = BadBlock(Fs, Logical++);
             }
         }
+        rc = WriteBlocks(Fs, Fs->BadIndex[i], Fs->Block, 1);
+        if (rc) {
+            return rc;
+        }
     }
-
-    if (Fs->BadIndex == 0) {
-        return 0;
-    }
-    Inode->i_block[NDIR_BLOCKS] = (uint32_t)Fs->BadIndex;
-    return WriteBlocks(Fs, Fs->BadIndex, Fs->Block, 1);
+    return 0;
 }
 
 static int WriteInodes(MKEXT *Fs)
@@ -1132,7 +1182,7 @@ static int WriteInodes(MKEXT *Fs)
 
     if (Fs->HoleBlocks) {
         InitInode(Fs, &Inodes[BAD_INO - 1], 0, 0, Fs->HoleBlocks,
-                  Fs->BadIndex ? 1 : 0);
+                  Fs->BadIndexCount);
         rc = WriteBadBlocks(Fs, &Inodes[BAD_INO - 1]);
         if (rc) {
             free(Inodes);
@@ -1453,7 +1503,13 @@ int MkExtFormat(const MKEXT_PARAMS *Params)
     }
     Fs->P = Params;
 
-    rc = LayoutGroups(Fs);
+    rc = LayoutGroups(Fs, Params->BlockSize);
+    /* larger blocks also make larger groups, with more room around the
+       reserved parts */
+    while (rc == MKEXT_ERR_RESERVED && Params->BlockSize == 0 &&
+           Fs->BlockSize < 4096) {
+        rc = LayoutGroups(Fs, Fs->BlockSize * 2);
+    }
     if (rc == 0) {
         rc = LayoutData(Fs);
     }
