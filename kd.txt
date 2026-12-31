@@ -1,5 +1,12 @@
 .bugcheck
-!analyze -v
+.reload /f Ext2Fsd.sys
+ln poi(nt!KiBugCheckData+8)
+!dh -s Ext2Fsd
+db poi(nt!KiBugCheckData+8)-40 L90
+u poi(nt!KiBugCheckData+8)-10 L8
+.trap poi(nt!KiBugCheckData+18)
+r
 kv 40
-lm vm Ext2Fsd
+!thread -1 1f
+dps poi(nt!KiBugCheckData+18) L200
 q
