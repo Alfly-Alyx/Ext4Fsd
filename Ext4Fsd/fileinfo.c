@@ -1648,6 +1648,30 @@ Ext2SetRenameInfo(
         bMove = TRUE;
     }
 
+    /* a directory can't be moved below itself: it would be cut off from the
+       tree with all it's files */
+    if (S_ISDIR(Mcb->Inode.i_mode)) {
+
+        PEXT2_MCB   Above;
+
+        Status = STATUS_SUCCESS;
+        ExAcquireResourceSharedLite(&Vcb->McbLock, TRUE);
+        for (Above = TargetMcb; Above; Above = Above->Parent) {
+            if (Above->Inode.i_ino == Mcb->Inode.i_ino) {
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
+            if (Above == Above->Parent) {
+                break;
+            }
+        }
+        ExReleaseResourceLite(&Vcb->McbLock);
+
+        if (!NT_SUCCESS(Status)) {
+            goto errorout;
+        }
+    }
+
     if (!bFcbLockAcquired) {
         ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
         bFcbLockAcquired = TRUE;
