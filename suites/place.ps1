@@ -10,8 +10,9 @@ function Place-Programs {
   # the registry provider of PowerShell would split the name of this key at its slashes
   $k = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($chkKey); $k.SetValue('Signatures', '1080:53EF+1100:00000000 1080:53EF+1100:01000000'); $k.SetValue('Library', "$s\uext4.dll"); $k.Close()
   New-Item "$menuKey\command" -Force | Out-Null; Set-Item $menuKey 'Check and repair (ext2, ext3, ext4)...'; Set-ItemProperty $menuKey Icon "$placeDir\Ext2Mgr.exe"; Set-Item "$menuKey\command" "`"$placeDir\Ext2Mgr.exe`" /check %1"
-  Run "$placeDir\Ext2Srv.exe" /installasservice; Run net.exe 'start Ext2Fsd'; Run net.exe 'start Ext2Srv' }
+  Run "$placeDir\Ext2Srv.exe" /installasservice; Run net.exe 'start Ext2Fsd'; Run net.exe 'start Ext2Srv'
+  if (Test-Path C:\t\extkey.dll) { Copy-Item C:\t\extkey.dll $placeDir -Force; Run $s\regsvr32.exe "/s `"$placeDir\extkey.dll`"" } }
 function Remove-Programs {
-  $s = 'C:\Windows\System32'; Run net.exe 'stop Ext2Srv'; Run "$placeDir\Ext2Srv.exe" /removeservice; Inf DefaultUninstall
+  $s = 'C:\Windows\System32'; if (Test-Path $placeDir\extkey.dll) { Run $s\regsvr32.exe "/u /s `"$placeDir\extkey.dll`"" }; Run net.exe 'stop Ext2Srv'; Run "$placeDir\Ext2Srv.exe" /removeservice; Inf DefaultUninstall
   foreach ($f in 'uext2.dll', 'uext3.dll', 'uext4.dll', 'uraw.dll', 'e2fsck.exe') { Remove-Item $s\$f -Force -EA 0 }
   [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($chkKey, $false); Remove-Item $menuKey -Recurse -Force -EA 0; Get-Process Ext2Mgr -EA 0 | Stop-Process -Force; Start-Sleep 2; Remove-Item $placeDir -Recurse -Force -EA 0 }
