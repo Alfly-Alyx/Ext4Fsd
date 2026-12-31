@@ -1089,29 +1089,40 @@ class ExtKeyMenu : public IShellExtInit, public IContextMenu
         return TRUE;
     }
 
-    /* the LUKS volumes of all disks, with or without a letter */
+    /* the LUKS volumes of all disks, with or without a letter: an entry if there is
+       only one, or a list */
     void AddComputer(HMENU Menu, UINT Index, UINT First, UINT Last)
     {
-        HMENU   List = CreatePopupMenu();
+        HMENU   List;
         WCHAR   Name[200], Volume[160];
-        ULONG   i, State;
+        ULONG   States[MAX_VOLUMES + 1], Count = 0, i, State;
 
+        for (i = 1; i <= MAX_VOLUMES; i++) {
+            States[i] = LuksState(i, NULL);
+            if (States[i] != EXT2_LUKS_NONE)
+                Count++;
+        }
+        if (!Count)
+            return;
+        List = Count > 1 ? CreatePopupMenu() : Menu;
         if (!List)
             return;
         for (i = 1; i <= MAX_VOLUMES; i++) {
-            State = LuksState(i, NULL);
+            State = States[i];
             if (State == EXT2_LUKS_NONE)
                 continue;
             DescribeLuks(i, Volume, ARRAYSIZE(Volume));
-            if (State == EXT2_LUKS_LOCKED)
+            if (State == EXT2_LUKS_LOCKED && Count == 1)
+                StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s...", Text(T_LUKS_UNLOCK));
+            else if (State == EXT2_LUKS_LOCKED)
                 StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s...", Volume);
             else
                 StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s %s", Text(T_LUKS_LOCK), Volume);
-            Add(List, (UINT)-1, First, Last,
+            Add(List, Count == 1 ? Index : (UINT)-1, First, Last,
                 State == EXT2_LUKS_LOCKED ? C_LUKS_UNLOCK : C_LUKS_LOCK, i, Name);
         }
-        if (!m_Count || !InsertMenuW(Menu, Index, MF_BYPOSITION | MF_POPUP, (UINT_PTR)List,
-                                     Text(T_LUKS_UNLOCK)))
+        if (Count > 1 && (!m_Count || !InsertMenuW(Menu, Index, MF_BYPOSITION | MF_POPUP, (UINT_PTR)List,
+                                     Text(T_LUKS_UNLOCK))))
             DestroyMenu(List);
     }
 
