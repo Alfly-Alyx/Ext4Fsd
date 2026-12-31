@@ -1,5 +1,4 @@
 a bitlocker bitlocker bitl
-a defrag bitlocker defr defrag
 a control-without-reservation bitlocker pr116 control
 b bitlocker bitlocker bitl
-b defrag bitlocker defr defrag
+b fve2 fve2 prot
