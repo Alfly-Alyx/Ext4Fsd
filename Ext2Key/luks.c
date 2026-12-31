@@ -470,6 +470,7 @@ lk_parse_json(const char *json, struct lk_volume *v, int converting)
     value = js_get(js_get(js_get(json, "config"), "requirements"), "mandatory");
     if (!converting && value && js_next(value, NULL, &name))
         return LK_UNSUPPORTED;
+    v->discard = js_has(js_get(js_get(json, "config"), "flags"), "allow-discards", 14);
 
     for (value = NULL; (value = js_next(js_get(json, "segments"), value, &name)) != NULL; ) {
         if (converting && !js_has(js_get(value, "flags"), "backup-final", 12))

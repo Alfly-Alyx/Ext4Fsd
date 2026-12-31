@@ -42,6 +42,7 @@ struct lk_volume {
     unsigned long long  offset, size;           /* of the data, in bytes, size 0: to the end */
     unsigned long long  tweak;                  /* of the first sector, in units of 512 bytes */
     unsigned int        sector_size, key_size;
+    int                 discard;                /* TRIM is allowed */
     int                 digest_hash;
     unsigned int        digest_iterations, digest_size, digest_salt_size;
     unsigned char       digest[LK_MAX_DIGEST], digest_salt[LK_MAX_SALT];

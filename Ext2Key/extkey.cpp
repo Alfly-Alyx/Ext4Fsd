@@ -63,7 +63,8 @@ static LONG         g_Count;        /* objects and threads that use this library
 enum { T_UNLOCK, T_LOCK, T_HELP_UNLOCK, T_HELP_LOCK, T_MESSAGE, T_CHECKING, T_REMAIN,
        T_NO_PASSPHRASE, T_BUSY, T_FAILED, T_LUKS_UNLOCK, T_LUKS_LOCK, T_HELP_LUKS_UNLOCK,
        T_HELP_LUKS_LOCK, T_LUKS_MESSAGE, T_LUKS_PLACE, T_LUKS_CONTENT, T_LUKS_UNKNOWN,
-       T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_LVM_NONE, T_LVM_SKIPPED, T_COUNT };
+       T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_LVM_NONE, T_LVM_SKIPPED,
+       T_LVM_HIBERNATED, T_COUNT };
 
 static const WCHAR *const g_Text[2][T_COUNT] = {
     { L"Unlock...", L"Lock",
@@ -82,8 +83,8 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"Opens this encrypted volume (LUKS) with its passphrase",
       L"Closes this encrypted volume (LUKS)",
       L"Enter the passphrase of the encrypted volume (LUKS) %s. Once unlocked, all users of "
-      L"this computer can read it, until it is locked, the disk is removed or the computer "
-      L"is shut down. It can't be modified.",
+      L"this computer can read and modify it, until it is locked, the disk is removed or the "
+      L"computer is shut down.",
       L"disk %u, partition %u",
       L"The passphrase is right, but this volume contains %s, and " DRIVER_NAME L" only reads "
       L"ext2, ext3 and ext4. It stays locked, nothing was changed.",
@@ -93,12 +94,14 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"This volume can't be unlocked: its LUKS header is damaged. Nothing was changed on the "
       L"disk.",
       L"Files or windows of this volume are still open. Lock it now? The programs that use it "
-      L"will no longer be able to read it.",
+      L"will no longer be able to use it.",
       L"The passphrase is right, but none of the logical volumes (LVM) of this volume can be "
       L"read by " DRIVER_NAME L": it only reads ext2, ext3 and ext4, on a single disk. It stays "
       L"locked, nothing was changed.",
       L"This volume is unlocked. Some of its logical volumes (LVM) can't be read, because they "
-      L"are on several disks or of an unknown kind: %u." },
+      L"are on several disks or of an unknown kind: %u.",
+      L"This volume is unlocked, but can only be read: Linux is hibernated, and what is changed "
+      L"now would damage it. To modify it, start Linux, then shut it down completely." },
     { L"D\x00e9verrouiller...", L"Verrouiller",
       L"Ouvre les dossiers chiffr\x00e9s de ce disque avec leur mot de passe",
       L"Referme les dossiers chiffr\x00e9s de ce disque",
@@ -117,9 +120,9 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"Ouvre ce volume chiffr\x00e9 (LUKS) avec son mot de passe",
       L"Referme ce volume chiffr\x00e9 (LUKS)",
       L"Entrez le mot de passe du volume chiffr\x00e9 (LUKS) %s. Une fois "
-      L"d\x00e9verrouill\x00e9, tous les utilisateurs de cet ordinateur peuvent le lire, "
-      L"jusqu'au verrouillage, au retrait du disque ou \x00e0 l'arr\x00eat de l'ordinateur. "
-      L"Il ne peut pas \x00eatre modifi\x00e9.",
+      L"d\x00e9verrouill\x00e9, tous les utilisateurs de cet ordinateur peuvent le lire et le "
+      L"modifier, jusqu'au verrouillage, au retrait du disque ou \x00e0 l'arr\x00eat de "
+      L"l'ordinateur.",
       L"disque %u, partition %u",
       L"Le mot de passe est bon, mais ce volume contient %s, et " DRIVER_NAME L" ne lit que "
       L"ext2, ext3 et ext4. Il reste verrouill\x00e9, rien n'a chang\x00e9.",
@@ -130,12 +133,15 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"Ce volume ne peut pas \x00eatre d\x00e9verrouill\x00e9 : son en-t\x00eate LUKS est "
       L"ab\x00eem\x00e9. Rien n'a chang\x00e9 sur le disque.",
       L"Des fichiers ou des fen\x00eatres de ce volume sont encore ouverts. Le verrouiller "
-      L"maintenant ? Les programmes qui l'utilisent ne pourront plus le lire.",
+      L"maintenant ? Les programmes qui l'utilisent ne pourront plus y acc\x00e9" L"der.",
       L"Le mot de passe est bon, mais " DRIVER_NAME L" ne peut lire aucun des volumes logiques "
       L"(LVM) de ce volume : il ne lit que ext2, ext3 et ext4, sur un seul disque. Il reste "
       L"verrouill\x00e9, rien n'a chang\x00e9.",
       L"Ce volume est d\x00e9verrouill\x00e9. Certains de ses volumes logiques (LVM) ne peuvent "
-      L"pas \x00eatre lus, car ils sont sur plusieurs disques ou d'un type inconnu : %u." }
+      L"pas \x00eatre lus, car ils sont sur plusieurs disques ou d'un type inconnu : %u.",
+      L"Ce volume est d\x00e9verrouill\x00e9, mais en lecture seule : Linux est en veille "
+      L"prolong\x00e9" L"e, et ce qui serait modifi\x00e9 maintenant l'ab\x00eemerait. Pour le "
+      L"modifier, d\x00e9marrez Linux, puis arr\x00eatez-le compl\x00e8tement." }
 };
 
 static const WCHAR *
@@ -868,7 +874,7 @@ ReadDecrypted(void *Context, unsigned long long Offset, void *Data, size_t Size)
 /* the volume has logical volumes: the ones with ext become drives. Request is the one that
    found it, State is unlocked if there is at least one, Skipped is for the others */
 static DWORD
-UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped)
+UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped, BOOL *Hibernated)
 {
     LVM_READER          Reader = { Request->Volume, Header, Request->Key };
     struct lv_group    *Group;
@@ -904,6 +910,7 @@ UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped)
             Lv[i].Size = Group->volume[i].size;
             Lv[i].First = Group->volume[i].first;
             Lv[i].Count = Group->volume[i].count;
+            Lv[i].Flags = Group->volume[i].read_only ? EXT2_LUKS_READ_ONLY : 0;
         }
         for (i = 0; i < Group->segments; i++) {
             Segment[i].Offset = Group->segment[i].offset;
@@ -915,6 +922,7 @@ UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped)
         HeapFree(GetProcessHeap(), 0, All);
     }
     *Skipped = Group->skipped;
+    *Hibernated = Group->hibernated;
     HeapFree(GetProcessHeap(), 0, Group);
     return Error;
 }
@@ -931,6 +939,7 @@ UnlockLuks(HWND Window, ULONG Volume)
     DWORD                       Error = ERROR_SUCCESS;
     IProgressDialog            *Progress;
     ULONG                       Skipped = 0;
+    BOOL                        Hibernated = FALSE;
     int                         rc;
 
     Header = (struct lk_volume *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Header));
@@ -958,6 +967,7 @@ UnlockLuks(HWND Window, ULONG Volume)
         if (rc == LK_OK) {
             Request.Command = EXT2_LUKS_UNLOCK;
             Request.Volume = Volume;
+            Request.Flags = Header->discard ? EXT2_LUKS_DISCARD : 0;
             Request.Offset = Header->offset;
             Request.Size = Header->size;
             Request.Tweak = Header->tweak;
@@ -966,7 +976,7 @@ UnlockLuks(HWND Window, ULONG Volume)
             Error = SendKey(&Request);
             if (Error == ERROR_SUCCESS && Request.State != EXT2_LUKS_UNLOCKED &&
                 Request.Content == EXT2_LUKS_CONTENT_LVM)
-                Error = UnlockLvm(&Request, Header, &Skipped);
+                Error = UnlockLvm(&Request, Header, &Skipped, &Hibernated);
             SecureZeroMemory(Request.Key, sizeof(Request.Key));
         }
         StopProgress(Progress);
@@ -989,6 +999,8 @@ UnlockLuks(HWND Window, ULONG Volume)
             ShowLuks(Window, Message, MB_OK | MB_ICONINFORMATION);
         } else {
             RefreshDrives(VolumeLetters(Volume), SHCNE_DRIVEADD);
+            if (Hibernated)
+                ShowLuks(Window, Text(T_LVM_HIBERNATED), MB_OK | MB_ICONINFORMATION);
             if (Skipped) {
                 StringCchPrintfW(Message, ARRAYSIZE(Message), Text(T_LVM_SKIPPED), Skipped);
                 ShowLuks(Window, Message, MB_OK | MB_ICONINFORMATION);

@@ -308,6 +308,8 @@ typedef struct _EXT2_ENCRYPTION_KEY {
                                                    returned as for the other commands */
 
 #define EXT2_LUKS_FORCE             0x00000001  /* Flags: lock even if files are open */
+#define EXT2_LUKS_READ_ONLY         0x00000002  /* unlock, also for a logical volume */
+#define EXT2_LUKS_DISCARD           0x00000004  /* unlock: the header allows TRIM */
 
 #define EXT2_LUKS_NONE              0           /* State: not a LUKS volume */
 #define EXT2_LUKS_LOCKED            1
@@ -349,6 +351,8 @@ typedef struct _EXT2_LUKS_LV {
     ULONGLONG               Size;           /* the one of its segments */
     ULONG                   First;          /* segments, in their order */
     ULONG                   Count;
+    ULONG                   Flags;          /* EXT2_LUKS_READ_ONLY */
+    ULONG                   Reserved;
 } EXT2_LUKS_LV, *PEXT2_LUKS_LV;
 
 typedef struct _EXT2_LUKS_SEGMENT {
