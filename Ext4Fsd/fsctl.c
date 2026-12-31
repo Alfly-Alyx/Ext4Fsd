@@ -2780,6 +2780,13 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             /* files still opened must not be written to the new media */
             SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+
+            /* The Vcb can't write any more. The purge needs the Fcb locks, that
+               can be held by a thread waiting for Journal.Lock. */
+            if (JournalLocked) {
+                ExReleaseResourceLite(&Vcb->Journal.Lock);
+                JournalLocked = FALSE;
+            }
             Ext2PurgeVolume(Vcb, FALSE);
 
             /* the device gets a new vpb, keep the old one until the Vcb is
