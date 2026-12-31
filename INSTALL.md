@@ -1,0 +1,116 @@
+# Installing the driver by hand
+
+[Français](INSTALL.fr.md)
+
+There is no installation program. These steps put the files in place and register them. They are for 64-bit Windows 10 and 11 on Intel or AMD processors (x64).
+
+## What you need
+
+A driver that you build yourself is not signed by Microsoft. Windows only loads it in test signing mode: turn off Secure Boot in the firmware, run `bcdedit /set testsigning on` as administrator and restart. This lowers the protection of the computer, so a virtual machine is the best place for it.
+
+Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `Ext4Fsd.sln` write them to their directory `Release\x64`, the driver to `drivers\Release\x64`.
+
+| File | Built by | Purpose |
+|---|---|---|
+| `Ext2Fsd.sys` | `Ext4Fsd` | the driver |
+| `Ext2Fsd.inf` | in `Ext4Fsd`, not built | registers the driver |
+| `Ext2Srv.exe` | `Ext2Srv` | service that assigns the drive letters |
+| `Ext2Mgr.exe` | `Ext2Mgr` | shows the disks and changes the settings |
+| `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
+| `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
+| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renamed | licenses of `e2fsck.exe` and where to get its source code, keep it with the program |
+
+`Ext2Srv.exe` and `Ext2Mgr.exe` also need the [Visual C++ Redistributable for x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) of Microsoft. Install it first.
+
+Run all commands below in a Command Prompt that was started as administrator, not in PowerShell.
+
+## Installation
+
+### 1. The driver
+
+```bat
+cd /d "%ProgramFiles%\Ext2Fsd"
+start /wait rundll32 setupapi.dll,InstallHinfSection DefaultInstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
+net start Ext2Fsd
+```
+
+### 2. The drive letters
+
+The service gives a letter to the ext2, ext3 and ext4 volumes when Windows starts and when a disk is connected.
+
+```bat
+"%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /installasservice
+net start Ext2Srv
+```
+
+### 3. Format and check
+
+For `format X: /fs:ext4 /q`, `chkdsk X:` and `chkdsk X: /f`:
+
+```bat
+copy /y uext.dll %SystemRoot%\System32\uext2.dll
+copy /y uext.dll %SystemRoot%\System32\uext3.dll
+copy /y uext.dll %SystemRoot%\System32\uext4.dll
+copy /y e2fsck.exe %SystemRoot%\System32
+if not exist %SystemRoot%\System32\uraw.dll copy uext.dll %SystemRoot%\System32\uraw.dll
+```
+
+`chkdsk` loads `uraw.dll` for the volumes that Windows does not know. If there is already one, it belongs to another program, such as VolFormat, and stays.
+
+### 4. The entry in the right-click menu (optional)
+
+```bat
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Check and repair (ext2, ext3, ext4)..." /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe" /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
+```
+
+### 5. VolFormat (optional)
+
+[VolFormat](https://github.com/Alfly-Alyx/VolFormat/releases) is a separate program that formats drives from the right-click menu. Install it, then add ext2, ext3 and ext4 to its list, and to the filesystems that its `uraw.dll` can check:
+
+```bat
+reg add "HKLM\Software\VolFormat\FileSystems\ext4" /v Library /d "%SystemRoot%\System32\uext4.dll" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext4" /v BlockSizes /d "1024 2048 4096" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext4" /v LabelMax /t REG_DWORD /d 16 /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext3" /v Library /d "%SystemRoot%\System32\uext3.dll" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext3" /v BlockSizes /d "1024 2048 4096" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext3" /v LabelMax /t REG_DWORD /d 16 /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext2" /v Library /d "%SystemRoot%\System32\uext2.dll" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext2" /v BlockSizes /d "1024 2048 4096" /f
+reg add "HKLM\Software\VolFormat\FileSystems\ext2" /v LabelMax /t REG_DWORD /d 16 /f
+reg add "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /v Library /d "%SystemRoot%\System32\uext4.dll" /f
+reg add "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /v Signatures /d "1080:53EF+1100:00000000 1080:53EF+1100:01000000" /f
+```
+
+## Update
+
+Close Ext2Mgr. These commands stop the service and delete `uraw.dll` if it comes from this driver, so that step 3 installs the new one:
+
+```bat
+net stop Ext2Srv
+fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
+```
+
+Then copy the new files over the old ones, repeat steps 1 to 3 and restart Windows. The old driver stays loaded until then.
+
+## Removal
+
+Close Ext2Mgr. `reg delete` shows an error for the optional steps that you left out, this is normal.
+
+```bat
+net stop Ext2Srv
+"%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
+start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
+reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /f
+reg delete "HKLM\Software\VolFormat\FileSystems\ext4" /f
+reg delete "HKLM\Software\VolFormat\FileSystems\ext3" /f
+reg delete "HKLM\Software\VolFormat\FileSystems\ext2" /f
+reg delete "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /f
+fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
+del %SystemRoot%\System32\uext2.dll %SystemRoot%\System32\uext3.dll %SystemRoot%\System32\uext4.dll %SystemRoot%\System32\e2fsck.exe
+```
+
+Then restart Windows and delete the directory `C:\Program Files\Ext2Fsd`. Windows only removes a loaded driver when it restarts, so do not install it again before that. VolFormat has its own entry in the list of installed apps.
+
+If you turned on test signing mode only for this driver, turn it off with `bcdedit /set testsigning off`.

@@ -269,17 +269,41 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_SETINFO)) {
                     if (Fcb->Header.ValidDataLength.QuadPart < Fcb->Header.FileSize.QuadPart) {
-                        if (!INODE_HAS_EXTENT(Fcb->Inode)) {
-                        #if EXT2_PRE_ALLOCATION_SUPPORT
+
+                        LARGE_INTEGER ZeroEnd = Fcb->Header.AllocationSize;
+                        BOOLEAN       Zeroed;
+
+                        /* the new blocks of extents are marked as unwritten, but
+                           not the block with the old end of the file */
+                    #if EXT2_PRE_ALLOCATION_SUPPORT
+                        if (INODE_HAS_EXTENT(Fcb->Inode))
+                    #endif
+                        {
+                            ZeroEnd.QuadPart = CEILING_ALIGNED(ULONGLONG,
+                                (ULONGLONG)Fcb->Header.ValidDataLength.QuadPart,
+                                (ULONGLONG)BLOCK_SIZE);
+                        }
+
+                        if (ZeroEnd.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
                             __try {
-                                CcZeroData( FileObject,
-                                           &Fcb->Header.ValidDataLength,
-                                           &Fcb->Header.AllocationSize,
-                                           TRUE);
+                                /* without a cache map CcZeroData can only write
+                                   whole sectors */
+                                if (FileObject->PrivateCacheMap == NULL) {
+                                    CcInitializeCacheMap(
+                                        FileObject,
+                                        (PCC_FILE_SIZES)(&Fcb->Header.AllocationSize),
+                                        FALSE,
+                                        &Ext2Global->CacheManagerCallbacks,
+                                        Fcb );
+                                }
+                                Ext2ZeroCache( FileObject,
+                                               &Fcb->Header.ValidDataLength,
+                                               &ZeroEnd,
+                                               TRUE,
+                                               &Zeroed);
                             } __except (EXCEPTION_EXECUTE_HANDLER) {
                                 DbgBreak();
                             }
-                        #endif
                         }
                     }
                 }
