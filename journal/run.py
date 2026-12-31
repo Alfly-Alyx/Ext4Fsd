@@ -240,7 +240,7 @@ try:
     time.sleep(10); do('ping')
     if os.path.exists('stall-only'): 
         for g in range(20):
-            if time.time() - T0 < 5000: scenario('resets %d' % (g + 1), reset, 12)
+            if time.time() - T0 < (3400 if NAME == 'before' else 5000): scenario('resets %d' % (g + 1), reset, 12)
         raise SystemExit('end of the short run')
     for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
     for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)
