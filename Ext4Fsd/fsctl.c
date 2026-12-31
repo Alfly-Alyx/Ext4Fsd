@@ -29,7 +29,6 @@ extern PEXT2_GLOBAL Ext2Global;
 #pragma alloc_text(PAGE, Ext2QueryRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2GetRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2UserFsRequest)
-#pragma alloc_text(PAGE, Ext2CheckMedia)
 #pragma alloc_text(PAGE, Ext2IsMediaWriteProtected)
 #pragma alloc_text(PAGE, Ext2MountVolume)
 #pragma alloc_text(PAGE, Ext2PurgeVolume)
@@ -622,6 +621,7 @@ Ext2IsVolumeDirty (
     NTSTATUS status = STATUS_SUCCESS;
     PIRP  Irp;
     PEXTENDED_IO_STACK_LOCATION IrpSp;
+    PEXT2_VCB Vcb;
     PULONG VolumeState;
 
     __try {
@@ -655,6 +655,35 @@ Ext2IsVolumeDirty (
 
         *VolumeState = 0;
 
+        //
+        //  Only the volume itself can be dirty.
+        //
+
+        Vcb = (PEXT2_VCB) IrpContext->DeviceObject->DeviceExtension;
+        if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+            IrpSp->FileObject->FsContext != Vcb) {
+            status = STATUS_INVALID_PARAMETER;
+            __leave;
+        }
+
+        if (!IsMounted(Vcb)) {
+            status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
+        Ext2VerifyVcb(IrpContext, Vcb);
+
+        //
+        //  This is the state when the volume was mounted, like the drivers of
+        //  Windows do. They don't report a volume that is only in use.
+        //
+
+        if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+            SetFlag(*VolumeState, VOLUME_IS_DIRTY);
+        }
+
+        Irp->IoStatus.Information = sizeof(ULONG);
+
     } __finally {
 
         if (!IrpContext->ExceptionInProgress) {
@@ -663,6 +692,98 @@ Ext2IsVolumeDirty (
     }
 
     return status;
+}
+
+/* Send the events for a damaged volume again, for users that have logged on after
+   it was mounted */
+static NTSTATUS
+Ext2AlertDamagedVolume (
+    IN PEXT2_IRP_CONTEXT IrpContext
+)
+{
+    NTSTATUS            Status = STATUS_SUCCESS;
+    PIO_STACK_LOCATION  IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
+    PEXT2_VCB           Vcb = IrpContext->DeviceObject->DeviceExtension;
+    PEXT2_CCB           Ccb = IrpSp->FileObject->FsContext2;
+
+    if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+        IrpSp->FileObject->FsContext != Vcb) {
+        Status = STATUS_INVALID_PARAMETER;
+    } else if (Ccb == NULL || !IsFlagOn(Ccb->Flags, CCB_MANAGE_VOLUME)) {
+        Status = STATUS_ACCESS_DENIED;
+    } else if (!IsMounted(Vcb)) {
+        Status = STATUS_VOLUME_DISMOUNTED;
+    } else if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+        Ext2SendMediaEvents(Vcb->RealDevice);
+    }
+
+    Ext2CompleteIrpContext(IrpContext, Status);
+    return Status;
+}
+
+/* Let the volume be checked by e2fsck, used by "fsutil dirty set" */
+NTSTATUS
+Ext2MarkVolumeDirty (
+    IN PEXT2_IRP_CONTEXT IrpContext
+)
+{
+    NTSTATUS            Status = STATUS_SUCCESS;
+    PIO_STACK_LOCATION  IrpSp;
+    PEXT2_VCB           Vcb = NULL;
+    PEXT2_CCB           Ccb;
+    BOOLEAN             VcbResourceAcquired = FALSE;
+
+    __try {
+
+        IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
+
+        Vcb = (PEXT2_VCB) IrpContext->DeviceObject->DeviceExtension;
+        if (IsExt2FsDevice(IrpContext->DeviceObject) ||
+            IrpSp->FileObject->FsContext != Vcb) {
+            Status = STATUS_INVALID_PARAMETER;
+            __leave;
+        }
+
+        /* fsutil opens the volume without write access */
+        Ccb = (PEXT2_CCB) IrpSp->FileObject->FsContext2;
+        if (!IrpSp->FileObject->WriteAccess &&
+            (Ccb == NULL || !IsFlagOn(Ccb->Flags, CCB_MANAGE_VOLUME))) {
+            Status = STATUS_ACCESS_DENIED;
+            __leave;
+        }
+
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        VcbResourceAcquired = TRUE;
+
+        if (!IsMounted(Vcb)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
+        Ext2VerifyVcb(IrpContext, Vcb);
+
+        if (IsVcbReadOnly(Vcb)) {
+            Status = STATUS_MEDIA_WRITE_PROTECTED;
+            __leave;
+        }
+
+        SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+        Ext2SaveSuper(IrpContext, Vcb);
+        Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+
+    } __finally {
+
+        if (VcbResourceAcquired) {
+            ExReleaseResourceLite(&Vcb->MainResource);
+        }
+
+        if (!IrpContext->ExceptionInProgress) {
+            Ext2CompleteIrpContext(IrpContext, Status);
+        }
+    }
+
+    return Status;
 }
 
 NTSTATUS
@@ -905,6 +1026,31 @@ Ext2QueryRetrievalPointers (
     return Status;
 }
 
+/* Add a run that ends before NextVcn. Lcn is -1 for a hole. Returns FALSE if
+   there is no more place in the buffer. */
+static BOOLEAN
+Ext2AddRetrievalPointer(
+    IN PRETRIEVAL_POINTERS_BUFFER   RPSB,
+    IN ULONG                        OutputSize,
+    IN OUT PULONG                   Count,
+    IN LONGLONG                     NextVcn,
+    IN LONGLONG                     Lcn
+)
+{
+    ULONG   i = *Count;
+
+    if (FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents) +
+            ((ULONGLONG)i + 1) * sizeof(RPSB->Extents[0]) > OutputSize) {
+        return FALSE;
+    }
+
+    RPSB->Extents[i].NextVcn.QuadPart = NextVcn;
+    RPSB->Extents[i].Lcn.QuadPart = Lcn;
+    RPSB->ExtentCount = *Count = i + 1;
+
+    return TRUE;
+}
+
 NTSTATUS
 Ext2GetRetrievalPointers (
     IN PEXT2_IRP_CONTEXT IrpContext
@@ -929,9 +1075,9 @@ Ext2GetRetrievalPointers (
 
     LONGLONG            Vbn = 0;
     ULONG               Length = 0;
+    LONGLONG            NextVcn = 0;
     ULONG               i = 0;
 
-    ULONG               UsedSize = 0;
     ULONG               InputSize;
     ULONG               OutputSize;
 
@@ -1027,8 +1173,6 @@ Ext2GetRetrievalPointers (
             __leave;
         }
 
-        UsedSize = FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents[0]);
-
         /* request size beyonds whole file size ? */
         DEBUG(DL_DBG, ("Ext2GetRetrievalPointers: Startin from Vbn: %I64xh\n",
                        SVIB->StartingVcn.QuadPart));
@@ -1037,6 +1181,10 @@ Ext2GetRetrievalPointers (
             Status = STATUS_END_OF_FILE;
             __leave;
         }
+
+        NextVcn = SVIB->StartingVcn.QuadPart;
+        RPSB->StartingVcn.QuadPart = NextVcn;
+        RPSB->ExtentCount = 0;
 
         /* now building all the request extents */
         while (Vbn < Fcb->Header.AllocationSize.QuadPart) {
@@ -1063,29 +1211,29 @@ Ext2GetRetrievalPointers (
             }
 
             /* fill user buffer of RETRIEVAL_POINTERS_BUFFER */
-            Extent = Chain;
-            while (Extent) {
+            for (Extent = Chain; Extent; Extent = Extent->Next) {
 
                 DEBUG(DL_MAP, ("Ext2GetRetrievalPointers: %wZ %d Vbn = %I64xh Lbn = %I64xh\n",
                                &Fcb->Mcb->FullName, i,
                                ((Vbn + Extent->Offset) >> BLOCK_BITS),
                                Extent->Lba));
 
-                RPSB->Extents[i].Lcn.QuadPart = (Extent->Lba >> BLOCK_BITS);
-                RPSB->Extents[i].NextVcn.QuadPart = ((Vbn + Extent->Offset + Extent->Length) >> BLOCK_BITS);
-                if (i == 0) {
-                    RPSB->StartingVcn.QuadPart = ((Vbn + Extent->Offset) >> BLOCK_BITS);
-                } else {
-                    ASSERT(RPSB->Extents[i-1].NextVcn.QuadPart == ((Vbn + Extent->Offset) >> BLOCK_BITS));
+                /* there is a hole before this extent */
+                if (((Vbn + Extent->Offset) >> BLOCK_BITS) > NextVcn) {
+                    NextVcn = (Vbn + Extent->Offset) >> BLOCK_BITS;
+                    if (!Ext2AddRetrievalPointer(RPSB, OutputSize, &i, NextVcn, -1)) {
+                        Status = STATUS_BUFFER_OVERFLOW;
+                        __leave;
+                    }
                 }
-                if (UsedSize + sizeof(RETRIEVAL_POINTERS_BUFFER) > OutputSize) {
+
+                NextVcn = (Vbn + Extent->Offset + Extent->Length +
+                           BLOCK_SIZE - 1) >> BLOCK_BITS;
+                if (!Ext2AddRetrievalPointer(RPSB, OutputSize, &i, NextVcn,
+                                             Extent->Lba >> BLOCK_BITS)) {
                     Status = STATUS_BUFFER_OVERFLOW;
                     __leave;
                 }
-                UsedSize += sizeof(LARGE_INTEGER) * 2;
-                Irp->IoStatus.Information = (ULONG_PTR)UsedSize;
-                RPSB->ExtentCount = ++i;
-                Extent = Extent->Next;
             }
 
             if (Chain) {
@@ -1094,6 +1242,13 @@ Ext2GetRetrievalPointers (
             }
 
             Vbn = Vbn + Length;
+        }
+
+        /* and there can be one at the end */
+        if ((Vbn >> BLOCK_BITS) > NextVcn &&
+            !Ext2AddRetrievalPointer(RPSB, OutputSize, &i, Vbn >> BLOCK_BITS, -1)) {
+            Status = STATUS_BUFFER_OVERFLOW;
+            __leave;
         }
 
 #if 0
@@ -1143,6 +1298,11 @@ exit_to_get_rps:
         }
 
         if (!AbnormalTermination()) {
+            if (i > 0) {
+                Irp->IoStatus.Information =
+                    FIELD_OFFSET(RETRIEVAL_POINTERS_BUFFER, Extents) +
+                    i * sizeof(RPSB->Extents[0]);
+            }
             if (Status == STATUS_PENDING || Status == STATUS_CANT_WAIT) {
                 Status = Ext2QueueRequest(IrpContext);
             } else {
@@ -1578,7 +1738,7 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_NOT_A_REPARSE_POINT;
             __leave;
         }
-        
+
         OutputBuffer  = (PVOID)Irp->AssociatedIrp.SystemBuffer;
         OutputBufferLength = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
 
@@ -1592,34 +1752,45 @@ Ext2GetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
-        /* the path can't be longer than one block */
-        OemNameLength = (ULONG)Mcb->Inode.i_size;
-        if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
-            Mcb->Inode.i_size >= USHRT_MAX) {
-            Status = STATUS_INVALID_PARAMETER;
-            __leave;
-        }
-        OemName.Length = (USHORT)OemNameLength;
-        OemName.MaximumLength = OemNameLength + 1;
-        OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
-                                          OemName.MaximumLength,
-                                          'NL2E');
-        if (!OemNameBuffer) {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            __leave;
-        }
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
 
-        Status = Ext2ReadSymlink(IrpContext,
-                                 Vcb,
-                                 Mcb,
-                                 OemNameBuffer,
-                                 OemNameLength,
-                                 &BytesRead
-                                );
-        if (!NT_SUCCESS(Status)) {
-            __leave;
+            Status = Ext2CryptReadLink(IrpContext, Vcb, Mcb, &OemName);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            OemNameBuffer = OemName.Buffer;
+
+        } else {
+
+            /* the path can't be longer than one block */
+            OemNameLength = (ULONG)Mcb->Inode.i_size;
+            if (Mcb->Inode.i_size <= 0 || Mcb->Inode.i_size > BLOCK_SIZE ||
+                Mcb->Inode.i_size >= USHRT_MAX) {
+                Status = STATUS_INVALID_PARAMETER;
+                __leave;
+            }
+            OemName.Length = (USHORT)OemNameLength;
+            OemName.MaximumLength = OemNameLength + 1;
+            OemNameBuffer = OemName.Buffer = Ext2AllocatePool(NonPagedPool,
+                                              OemName.MaximumLength,
+                                              'NL2E');
+            if (!OemNameBuffer) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
+
+            Status = Ext2ReadSymlink(IrpContext,
+                                     Vcb,
+                                     Mcb,
+                                     OemNameBuffer,
+                                     OemNameLength,
+                                     &BytesRead
+                                    );
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            OemName.Buffer[OemName.Length] = '\0';
         }
-        OemName.Buffer[OemName.Length] = '\0';
         for (i = 0;i < OemName.Length;i++) {
             if (OemName.Buffer[i] == '/') {
                 OemName.Buffer[i] = '\\';
@@ -1682,8 +1853,25 @@ Ext2WriteSymlink (
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PUCHAR   Data = (PUCHAR)(&Mcb->Inode.i_block[0]);
+    PUCHAR   Block = NULL;
 
     if (Size >= EXT2_LINKLEN_IN_INODE) {
+
+        /* the path and its final zero must fit in one block */
+        if (Size >= BLOCK_SIZE) {
+            Status = STATUS_NAME_TOO_LONG;
+            goto out;
+        }
+
+        /* write the whole block: it could have been used before, and e2fsck
+           takes a link for invalid if its path isn't followed by a zero */
+        Block = Ext2AllocatePool(PagedPool, BLOCK_SIZE, 'NL2E');
+        if (!Block) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto out;
+        }
+        RtlZeroMemory(Block, BLOCK_SIZE);
+        RtlCopyMemory(Block, Buffer, Size);
 
         /* initialize inode i_block[] */
         if (0 == Mcb->Inode.i_blocks || Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
@@ -1692,10 +1880,14 @@ Ext2WriteSymlink (
             Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
         }
 
+        /* nothing is written after the end of the file */
+        Mcb->Inode.i_size = Size;
+
         Status = Ext2WriteInode(IrpContext, Vcb, Mcb,
-                                0, Buffer, Size,
+                                0, Block, BLOCK_SIZE,
                                 FALSE, BytesWritten);
         if (!NT_SUCCESS(Status)) {
+            Mcb->Inode.i_size = 0;
             goto out;
         }
 
@@ -1720,6 +1912,10 @@ Ext2WriteSymlink (
     }
 
 out:
+    if (Block) {
+        Ext2FreePool(Block, 'NL2E');
+    }
+
     return Status;
 }
 
@@ -1838,6 +2034,11 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             Status = STATUS_INVALID_PARAMETER;
             __leave;
         }
+        /* refused before the file is changed */
+        if ((ULONG)OemNameLength >= BLOCK_SIZE) {
+            Status = STATUS_NAME_TOO_LONG;
+            __leave;
+        }
         OemName.Length = (USHORT)OemNameLength;
         OemName.MaximumLength = OemNameLength + 1;
         OemNameBuffer = OemName.Buffer = Ext2AllocatePool(PagedPool,
@@ -1854,6 +2055,23 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
             if (OemName.Buffer[i] == '\\') {
                 OemName.Buffer[i] = '/';
             }
+        }
+
+        /* the target of a link is encrypted too */
+        if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
+            PCHAR Raw = NULL;
+
+            Status = Ext2CryptPrepare(IrpContext, Vcb, Mcb);
+            if (NT_SUCCESS(Status)) {
+                Status = Ext2CryptEncryptLink(Vcb, Mcb, OemNameBuffer,
+                                              (ULONG)OemNameLength, &Raw,
+                                              (PULONG)&OemNameLength);
+            }
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+            Ext2FreePool(OemNameBuffer, 'NL2E');
+            OemNameBuffer = Raw;
         }
 
         /* free all data blocks of the inode (to be set as symlink) */
@@ -2158,6 +2376,14 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2IsVolumeDirty(IrpContext);
         break;
 
+    case FSCTL_MARK_VOLUME_DIRTY:
+        Status = Ext2MarkVolumeDirty(IrpContext);
+        break;
+
+    case FSCTL_EXT2_ALERT_DAMAGE:
+        Status = Ext2AlertDamagedVolume(IrpContext);
+        break;
+
     case FSCTL_QUERY_RETRIEVAL_POINTERS:
         Status = Ext2QueryRetrievalPointers(IrpContext);
         break;
@@ -2174,75 +2400,24 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2TrimFreeSpace(IrpContext);
         break;
 
+    case FSCTL_EXT2_ENCRYPTION_KEY:
+        Status = Ext2CryptControl(IrpContext);
+        break;
+
+    case FSCTL_GET_VOLUME_BITMAP:
+        Status = Ext2GetVolumeBitmap(IrpContext);
+        break;
+
+    case FSCTL_MOVE_FILE:
+        Status = Ext2MoveFile(IrpContext);
+        break;
+
     default:
 
         DEBUG(DL_INF, ( "Ext2UserFsRequest: Invalid User Request: %xh.\n", FsControlCode));
         Status = STATUS_INVALID_DEVICE_REQUEST;
 
         Ext2CompleteIrpContext(IrpContext,  Status);
-    }
-
-    return Status;
-}
-
-/* Check if there is a media in the device, and get the number of media changes.
-   This works while the volume is being verified or mounted. */
-NTSTATUS
-Ext2CheckMedia (
-    IN PDEVICE_OBJECT   TargetDevice,
-    OUT PULONG          ChangeCount
-)
-{
-    PIRP            Irp;
-    KEVENT          Event;
-    NTSTATUS        Status = STATUS_UNSUCCESSFUL;
-    IO_STATUS_BLOCK IoStatus;
-    LARGE_INTEGER   Timeout;
-    int             i;
-
-    *ChangeCount = 0;
-
-    /* the first request after a change can fail only to report it */
-    for (i = 0; i < 3; i++) {
-
-        KeInitializeEvent(&Event, NotificationEvent, FALSE);
-
-        Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_CHECK_VERIFY,
-                                             TargetDevice,
-                                             NULL,
-                                             0,
-                                             ChangeCount,
-                                             sizeof(ULONG),
-                                             FALSE,
-                                             &Event,
-                                             &IoStatus );
-
-        if (Irp == NULL) {
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-
-        Status = IoCallDriver(TargetDevice, Irp);
-
-        if (Status == STATUS_PENDING) {
-
-            Timeout.QuadPart = (LONGLONG)-30 * 10 * 1000 * 1000; /* 30 seconds */
-            Status = KeWaitForSingleObject( &Event, Executive, KernelMode,
-                                            FALSE, &Timeout );
-
-            if (Status == STATUS_TIMEOUT) {
-                IoCancelIrp(Irp);
-                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-                Status = STATUS_IO_TIMEOUT;
-            } else {
-                Status = IoStatus.Status;
-            }
-        }
-
-        if (Status != STATUS_VERIFY_REQUIRED) {
-            break;
-        }
     }
 
     return Status;
@@ -2331,7 +2506,8 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     BOOLEAN                     GlobalDataResourceAcquired = FALSE;
     PIRP                        Irp;
     PIO_STACK_LOCATION          IoStackLocation;
-    PDEVICE_OBJECT              TargetDeviceObject;
+    PDEVICE_OBJECT              TargetDeviceObject, MountDeviceObject;
+    PEXT2_LUKS_DEVICE           Luks = NULL;
     NTSTATUS                    Status = STATUS_UNRECOGNIZED_VOLUME;
     PDEVICE_OBJECT              VolumeDeviceObject = NULL;
     PEXT2_VCB                   Vcb = NULL, OldVcb = NULL;
@@ -2390,6 +2566,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         ClearFlag(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice->Flags,
                   DO_VERIFY_VOLUME);
+
+        /* the decrypted device, if it is a LUKS volume that the user unlocked */
+        MountDeviceObject = TargetDeviceObject;
+        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                 &TargetDeviceObject);
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -2458,7 +2639,9 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Vcb->DiskGeometry = DiskGeometry;
         InitializeListHead(&Vcb->Next);
 
-        Status = Ext2LoadSuper(Vcb, FALSE, &Ext2Sb);
+        /* The device could have been reset just before: read it anyway, or
+           Windows would mount the volume as an unknown one (RAW). */
+        Status = Ext2LoadSuper(Vcb, TRUE, &Ext2Sb);
         if (!NT_SUCCESS(Status)) {
             Vcb = NULL;
             Status = STATUS_UNRECOGNIZED_VOLUME;
@@ -2518,7 +2701,8 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 DEBUG(DL_ERR, ( "Found ext4 filesystem with invalid superblock checksum. Run e2fsck?\n"));
             }
 
-            /* update fs mount time */
+            /* update fs mount time. It is written later, with other changes. */
+            Vcb->PreviousMountTime = Vcb->SuperBlock->s_mtime;
             KeQuerySystemTime(&SysTime);
             Ext2TimeToSecondsSince1970(&SysTime, &LinuxTime.LowPart, &LinuxTime.HighPart);
             Vcb->SuperBlock->s_mtime = LinuxTime.LowPart;
@@ -2526,10 +2710,19 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             SetLongFlag(Vcb->Flags, VCB_MOUNTED);
             SetFlag(Vcb->Vpb->Flags, VPB_MOUNTED);
+            Vcb->Luks = Luks;
+            if (Luks) {
+                Ext2LuksMounted(Luks);
+                Luks = NULL;
+            }
             Ext2InsertVcb(Vcb);
+
+            if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR)) {
+                Ext2LogDamage(Vcb);
+            }
             Vcb = NULL;
             Vpb = NULL;
-            ObDereferenceObject(TargetDeviceObject);
+            ObDereferenceObject(MountDeviceObject);
 
         } else {
 
@@ -2561,6 +2754,10 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                     DEC_MEM_COUNT(PS_VCB, VolumeDeviceObject, sizeof(EXT2_VCB));
                 }
             }
+        }
+
+        if (Luks) {
+            Ext2LuksDereference(Luks);
         }
 
         if (!IrpContext->ExceptionInProgress) {
@@ -2680,6 +2877,28 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
 
 }
 
+/* Acquire Vcb->MainResource when no commit is in progress. Returns TRUE if
+   Vcb->Journal.Lock was acquired too, to be released by the caller. */
+static BOOLEAN
+Ext2LockVcbAfterCommit (IN PEXT2_VCB Vcb)
+{
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+    if (!IsVcbJournaling(Vcb)) {
+        return FALSE;
+    }
+
+    /* don't wait with the Vcb lock held, or it could deadlock */
+    while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    }
+
+    return TRUE;
+}
+
 NTSTATUS
 Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -2688,6 +2907,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
     BOOLEAN                 VcbResourceAcquired = FALSE;
+    BOOLEAN                 JournalLocked = FALSE;
     ULONG                   ChangeCount = 0;
     PDEVICE_OBJECT          RealDevice;
 
@@ -2711,10 +2931,14 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ASSERT((Vcb->Identifier.Type == EXT2VCB) &&
                (Vcb->Identifier.Size == sizeof(EXT2_VCB)));
 
-        VcbResourceAcquired =
-            ExAcquireResourceExclusiveLite(
-                &Vcb->MainResource,
-                TRUE );
+        /* If the verify fails, the system mounts the volume again at once. The
+           new Vcb must not recover the journal during a commit of this one. */
+        JournalLocked = Ext2LockVcbAfterCommit(Vcb);
+        VcbResourceAcquired = TRUE;
+
+        if (JournalLocked) {
+            Ext2JournalWaitForData(Vcb);
+        }
 
         /* the flag is set on the real device, there can be filters above it */
         RealDevice = Vcb->Vpb->RealDevice;
@@ -2738,7 +2962,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         /* If the media was taken out, it could have been changed elsewhere
            before it came back. The cached metadata must not be used or written
            then, so it's mounted again like another volume. */
-        if (NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
+        /* After a failed commit, the volume can only be used again when a new Vcb
+           has recovered the journal. */
+        if (!(JournalLocked && Vcb->Journal.State == EXT2_JOURNAL_ABORTED) &&
+                NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
                 (ext2_sb->s_magic == EXT2_SUPER_MAGIC) &&
                 (memcmp(ext2_sb->s_uuid, SUPER_BLOCK->s_uuid, 16) == 0) &&
                 (memcmp(ext2_sb->s_volume_name, SUPER_BLOCK->s_volume_name, 16) ==0)) {
@@ -2759,6 +2986,13 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             /* files still opened must not be written to the new media */
             SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+
+            /* The Vcb can't write any more. The purge needs the Fcb locks, that
+               can be held by a thread waiting for Journal.Lock. */
+            if (JournalLocked) {
+                ExReleaseResourceLite(&Vcb->Journal.Lock);
+                JournalLocked = FALSE;
+            }
             Ext2PurgeVolume(Vcb, FALSE);
 
             /* the device gets a new vpb, keep the old one until the Vcb is
@@ -2779,6 +3013,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (ext2_sb)
             Ext2FreePool(ext2_sb, EXT2_SB_MAGIC);
+
+        if (JournalLocked) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
 
         if (VcbResourceAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);
@@ -2872,6 +3110,7 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Ext2PurgeVolume(Vcb, TRUE);
         Ext2JournalSync(Vcb, TRUE);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        Ext2CryptForgetKeys(Vcb, NULL);
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
         Status = STATUS_SUCCESS;
@@ -2898,7 +3137,7 @@ Ext2CheckDismount (
 {
     KIRQL   Irql;
     PVPB    Vpb = Vcb->Vpb, NewVpb = NULL;
-    BOOLEAN bDeleted = FALSE, bTearDown = FALSE;
+    BOOLEAN bDeleted = FALSE, bTearDown = FALSE, bSwapVpb = FALSE;
     BOOLEAN bJournalLocked = FALSE;
     ULONG   UnCleanCount = 0;
 
@@ -2915,20 +3154,8 @@ Ext2CheckDismount (
     ExAcquireResourceExclusiveLite(
         &Ext2Global->Resource, TRUE );
 
-    ExAcquireResourceExclusiveLite(
-        &Vcb->MainResource, TRUE );
-
-    /* another Vcb could use the disk afterwards, so wait for the end of a
-       commit. Don't wait with the Vcb lock held, or it could deadlock. */
-    if (IsVcbJournaling(Vcb)) {
-        while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
-            ExReleaseResourceLite(&Vcb->MainResource);
-            ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
-            ExReleaseResourceLite(&Vcb->Journal.Lock);
-            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-        }
-        bJournalLocked = TRUE;
-    }
+    /* another Vcb could use the disk afterwards */
+    bJournalLocked = Ext2LockVcbAfterCommit(Vcb);
 
     if (IrpContext && 
         IrpContext->MajorFunction == IRP_MJ_CREATE &&
@@ -2943,54 +3170,59 @@ Ext2CheckDismount (
     DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb %p ioctl=%d Device %p\n",
                    Vpb, Vpb->ReferenceCount, Vpb->RealDevice));
 
-    if (Vpb->ReferenceCount <= UnCleanCount) {
+    if (IsFlagOn(Vcb->Flags, VCB_BEING_CLOSED)) {
+
+        /* another thread is already closing this volume */
+
+    } else if (Vpb->ReferenceCount <= UnCleanCount) {
 
         if (!IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
-
-            ClearFlag(Vpb->Flags, VPB_MOUNTED);
-            ClearFlag(Vpb->Flags, VPB_LOCKED);
 
             if ((Vcb->RealDevice != Vpb->RealDevice) &&
                     (Vcb->RealDevice->Vpb == Vpb)) {
                 SetFlag(Vcb->RealDevice->Flags, DO_DEVICE_INITIALIZING);
-                SetFlag(Vpb->Flags, VPB_PERSISTENT );
             }
 
             SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
         }
 
-        /* Ext2VerifyVolume sets VCB_DISMOUNT_PENDING, but leaves the Vcb in
-           the list: it must be removed before it's freed below */
-        Ext2RemoveVcb(Vcb);
-
-        if (Vpb->ReferenceCount) {
-            bTearDown = TRUE;
-        } else {
-            bDeleted = TRUE;
-            Vpb->DeviceObject = NULL;
-        }
-
-        DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb: %p bDeleted=%d bTearDown=%d\n",
-                        Vpb, bDeleted, bTearDown));
+        /* The next mount must not use this Vpb: it still leads to our device,
+           and the stream file has to be closed by us, not by the file system
+           which is mounted next. */
+        bSwapVpb = TRUE;
+        ClearFlag(Vpb->Flags, VPB_LOCKED);
+        SetLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        bTearDown = TRUE;
 
     } else if (bForce) {
+
+        bSwapVpb = TRUE;
+    }
+
+    if (bSwapVpb) {
 
         DEBUG(DL_DBG, ( "Ext2CheckDismount: New/Old Vpb %p/%p Realdevice = %p\n",
                         NewVpb, Vcb->Vpb, Vpb->RealDevice));
 
-        /* keep vpb president and later we'll free it */
-        SetFlag(Vpb->Flags, VPB_PERSISTENT);
-
-        Vcb->Vpb2 = Vcb->Vpb;
-        NewVpb->Type = IO_TYPE_VPB;
-        NewVpb->Size = sizeof(VPB);
-        NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
-        NewVpb->RealDevice = Vpb->RealDevice;
-        NewVpb->RealDevice->Vpb = NewVpb;
-        NewVpb = NULL;
         ClearFlag(Vpb->Flags, VPB_MOUNTED);
-        SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
         ClearLongFlag(Vcb->Flags, VCB_MOUNTED);
+
+        if (!IsFlagOn(Vcb->Flags, VCB_NEW_VPB)) {
+
+            /* keep the vpb, we'll free it with the Vcb */
+            SetFlag(Vpb->Flags, VPB_PERSISTENT);
+            Vcb->Vpb2 = Vpb;
+            SetLongFlag(Vcb->Flags, VCB_NEW_VPB);
+
+            if (Vpb->RealDevice->Vpb == Vpb) {
+                NewVpb->Type = IO_TYPE_VPB;
+                NewVpb->Size = sizeof(VPB);
+                NewVpb->Flags = Vpb->Flags & VPB_REMOVE_PENDING;
+                NewVpb->RealDevice = Vpb->RealDevice;
+                NewVpb->RealDevice->Vpb = NewVpb;
+                NewVpb = NULL;
+            }
+        }
     }
 
     IoReleaseVpbSpinLock(Irql);
@@ -3002,13 +3234,37 @@ Ext2CheckDismount (
     ExReleaseResourceLite(&Ext2Global->Resource);
 
     if (bTearDown) {
+
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Tearing vcb %p ...\n", Vcb));
         Ext2TearDownStream(Vcb);
+
+        /* the Vcb can be freed only when nothing refers to it any more */
+        ExAcquireResourceExclusiveLite(&Ext2Global->Resource, TRUE);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+        IoAcquireVpbSpinLock(&Irql);
+        if (0 == Vpb->ReferenceCount && 0 == Vcb->ReferenceCount) {
+            bDeleted = TRUE;
+            Vpb->DeviceObject = NULL;
+        } else {
+            ClearLongFlag(Vcb->Flags, VCB_BEING_CLOSED);
+        }
+        IoReleaseVpbSpinLock(Irql);
+
+        if (bDeleted) {
+            Ext2RemoveVcb(Vcb);
+        }
+
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExReleaseResourceLite(&Ext2Global->Resource);
     }
 
     if (bDeleted) {
         DEBUG(DL_DBG, ( "Ext2CheckDismount: Deleting vcb %p ...\n", Vcb));
         Ext2DestroyVcb(Vcb);
+    } else {
+        /* the reaper frees the unused Fcbs, then the Vcb */
+        KeSetEvent(&Ext2Global->FcbReaper.Wait, 0, FALSE);
     }
 
     if (NewVpb != NULL) {
@@ -3030,6 +3286,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         VcbResourceAcquired = FALSE;
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
+    ULONG           Tries = 0;
 
     __try {
 
@@ -3085,12 +3342,33 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             FcbResourceAcquired = FALSE;
         }
 
-        /* acquire bd lock to avoid bh creation */
-        ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
-        gdResourceAcquired = TRUE;
+        /* CcPurgeCacheSection waits until no block is pinned. A thread which has
+           pinned one, and needs a group desc block, would wait for s_gd_lock
+           forever: so keep the locks only when no block is in use. BhPinLock
+           stops new ones. */
+        while (TRUE) {
 
-        /* discard buffer_headers for group_desc */
-        Ext2DropBH(Vcb);
+            ExAcquireResourceExclusiveLite(&Vcb->BhPinLock, TRUE);
+            ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
+            gdResourceAcquired = TRUE;
+
+            /* discard buffer_headers for group_desc */
+            Ext2DropBH(Vcb);
+
+            if (NULL == rb_first(&Vcb->bd.bd_bh_root)) {
+                break;
+            }
+
+            ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
+            gdResourceAcquired = FALSE;
+
+            if (++Tries > 3000) { /* 30 seconds */
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: blocks still in use, not purged.\n"));
+                __leave;
+            }
+            Ext2Sleep(10);
+        }
 
         if (FlushBeforePurge) {
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
@@ -3113,6 +3391,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
         if (gdResourceAcquired) {
             ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
         }
 
         if (FcbResourceAcquired) {
@@ -3131,7 +3410,7 @@ NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                 IN BOOLEAN  FlushBeforePurge )
 {
-    IO_STATUS_BLOCK    IoStatus;
+    IO_STATUS_BLOCK    IoStatus = {0};
 
     ASSERT(Fcb != NULL);
 
@@ -3145,6 +3424,12 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+        /* what could not be written is thrown away below */
+        if (!NT_SUCCESS(IoStatus.Status) &&
+            !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
+            Ext2ReportLostWrite(Fcb->Vcb, Fcb, IoStatus.Status);
+        }
     }
 
     if (Fcb->SectionObject.ImageSectionObject) {

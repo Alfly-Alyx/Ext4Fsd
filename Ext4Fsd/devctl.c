@@ -187,6 +187,7 @@ Ext2PrepareToUnload (IN PEXT2_IRP_CONTEXT IrpContext)
                 ListEntry = ListEntry->Flink;
 
                 if (Vcb && (!Vcb->ReferenceCount) &&
+                        !IsFlagOn(Vcb->Flags, VCB_BEING_CLOSED) &&
                         IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
                     Ext2RemoveVcb(Vcb);
                     Ext2ClearVpbFlag(Vcb->Vpb, VPB_MOUNTED);
@@ -822,6 +823,10 @@ Ext2DeviceControl (IN PEXT2_IRP_CONTEXT IrpContext)
                      Irp->AssociatedIrp.SystemBuffer,
                      length
                  );
+        break;
+
+    case IOCTL_APP_LUKS:
+        Status = Ext2LuksControl(IrpContext);
         break;
 
 #if EXT2_UNLOAD

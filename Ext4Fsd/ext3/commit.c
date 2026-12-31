@@ -861,7 +861,7 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
 }
 
 /* Wait until the data that new metadata refers to is written */
-static BOOLEAN
+BOOLEAN
 Ext2JournalWaitForData(IN PEXT2_VCB Vcb)
 {
     PEXT2_JOURNAL   Journal = &Vcb->Journal;
@@ -1368,6 +1368,7 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext)
                 Parameters.FileSystemControl.FsControlCode) {
         case FSCTL_SET_REPARSE_POINT:
         case FSCTL_DELETE_REPARSE_POINT:
+        case FSCTL_MARK_VOLUME_DIRTY:
             break;
         default:
             return NULL;

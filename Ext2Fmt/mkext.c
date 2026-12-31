@@ -13,8 +13,12 @@
  *   [superblock, group descriptors] block bitmap, inode bitmap, inode table
  *
  * and the few data blocks that are needed (the root directory, lost+found
- * and the journal) are allocated in order from the first group on. That way
- * the used blocks of a group are always one run at the start of the group.
+ * and the journal) are allocated in order from the first group on.
+ *
+ * The caller can reserve parts of the volume that can't be written to. They
+ * belong to the bad blocks inode, like bad sectors, so nothing else ever uses
+ * them. What has a fixed place, the copies of the superblock and the group
+ * descriptors, is kept away from them by making the groups a little smaller.
  *
  * The code assumes a little endian cpu.
  */
@@ -27,6 +31,7 @@
 #define SB_SIZE                 1024
 #define INODE_SIZE              256
 #define EXTRA_ISIZE             32
+#define BAD_INO                 1       /* bad blocks */
 #define ROOT_INO                2
 #define JOURNAL_INO             8
 #define LPF_INO                 11      /* lost+found, first normal inode */
@@ -34,6 +39,8 @@
 #define NDIR_BLOCKS             12
 #define MAX_JOURNAL_BLOCKS      32768
 #define MAX_RUNS                64
+#define MAX_HOLES               16
+#define MAX_BAD_INDEX           64      /* children of the double indirect block */
 #define MAX_INDEX_BLOCKS        160     /* 1 + 1 + 32768 / 256, rounded up */
 #define IO_SIZE                 (1024 * 1024)
 
@@ -239,6 +246,15 @@ typedef struct {
     int         Csum;               /* metadata_csum is enabled */
     uint32_t    Seed;               /* seed of the metadata checksums */
 
+    /* reserved blocks, sorted and not adjacent */
+    RUN         Holes[MAX_HOLES];
+    uint32_t    HoleCount;
+    uint32_t    HoleBlocks;
+    /* indirect block of the bad blocks inode, its double indirect block and
+       the children of that */
+    uint64_t    BadIndex[2 + MAX_BAD_INDEX];
+    uint32_t    BadIndexCount;
+
     /* allocator: all groups before AllocGroup are full */
     uint32_t    AllocGroup;
     uint32_t    AllocUsed;
@@ -320,19 +336,72 @@ static uint32_t GroupBlocks(const MKEXT *Fs, uint32_t Group)
     return Fs->BlocksPerGroup;
 }
 
-/* first bitmap of the group, relative to the start of the group */
-static uint32_t GroupBitmap(const MKEXT *Fs, uint32_t Group)
+/* the superblock and the descriptors, at the start of some groups */
+static uint32_t GroupBase(const MKEXT *Fs, uint32_t Group)
 {
     return HasSuper(Group) ? 1 + Fs->GdtBlocks : 0;
 }
 
-static uint32_t GroupOverhead(const MKEXT *Fs, uint32_t Group)
+/*
+ * The first reserved blocks that overlap the blocks From to To of a group.
+ * Returns 0 if there are none, the range is relative to the group as well and
+ * can be larger than the overlap.
+ */
+static int FindHole(const MKEXT *Fs, uint32_t Group, uint32_t From,
+                    uint32_t To, uint32_t *Start, uint32_t *End)
 {
-    return GroupBitmap(Fs, Group) + 2 + Fs->ItableBlocks;
+    uint64_t Base = GroupStart(Fs, Group);
+    uint32_t i;
+
+    if (To > Fs->BlocksPerGroup) {
+        To = Fs->BlocksPerGroup;
+    }
+    if (From >= To) {
+        return 0;
+    }
+
+    for (i = 0; i < Fs->HoleCount; i++) {
+
+        uint64_t First = Fs->Holes[i].Start;
+        uint64_t Last = First + Fs->Holes[i].Count;
+
+        if (First < Base + To && Last > Base + From) {
+            *Start = First > Base ? (uint32_t)(First - Base) : 0;
+            Last -= Base;
+            *End = Last < Fs->BlocksPerGroup ? (uint32_t)Last :
+                                               Fs->BlocksPerGroup;
+            return 1;
+        }
+    }
+    return 0;
 }
 
-/* number of blocks in use, they are always at the start of the group */
-static uint32_t GroupUsed(const MKEXT *Fs, uint32_t Group)
+/* size of the bitmaps and the inode table, in the first group also of the
+   directories */
+static uint32_t GroupMeta(const MKEXT *Fs, uint32_t Group)
+{
+    return 2 + Fs->ItableBlocks + (Group == 0 ? 1 + Fs->LpfBlocks : 0);
+}
+
+/* first bitmap of the group, relative to the start of the group */
+static uint32_t GroupBitmap(const MKEXT *Fs, uint32_t Group)
+{
+    uint32_t Start, End, Bitmap = GroupBase(Fs, Group);
+
+    while (FindHole(Fs, Group, Bitmap, Bitmap + GroupMeta(Fs, Group),
+                    &Start, &End)) {
+        Bitmap = End;
+    }
+    return Bitmap;
+}
+
+static uint32_t GroupOverhead(const MKEXT *Fs, uint32_t Group)
+{
+    return GroupBitmap(Fs, Group) + GroupMeta(Fs, Group);
+}
+
+/* all blocks from the bitmaps up to this one are in use */
+static uint32_t GroupEnd(const MKEXT *Fs, uint32_t Group)
 {
     if (Group < Fs->AllocGroup) {
         return GroupBlocks(Fs, Group);
@@ -343,78 +412,170 @@ static uint32_t GroupUsed(const MKEXT *Fs, uint32_t Group)
     return GroupOverhead(Fs, Group);
 }
 
+/* number of blocks in use */
+static uint32_t GroupUsed(const MKEXT *Fs, uint32_t Group)
+{
+    uint32_t Blocks = GroupBlocks(Fs, Group);
+    uint32_t Bitmap = GroupBitmap(Fs, Group);
+    uint32_t End = GroupEnd(Fs, Group);
+    uint32_t Used = GroupBase(Fs, Group) + End - Bitmap;
+    uint32_t Pos, Start, Stop;
+
+    /* reserved blocks before the bitmaps and after the last used block */
+    for (Pos = 0; FindHole(Fs, Group, Pos, Bitmap, &Start, &Stop); Pos = Stop) {
+        Used += Stop - Start;
+    }
+    for (Pos = End; FindHole(Fs, Group, Pos, Blocks, &Start, &Stop);
+         Pos = Stop) {
+        Used += (Stop < Blocks ? Stop : Blocks) - (Start > Pos ? Start : Pos);
+    }
+    return Used;
+}
+
 /* allocate up to Count consecutive blocks */
 static uint32_t Allocate(MKEXT *Fs, uint32_t Count, uint64_t *Start)
 {
-    uint32_t Free;
+    uint32_t Blocks, First, End;
 
-    while ((Free = GroupBlocks(Fs, Fs->AllocGroup) - Fs->AllocUsed) == 0) {
-        if (Fs->AllocGroup + 1 >= Fs->Groups) {
-            return 0;
+    for (;;) {
+        Blocks = GroupBlocks(Fs, Fs->AllocGroup);
+        if (Fs->AllocUsed >= Blocks) {
+            if (Fs->AllocGroup + 1 >= Fs->Groups) {
+                return 0;
+            }
+            Fs->AllocGroup++;
+            Fs->AllocUsed = GroupOverhead(Fs, Fs->AllocGroup);
+            continue;
         }
-        Fs->AllocGroup++;
-        Fs->AllocUsed = GroupOverhead(Fs, Fs->AllocGroup);
+
+        if (Count > Blocks - Fs->AllocUsed) {
+            Count = Blocks - Fs->AllocUsed;
+        }
+        if (!FindHole(Fs, Fs->AllocGroup, Fs->AllocUsed,
+                      Fs->AllocUsed + Count, &First, &End)) {
+            break;
+        }
+        if (First > Fs->AllocUsed) {
+            Count = First - Fs->AllocUsed;
+            break;
+        }
+        Fs->AllocUsed = End < Blocks ? End : Blocks;
     }
 
-    if (Count > Free) {
-        Count = Free;
-    }
     *Start = GroupStart(Fs, Fs->AllocGroup) + Fs->AllocUsed;
     Fs->AllocUsed += Count;
 
     return Count;
 }
 
-static int LayoutGroups(MKEXT *Fs)
+/* the largest number of blocks for the bad blocks inode */
+static uint32_t MaxHoleBlocks(const MKEXT *Fs)
+{
+    return NDIR_BLOCKS + (1 + MAX_BAD_INDEX) * (Fs->BlockSize / 4);
+}
+
+/* convert the reserved parts of the volume to blocks */
+static int LayoutHoles(MKEXT *Fs)
 {
     const MKEXT_PARAMS *P = Fs->P;
-    uint64_t MB = 1024 * 1024, TB = MB * MB;
-    uint64_t Groups, Inodes, PerGroup;
-    uint32_t InodesPerBlock, Ratio;
+    uint32_t i, n;
 
-    if (P->Version < 2 || P->Version > 4 ||
-        P->SectorSize < 512 || P->SectorSize > 4096 ||
-        (P->SectorSize & (P->SectorSize - 1))) {
-        return MKEXT_ERR_PARAM;
+    Fs->HoleCount = 0;
+    Fs->HoleBlocks = 0;
+
+    for (i = 0; i < P->ReservedCount; i++) {
+
+        uint64_t First = P->Reserved[i].Offset / Fs->BlockSize;
+        uint64_t Last = (P->Reserved[i].Offset + P->Reserved[i].Length +
+                         Fs->BlockSize - 1) / Fs->BlockSize;
+
+        if (P->Reserved[i].Offset + P->Reserved[i].Length <
+            P->Reserved[i].Offset) {
+            return MKEXT_ERR_PARAM;
+        }
+        /* the end of the volume isn't always used */
+        if (Last > Fs->Blocks) {
+            Last = Fs->Blocks;
+        }
+        if (First >= Last) {
+            continue;
+        }
+
+        /* merge it with all that it touches */
+        for (n = 0; n < Fs->HoleCount; ) {
+            RUN *Hole = &Fs->Holes[n];
+            if (First <= Hole->Start + Hole->Count && Last >= Hole->Start) {
+                if (Hole->Start < First) {
+                    First = Hole->Start;
+                }
+                if (Hole->Start + Hole->Count > Last) {
+                    Last = Hole->Start + Hole->Count;
+                }
+                Fs->HoleCount--;
+                memmove(Hole, Hole + 1,
+                        (Fs->HoleCount - n) * sizeof(*Hole));
+                n = 0;
+            } else {
+                n++;
+            }
+        }
+
+        /* the bad blocks inode uses 32-bit block numbers */
+        if (Fs->HoleCount == MAX_HOLES || Last > 0xFFFFFFFF ||
+            Last - First > MaxHoleBlocks(Fs)) {
+            return MKEXT_ERR_RESERVED;
+        }
+
+        for (n = Fs->HoleCount++; n && Fs->Holes[n - 1].Start > First; n--) {
+            Fs->Holes[n] = Fs->Holes[n - 1];
+        }
+        Fs->Holes[n].Start = First;
+        Fs->Holes[n].Count = (uint32_t)(Last - First);
     }
 
-    /* the same defaults as mke2fs */
-    Fs->BlockSize = P->BlockSize;
-    if (Fs->BlockSize == 0) {
-        Fs->BlockSize = P->VolumeSize < 512 * MB ? 1024 : 4096;
-        if (Fs->BlockSize < P->SectorSize) {
-            Fs->BlockSize = P->SectorSize;
+    for (i = 0; i < Fs->HoleCount; i++) {
+        Fs->HoleBlocks += Fs->Holes[i].Count;
+    }
+    if (Fs->HoleBlocks > MaxHoleBlocks(Fs)) {
+        return MKEXT_ERR_RESERVED;
+    }
+    return MKEXT_OK;
+}
+
+/* TRUE if everything that has a fixed place is outside of the reserved parts,
+   and the groups with reserved parts have room for the rest */
+static int CheckHoles(const MKEXT *Fs)
+{
+    uint32_t i, Start, End;
+    uint64_t Group, Last;
+
+    for (i = 0; i < Fs->HoleCount; i++) {
+        if (Fs->Holes[i].Start < Fs->FirstBlock) {
+            return 0;
+        }
+        Group = (Fs->Holes[i].Start - Fs->FirstBlock) / Fs->BlocksPerGroup;
+        Last = (Fs->Holes[i].Start + Fs->Holes[i].Count - 1 - Fs->FirstBlock) /
+               Fs->BlocksPerGroup;
+        for (; Group <= Last; Group++) {
+            uint32_t g = (uint32_t)Group;
+            if (FindHole(Fs, g, 0, GroupBase(Fs, g), &Start, &End) ||
+                GroupOverhead(Fs, g) > GroupBlocks(Fs, g)) {
+                return 0;
+            }
         }
     }
-    if ((Fs->BlockSize != 1024 && Fs->BlockSize != 2048 &&
-         Fs->BlockSize != 4096) || Fs->BlockSize < P->SectorSize) {
-        return MKEXT_ERR_PARAM;
-    }
+    return 1;
+}
 
-    if (P->VolumeSize < 3 * MB) {
-        Ratio = 8192;
-    } else if (P->VolumeSize < 512 * MB) {
-        Ratio = 4096;
-    } else if (P->VolumeSize < 4 * TB) {
-        Ratio = 16384;
-    } else if (P->VolumeSize < 16 * TB) {
-        Ratio = 32768;
-    } else {
-        Ratio = 65536;
-    }
+/* divide the volume into groups of BlocksPerGroup blocks, with one inode for
+   every Ratio bytes */
+static int LayoutSize(MKEXT *Fs, uint32_t Ratio)
+{
+    uint64_t Groups, Inodes, PerGroup;
+    uint32_t InodesPerBlock = Fs->BlockSize / INODE_SIZE;
+    int rc;
 
-    Fs->FirstBlock = Fs->BlockSize == 1024 ? 1 : 0;
-    Fs->BlocksPerGroup = Fs->BlockSize * 8;
-    Fs->DescSize = P->Version == 4 ? 64 : 32;
-    Fs->Csum = P->Version == 4;
-    Fs->Blocks = P->VolumeSize / Fs->BlockSize;
-
-    /* 32-bit block numbers without the 64bit feature */
-    if (P->Version != 4 && Fs->Blocks > 0xFFFFFFFF) {
-        return MKEXT_ERR_LARGE;
-    }
-
-    InodesPerBlock = Fs->BlockSize / INODE_SIZE;
+    Fs->Blocks = Fs->P->VolumeSize / Fs->BlockSize;
 
     for (;;) {
 
@@ -422,6 +583,10 @@ static int LayoutGroups(MKEXT *Fs)
 
         if (Fs->Blocks <= Fs->FirstBlock) {
             return MKEXT_ERR_SMALL;
+        }
+        rc = LayoutHoles(Fs);
+        if (rc) {
+            return rc;
         }
 
         Groups = (Fs->Blocks - Fs->FirstBlock + Fs->BlocksPerGroup - 1) /
@@ -470,6 +635,74 @@ static int LayoutGroups(MKEXT *Fs)
     return MKEXT_OK;
 }
 
+static int LayoutGroups(MKEXT *Fs, uint32_t BlockSize)
+{
+    const MKEXT_PARAMS *P = Fs->P;
+    uint64_t MB = 1024 * 1024, TB = MB * MB;
+    uint32_t Ratio;
+    int rc;
+
+    if (P->Version < 2 || P->Version > 4 ||
+        P->SectorSize < 512 || P->SectorSize > 4096 ||
+        (P->SectorSize & (P->SectorSize - 1))) {
+        return MKEXT_ERR_PARAM;
+    }
+
+    /* the same defaults as mke2fs */
+    Fs->BlockSize = BlockSize;
+    if (Fs->BlockSize == 0) {
+        Fs->BlockSize = P->VolumeSize < 512 * MB ? 1024 : 4096;
+        if (Fs->BlockSize < P->SectorSize) {
+            Fs->BlockSize = P->SectorSize;
+        }
+    }
+    if ((Fs->BlockSize != 1024 && Fs->BlockSize != 2048 &&
+         Fs->BlockSize != 4096) || Fs->BlockSize < P->SectorSize) {
+        return MKEXT_ERR_PARAM;
+    }
+
+    if (P->VolumeSize < 3 * MB) {
+        Ratio = 8192;
+    } else if (P->VolumeSize < 512 * MB) {
+        Ratio = 4096;
+    } else if (P->VolumeSize < 4 * TB) {
+        Ratio = 16384;
+    } else if (P->VolumeSize < 16 * TB) {
+        Ratio = 32768;
+    } else {
+        Ratio = 65536;
+    }
+
+    Fs->FirstBlock = Fs->BlockSize == 1024 ? 1 : 0;
+    Fs->BlocksPerGroup = Fs->BlockSize * 8;
+    Fs->DescSize = P->Version == 4 ? 64 : 32;
+    Fs->Csum = P->Version == 4;
+    Fs->Blocks = P->VolumeSize / Fs->BlockSize;
+
+    /* 32-bit block numbers without the 64bit feature */
+    if (P->Version != 4 && Fs->Blocks > 0xFFFFFFFF) {
+        return MKEXT_ERR_LARGE;
+    }
+
+    /* 16 KB like mke2fs, but not more than fits without indirect blocks */
+    Fs->LpfBlocks = 16384 / Fs->BlockSize;
+    if (Fs->LpfBlocks > NDIR_BLOCKS) {
+        Fs->LpfBlocks = NDIR_BLOCKS;
+    }
+
+    /* smaller groups only if something would be in a reserved part */
+    for (;;) {
+        rc = LayoutSize(Fs, Ratio);
+        if (rc || CheckHoles(Fs)) {
+            return rc;
+        }
+        if (Fs->BlocksPerGroup <= Fs->BlockSize * 6) {
+            return MKEXT_ERR_RESERVED;
+        }
+        Fs->BlocksPerGroup -= Fs->BlockSize / 16;
+    }
+}
+
 static uint32_t JournalSize(uint64_t Blocks)
 {
     if (Blocks < 32768) {
@@ -491,20 +724,28 @@ static int LayoutData(MKEXT *Fs)
 {
     uint32_t Left, Count, Pointers = Fs->BlockSize / 4;
 
+    /* the directories follow the inode table of the first group */
+    Fs->RootBlock = GroupStart(Fs, 0) + GroupBitmap(Fs, 0) + 2 +
+                    Fs->ItableBlocks;
+    Fs->LpfBlock = Fs->RootBlock + 1;
+
     Fs->AllocGroup = 0;
     Fs->AllocUsed = GroupOverhead(Fs, 0);
-
-    if (Allocate(Fs, 1, &Fs->RootBlock) != 1) {
+    if (Fs->AllocUsed > GroupBlocks(Fs, 0)) {
         return MKEXT_ERR_SMALL;
     }
 
-    /* 16 KB like mke2fs, but not more than fits without indirect blocks */
-    Fs->LpfBlocks = 16384 / Fs->BlockSize;
-    if (Fs->LpfBlocks > NDIR_BLOCKS) {
-        Fs->LpfBlocks = NDIR_BLOCKS;
+    if (Fs->HoleBlocks > NDIR_BLOCKS) {
+        Fs->BadIndexCount = 1;
     }
-    if (Allocate(Fs, Fs->LpfBlocks, &Fs->LpfBlock) != Fs->LpfBlocks) {
-        return MKEXT_ERR_SMALL;
+    if (Fs->HoleBlocks > NDIR_BLOCKS + Pointers) {
+        Left = Fs->HoleBlocks - NDIR_BLOCKS - Pointers;
+        Fs->BadIndexCount = 2 + (Left + Pointers - 1) / Pointers;
+    }
+    for (Count = 0; Count < Fs->BadIndexCount; Count++) {
+        if (Allocate(Fs, 1, &Fs->BadIndex[Count]) != 1) {
+            return MKEXT_ERR_SMALL;
+        }
     }
 
     if (Fs->P->Version == 2) {
@@ -636,32 +877,41 @@ static int WipeSignatures(MKEXT *Fs)
  * bitmaps and group descriptors
  */
 
-/* set the first Used bits, and the bits after Valid */
-static void BuildBitmap(MKEXT *Fs, uint32_t Used, uint32_t Valid)
+static void SetBits(MKEXT *Fs, uint32_t From, uint32_t To)
 {
-    uint32_t i, Bits = Fs->BlockSize * 8;
-
-    memset(Fs->Block, 0, Fs->BlockSize);
-    memset(Fs->Block, 0xFF, Used / 8);
-    for (i = Used & ~7u; i < Used; i++) {
-        Fs->Block[i / 8] |= 1 << (i % 8);
+    while (From < To && (From % 8)) {
+        Fs->Block[From / 8] |= 1 << (From % 8);
+        From++;
     }
-    for (i = Valid; i < Bits && (i % 8); i++) {
-        Fs->Block[i / 8] |= 1 << (i % 8);
+    if (To - From >= 8 && From < To) {
+        memset(Fs->Block + From / 8, 0xFF, (To - From) / 8);
+        From += (To - From) & ~7u;
     }
-    if (i < Bits) {
-        memset(Fs->Block + i / 8, 0xFF, (Bits - i) / 8);
+    while (From < To) {
+        Fs->Block[From / 8] |= 1 << (From % 8);
+        From++;
     }
 }
 
 static void BuildBlockBitmap(MKEXT *Fs, uint32_t Group)
 {
-    BuildBitmap(Fs, GroupUsed(Fs, Group), GroupBlocks(Fs, Group));
+    uint32_t Blocks = GroupBlocks(Fs, Group);
+    uint32_t Pos, Start, End;
+
+    memset(Fs->Block, 0, Fs->BlockSize);
+    SetBits(Fs, 0, GroupBase(Fs, Group));
+    SetBits(Fs, GroupBitmap(Fs, Group), GroupEnd(Fs, Group));
+    for (Pos = 0; FindHole(Fs, Group, Pos, Blocks, &Start, &End); Pos = End) {
+        SetBits(Fs, Start, End);
+    }
+    SetBits(Fs, Blocks, Fs->BlockSize * 8);
 }
 
 static void BuildInodeBitmap(MKEXT *Fs, uint32_t Group)
 {
-    BuildBitmap(Fs, Group == 0 ? LPF_INO : 0, Fs->InodesPerGroup);
+    memset(Fs->Block, 0, Fs->BlockSize);
+    SetBits(Fs, 0, Group == 0 ? LPF_INO : 0);
+    SetBits(Fs, Fs->InodesPerGroup, Fs->BlockSize * 8);
 }
 
 static void BuildDescriptors(MKEXT *Fs)
@@ -867,6 +1117,55 @@ static int WriteJournalMap(MKEXT *Fs)
     return rc;
 }
 
+/* number of a reserved block, they are counted from 0 */
+static uint32_t BadBlock(const MKEXT *Fs, uint32_t Index)
+{
+    uint32_t i;
+
+    for (i = 0; i < Fs->HoleCount; i++) {
+        if (Index < Fs->Holes[i].Count) {
+            return (uint32_t)Fs->Holes[i].Start + Index;
+        }
+        Index -= Fs->Holes[i].Count;
+    }
+    return 0;
+}
+
+/* the inode of the reserved blocks, it never uses extents */
+static int WriteBadBlocks(MKEXT *Fs, INODE *Inode)
+{
+    uint32_t *Pointer = (uint32_t *)Fs->Block;
+    uint32_t Pointers = Fs->BlockSize / 4;
+    uint32_t i, n, Logical = NDIR_BLOCKS;
+    int rc;
+
+    for (i = 0; i < NDIR_BLOCKS; i++) {
+        Inode->i_block[i] = BadBlock(Fs, i);
+    }
+    for (i = 0; i < 2 && i < Fs->BadIndexCount; i++) {
+        Inode->i_block[NDIR_BLOCKS + i] = (uint32_t)Fs->BadIndex[i];
+    }
+
+    for (i = 0; i < Fs->BadIndexCount; i++) {
+        memset(Fs->Block, 0, Fs->BlockSize);
+        if (i == 1) {
+            /* the double indirect block */
+            for (n = 2; n < Fs->BadIndexCount; n++) {
+                Pointer[n - 2] = (uint32_t)Fs->BadIndex[n];
+            }
+        } else {
+            for (n = 0; n < Pointers; n++) {
+                Pointer[n] = BadBlock(Fs, Logical++);
+            }
+        }
+        rc = WriteBlocks(Fs, Fs->BadIndex[i], Fs->Block, 1);
+        if (rc) {
+            return rc;
+        }
+    }
+    return 0;
+}
+
 static int WriteInodes(MKEXT *Fs)
 {
     uint32_t Blocks = (LPF_INO * INODE_SIZE + Fs->BlockSize - 1) /
@@ -879,6 +1178,16 @@ static int WriteInodes(MKEXT *Fs)
     Inodes = (INODE *)calloc(Blocks, Fs->BlockSize);
     if (Inodes == NULL) {
         return MKEXT_ERR_MEMORY;
+    }
+
+    if (Fs->HoleBlocks) {
+        InitInode(Fs, &Inodes[BAD_INO - 1], 0, 0, Fs->HoleBlocks,
+                  Fs->BadIndexCount);
+        rc = WriteBadBlocks(Fs, &Inodes[BAD_INO - 1]);
+        if (rc) {
+            free(Inodes);
+            return rc;
+        }
     }
 
     InitInode(Fs, &Inodes[ROOT_INO - 1], MODE_DIR_755, 3, 1, 0);
@@ -903,7 +1212,7 @@ static int WriteInodes(MKEXT *Fs)
 
     for (Ino = 1; Fs->Csum && Ino <= LPF_INO; Ino++) {
         INODE *Inode = &Inodes[Ino - 1];
-        if (Inode->i_mode == 0) {
+        if (Inode->i_mode == 0 && Inode->i_blocks_lo == 0) {
             continue;
         }
         crc = Crc32c(InodeSeed(Fs, Ino), Inode, INODE_SIZE);
@@ -1194,7 +1503,13 @@ int MkExtFormat(const MKEXT_PARAMS *Params)
     }
     Fs->P = Params;
 
-    rc = LayoutGroups(Fs);
+    rc = LayoutGroups(Fs, Params->BlockSize);
+    /* larger blocks also make larger groups, with more room around the
+       reserved parts */
+    while (rc == MKEXT_ERR_RESERVED && Params->BlockSize == 0 &&
+           Fs->BlockSize < 4096) {
+        rc = LayoutGroups(Fs, Fs->BlockSize * 2);
+    }
     if (rc == 0) {
         rc = LayoutData(Fs);
     }

@@ -10,6 +10,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "ext2fs.h"
+#include <ntiologc.h>
 #include "linux\ext4.h"
 
 /* GLOBALS ***************************************************************/
@@ -80,6 +81,260 @@ Ext2SaveSuper(
     }
 
     return rc;
+}
+
+/*
+ * Writes the event of Windows for a damaged filesystem to the system log, with
+ * the name of the volume like \Device\HarddiskVolume5. It is done once for each
+ * mount.
+ */
+VOID
+Ext2LogDamage(
+    IN PEXT2_VCB            Vcb
+)
+{
+    ULONGLONG                   Buffer[32];
+    POBJECT_NAME_INFORMATION    Name = (POBJECT_NAME_INFORMATION)Buffer;
+    PIO_ERROR_LOG_PACKET        Entry;
+    ULONG                       Length;
+
+    if (!NT_SUCCESS(ObQueryNameString(Vcb->Vpb->RealDevice, Name,
+                                      sizeof(Buffer), &Length))) {
+        return;
+    }
+
+    Length = sizeof(IO_ERROR_LOG_PACKET) + Name->Name.Length + sizeof(WCHAR);
+    if (Length > ERROR_LOG_MAXIMUM_SIZE) {
+        return;
+    }
+
+    Entry = IoAllocateErrorLogEntry(Vcb->DeviceObject->DriverObject,
+                                    (UCHAR)Length);
+    if (Entry == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(Entry, Length);
+    Entry->ErrorCode = IO_FILE_SYSTEM_CORRUPT_WITH_NAME;
+    Entry->FinalStatus = STATUS_DISK_CORRUPT_ERROR;
+    Entry->NumberOfStrings = 1;
+    Entry->StringOffset = sizeof(IO_ERROR_LOG_PACKET);
+    RtlCopyMemory((PUCHAR)Entry + sizeof(IO_ERROR_LOG_PACKET),
+                  Name->Name.Buffer, Name->Name.Length);
+    IoWriteErrorLogEntry(Entry);
+}
+
+/* Returns the PDO of a device with a reference, or NULL. */
+static PDEVICE_OBJECT
+Ext2GetTargetPdo(IN PDEVICE_OBJECT Device)
+{
+    PDEVICE_OBJECT      Top, Pdo = NULL;
+    PDEVICE_RELATIONS   Relations;
+    PIO_STACK_LOCATION  IrpSp;
+    IO_STATUS_BLOCK     Iosb;
+    KEVENT              Event;
+    NTSTATUS            Status;
+    PIRP                Irp;
+
+    Top = IoGetAttachedDeviceReference(Device);
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Top, NULL, 0, NULL,
+                                       &Event, &Iosb);
+    if (Irp != NULL) {
+
+        Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+        IrpSp = IoGetNextIrpStackLocation(Irp);
+        IrpSp->MinorFunction = IRP_MN_QUERY_DEVICE_RELATIONS;
+        IrpSp->Parameters.QueryDeviceRelations.Type = TargetDeviceRelation;
+
+        Status = IoCallDriver(Top, Irp);
+        if (Status == STATUS_PENDING) {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = Iosb.Status;
+        }
+
+        if (NT_SUCCESS(Status) && Iosb.Information != 0) {
+            Relations = (PDEVICE_RELATIONS)Iosb.Information;
+            if (Relations->Count > 0) {
+                Pdo = Relations->Objects[0];
+            }
+            ExFreePool(Relations);
+        }
+    }
+
+    ObDereferenceObject(Top);
+    return Pdo;
+}
+
+/* Tell that the medium was removed and has come back. The volume stays mounted,
+   but the shell looks at it again and offers the repair. The device of a
+   volume isn't always a PDO, but IoReportTargetDeviceChangeAsynchronous needs
+   one. Must be called at PASSIVE_LEVEL without any locks. */
+VOID
+Ext2SendMediaEvents(IN PDEVICE_OBJECT Device)
+{
+    static const GUID Arrival = { 0xd07433c0, 0xa98e, 0x11d2,
+        { 0x91, 0x7a, 0x00, 0xa0, 0xc9, 0x06, 0x8f, 0xf3 } };
+    static const GUID Removal = { 0xd07433c1, 0xa98e, 0x11d2,
+        { 0x91, 0x7a, 0x00, 0xa0, 0xc9, 0x06, 0x8f, 0xf3 } };
+    TARGET_DEVICE_CUSTOM_NOTIFICATION   n;
+    PDEVICE_OBJECT                      Pdo;
+
+    Pdo = Ext2GetTargetPdo(Device);
+    if (Pdo == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(&n, sizeof(n));
+    n.Version = 1;
+    n.Size = sizeof(n);
+    n.NameBufferOffset = -1;
+    n.Event = Removal;
+    IoReportTargetDeviceChangeAsynchronous(Pdo, &n, NULL, NULL);
+    n.Event = Arrival;
+    IoReportTargetDeviceChangeAsynchronous(Pdo, &n, NULL, NULL);
+
+    ObDereferenceObject(Pdo);
+}
+
+typedef struct _EXT2_ALERT_CONTEXT {
+    PIO_WORKITEM        Item;
+    PEXT2_VCB           Vcb;
+} EXT2_ALERT_CONTEXT, *PEXT2_ALERT_CONTEXT;
+
+/*
+ * Damage was found while the volume is in use. Save the error flag of Linux, or
+ * it would be lost if nothing else is written, and let the shell look at the
+ * volume. Damage that is found during the mount doesn't need it, the shell asks
+ * for the state then.
+ */
+static IO_WORKITEM_ROUTINE Ext2AlertWorker;
+
+static VOID
+Ext2AlertWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Parameter)
+{
+    PEXT2_ALERT_CONTEXT Context = (PEXT2_ALERT_CONTEXT)Parameter;
+    PDEVICE_OBJECT      Device = NULL;
+    PLIST_ENTRY         Link;
+    PEXT2_VCB           Vcb;
+    LARGE_INTEGER       Delay;
+    BOOLEAN             bFound = TRUE, bDone = FALSE;
+    BOOLEAN             bLocked, bReady;
+    ULONG               i;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    Delay.QuadPart = (LONGLONG)-10 * 1000 * 200; /* 200 ms */
+
+    for (i = 0; i < 300 && bFound && !bDone; i++) {
+
+        if (i != 0) {
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        }
+
+        FsRtlEnterFileSystem();
+        ExAcquireResourceSharedLite(&Ext2Global->Resource, TRUE);
+
+        /* The volume could be gone. The memory of the Vcb is valid until the
+           work item is finished, its resources only as long as it's in the list. */
+        bFound = FALSE;
+        for (Link = Ext2Global->VcbList.Flink;
+             Link != &Ext2Global->VcbList && !bFound; Link = Link->Flink) {
+            bFound = CONTAINING_RECORD(Link, EXT2_VCB, Next) == Context->Vcb;
+        }
+
+        /* don't wait with the global lock held */
+        Vcb = Context->Vcb;
+        bLocked = FALSE;
+        bReady = bFound;
+        if (bFound && IsVcbJournaling(Vcb)) {
+            /* the superblock must not be written during a commit */
+            bLocked = ExAcquireResourceSharedLite(&Vcb->Journal.Lock, FALSE);
+            bReady = bLocked;
+        }
+
+        if (bReady && ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+
+            if (IsMounted(Vcb) &&
+                !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+                !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+                if (!IsVcbReadOnly(Vcb)) {
+                    Ext2SaveSuper(NULL, Vcb);
+                }
+                Device = Vcb->RealDevice;
+                ObReferenceObject(Device);
+            }
+
+            ExReleaseResourceLite(&Vcb->MainResource);
+            bDone = TRUE;
+        }
+
+        if (bLocked) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
+
+        ExReleaseResourceLite(&Ext2Global->Resource);
+        FsRtlExitFileSystem();
+    }
+
+    if (Device != NULL) {
+        Ext2SendMediaEvents(Device);
+        ObDereferenceObject(Device);
+    }
+
+    IoFreeWorkItem(Context->Item);
+    Ext2FreePool(Context, 'TLA2');
+}
+
+static VOID
+Ext2QueueAlert(IN PEXT2_VCB Vcb)
+{
+    PEXT2_ALERT_CONTEXT Context;
+
+    Context = Ext2AllocatePool(NonPagedPool, sizeof(EXT2_ALERT_CONTEXT), 'TLA2');
+    if (Context == NULL) {
+        return;
+    }
+
+    Context->Vcb = Vcb;
+    Context->Item = IoAllocateWorkItem(Vcb->DeviceObject);
+    if (Context->Item == NULL) {
+        Ext2FreePool(Context, 'TLA2');
+        return;
+    }
+
+    /* keeps a reference to the device object of the Vcb */
+    IoQueueWorkItem(Context->Item, Ext2AlertWorker, DelayedWorkQueue, Context);
+}
+
+/*
+ * Damage was found in the metadata: ask for e2fsck. The error flag of Linux is
+ * saved, programs that have registered for it are told by
+ * FSRTL_VOLUME_NEEDS_CHKDSK, and the shell tells the user. If the volume is not
+ * mounted yet, Ext2MountVolume calls Ext2LogDamage.
+ */
+VOID
+Ext2ReportDamage(
+    IN PEXT2_VCB            Vcb
+)
+{
+    /* one disk of a mirror must not be repaired alone */
+    if (IsFlagOn(Vcb->Flags, VCB_NEEDS_REPAIR) ||
+        IsFlagOn(Vcb->Flags, VCB_RAID_MIRROR)) {
+        return;
+    }
+
+    SetLongFlag(Vcb->Flags, VCB_NEEDS_REPAIR);
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_ERROR_FS);
+
+    if (IsMounted(Vcb) && Vcb->Volume != NULL &&
+        KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        FsRtlNotifyVolumeEvent(Vcb->Volume, FSRTL_VOLUME_NEEDS_CHKDSK);
+        Ext2LogDamage(Vcb);
+        Ext2QueueAlert(Vcb);
+    }
 }
 
 BOOLEAN
@@ -343,6 +598,109 @@ Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
     return Status;
 }
 
+/*
+ * Before metadata is written the first time the flag EXT4_VALID_FS is cleared on
+ * the disk, and it is set again when all metadata was written. If the disk is
+ * unplugged between the two, it is known that it has to be checked. This is what
+ * Linux does for the whole time a volume without a journal is mounted, and what
+ * Windows does for FAT volumes.
+ */
+VOID
+Ext2MarkInUse(IN PEXT2_VCB Vcb)
+{
+    PIRP                Irp;
+    PUCHAR              Buffer;
+    KEVENT              Event;
+    LARGE_INTEGER       Offset;
+    IO_STATUS_BLOCK     IoStatus;
+    ULONG               Length, Delta;
+    NTSTATUS            Status;
+
+    /* with a journal, only a commit can write the metadata */
+    if (IsVcbJournaling(Vcb)) {
+        return;
+    }
+
+    if (IsFlagOn(Vcb->Flags, VCB_MARKED_IN_USE) ||
+        !IsFlagOn(Vcb->Flags, VCB_GD_LOADED) || !IsMounted(Vcb) ||
+        IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) ||
+        !IsFlagOn(Vcb->SuperBlock->s_state, EXT4_VALID_FS) ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        return;
+    }
+
+    /* the copy in the cache could be written together with other blocks */
+    SetLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
+    ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    Ext2SaveSuper(NULL, Vcb);
+
+    /* It must be on the disk before the other blocks. The cache can't be flushed
+       here, because blocks are pinned. */
+    Delta = SUPER_BLOCK_OFFSET & (SECTOR_SIZE - 1);
+    Length = (Delta + (ULONG)sizeof(EXT2_SUPER_BLOCK) + SECTOR_SIZE - 1) &
+             ~((ULONG)SECTOR_SIZE - 1);
+    Offset.QuadPart = SUPER_BLOCK_OFFSET - Delta;
+
+    Buffer = Ext2AllocatePool(NonPagedPool, Length, EXT2_SB_MAGIC);
+    if (!Buffer) {
+        return;
+    }
+    if (Length == sizeof(EXT2_SUPER_BLOCK) ||
+        NT_SUCCESS(Ext2ReadDisk(Vcb, Offset.QuadPart, Length, Buffer, FALSE))) {
+        RtlCopyMemory(Buffer + Delta, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+        Irp = IoBuildSynchronousFsdRequest(IRP_MJ_WRITE, Vcb->TargetDeviceObject,
+                                           Buffer, Length, &Offset, &Event,
+                                           &IoStatus);
+        if (Irp) {
+            Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
+            if (Status == STATUS_PENDING) {
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                Status = IoStatus.Status;
+            }
+            if (!NT_SUCCESS(Status)) {
+                DEBUG(DL_ERR, ( "Ext2MarkInUse: failed to write: %xh\n", Status));
+            }
+        }
+    }
+    Ext2FreePool(Buffer, EXT2_SB_MAGIC);
+}
+
+/* All metadata was written: set EXT4_VALID_FS again. Called by Ext2FlushVcb when
+   no block is pinned, with the locks that prevent it. */
+static NTSTATUS
+Ext2MarkClean(IN PEXT2_VCB Vcb)
+{
+    LARGE_INTEGER       Offset;
+    IO_STATUS_BLOCK     IoStatus;
+    PVOID               Bcb = NULL, Buffer;
+
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
+    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                   &Bcb, &Buffer)) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    ext4_superblock_csum_set(&Vcb->sb);
+    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+    CcSetDirtyPinnedData(Bcb, NULL);
+    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
+    CcUnpinData(Bcb);
+
+    CcFlushCache(&Vcb->SectionObject, &Offset, sizeof(EXT2_SUPER_BLOCK),
+                 &IoStatus);
+    if (NT_SUCCESS(IoStatus.Status)) {
+        ClearLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
+        InterlockedExchange(&Vcb->MetadataDirty, 0);
+    } else {
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    }
+
+    return IoStatus.Status;
+}
+
 NTSTATUS
 Ext2FlushVcb(IN PEXT2_VCB Vcb)
 {
@@ -422,6 +780,9 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
             } else {
                 InterlockedExchange(&Vcb->MetadataDirty, 1);
             }
+        } else if (IsFlagOn(Vcb->Flags, VCB_MARKED_IN_USE) &&
+                   !Vcb->MetadataDirty) {
+            Status = Ext2MarkClean(Vcb);
         }
 
     } __finally {
@@ -606,7 +967,16 @@ Ext2LoadInode (IN PEXT2_VCB Vcb,
 
     Ext2DecodeInode(Inode, ext4i);
 
-    ext4_inode_csum_verify(Inode, ext4i, &unused);
+    /* a deleted inode doesn't need a checksum, and the inode could have been
+       changed while it was read, so read it again */
+    if (!ext4_inode_csum_verify(Inode, ext4i, &unused) && Inode->i_nlink != 0 &&
+        Ext2LoadBuffer(NULL, Vcb, offset, EXT4_INODE_SIZE(Inode->i_sb), ext4i)) {
+        Ext2DecodeInode(Inode, ext4i);
+        if (!ext4_inode_csum_verify(Inode, ext4i, &unused) &&
+            Inode->i_nlink != 0) {
+            Ext2ReportDamage(Vcb);
+        }
+    }
 
     Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
@@ -719,9 +1089,11 @@ Ext2SaveInodeXattr(IN PEXT2_IRP_CONTEXT IrpContext,
 	IN struct inode *Inode,
 	IN PEXT2_INODE InodeXattr)
 {
-	IO_STATUS_BLOCK     IoStatus;
+	struct ext4_inode      *ext4i;
+	struct ext4_inode_info  unused = {0};
 	LONGLONG            Offset = 0;
 	ULONG               InodeSize = Vcb->InodeSize;
+	ULONG               Start = EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize;
 	BOOLEAN             rc = 0;
 
 	/* There is no way to put EA information in such a small inode */
@@ -736,11 +1108,20 @@ Ext2SaveInodeXattr(IN PEXT2_IRP_CONTEXT IrpContext,
 		goto errorout;
 	}
 
-	rc = Ext2SaveBuffer(IrpContext,
-									Vcb,
-									Offset + EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize,
-									InodeSize - EXT2_GOOD_OLD_INODE_SIZE - Inode->i_extra_isize,
-									(char *)InodeXattr + EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize);
+	/* the checksum of the inode covers the attributes too */
+	ext4i = (struct ext4_inode *) Ext2AllocatePool(NonPagedPool, InodeSize, EXT2_INODE_MAGIC);
+	if (!ext4i) {
+		rc = FALSE;
+		goto errorout;
+	}
+
+	rc = Ext2LoadBuffer(NULL, Vcb, Offset, InodeSize, ext4i);
+	if (rc) {
+		RtlCopyMemory((char *)ext4i + Start, (char *)InodeXattr + Start, InodeSize - Start);
+		ext4_inode_csum_set(Inode, ext4i, &unused);
+		rc = Ext2SaveBuffer(IrpContext, Vcb, Offset, InodeSize, ext4i);
+	}
+	Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
 	if (rc && IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK)) {
 		Ext2StartFloppyFlushDpc(Vcb, NULL, NULL);
@@ -1288,6 +1669,202 @@ errorout:
     return Status;
 }
 
+/* Load the block bitmap of a group, and give the number of blocks it has. The
+   caller must hold Vcb->MetaBlock exclusive, and release gb and bh. */
+static NTSTATUS
+Ext2LoadBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PEXT2_GROUP_DESC   *gd,
+    OUT struct buffer_head **gb,
+    OUT struct buffer_head **bh,
+    OUT PULONG              Length
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+
+    *gb = *bh = NULL;
+
+    *gd = ext4_get_group_desc(sb, Group, gb);
+    if (!*gd) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    *Length = BLOCKS_PER_GROUP;
+    if (Group == Vcb->sbi.s_groups_count - 1) {
+        *Length = (ULONG)(TOTAL_BLOCKS - EXT2_FIRST_DATA_BLOCK -
+                          (ULONGLONG)Group * BLOCKS_PER_GROUP);
+    }
+
+    /* there is no bitmap on the disk yet */
+    if ((*gd)->bg_flags & cpu_to_le16(EXT4_BG_BLOCK_UNINIT)) {
+        return STATUS_SUCCESS;
+    }
+
+    *bh = sb_bread(sb, ext4_block_bitmap(sb, *gd));
+    return *bh ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* Copy the block bitmap of a group to Buffer, that must be as large as a block.
+   The blocks that can't be allocated before the next commit are set too. */
+NTSTATUS
+Ext2QueryBlockBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Group,
+    OUT PULONG              Buffer,
+    OUT PULONG              Length
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+    PEXT2_GROUP_DESC        gd;
+    struct buffer_head     *gb = NULL;
+    struct buffer_head     *bh = NULL;
+    struct buffer_head      Copy = {0};
+    RTL_BITMAP              Bitmap;
+    NTSTATUS                Status;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, Length);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
+    if (bh) {
+        RtlCopyMemory(Buffer, bh->b_data, BLOCK_SIZE);
+    } else if (ext4_group_desc_csum_verify(sb, Group, gd)) {
+        /* only the copy is initialized, nothing is written */
+        Copy.b_data = (PVOID)Buffer;
+        Copy.b_size = BLOCK_SIZE;
+        ext4_init_block_bitmap(sb, &Copy, Group, gd);
+    } else {
+        RtlFillMemory(Buffer, BLOCK_SIZE, 0xFF);
+    }
+
+    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+        RtlInitializeBitMap(&Bitmap, Buffer, *Length);
+        Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
+                                  EXT2_FIRST_DATA_BLOCK, &Bitmap);
+    }
+
+errorout:
+
+    if (bh)
+        fini_bh(&bh);
+    if (gb)
+        fini_bh(&gb);
+
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    return Status;
+}
+
+/* Allocate exactly these blocks, that must be in the same group. Fails with
+   STATUS_ALREADY_COMMITTED if some of them are not free. */
+NTSTATUS
+Ext2ReserveBlocks(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN ULONG                Block,
+    IN ULONG                Number
+)
+{
+    struct super_block     *sb = &Vcb->sb;
+    PEXT2_GROUP_DESC        gd;
+    struct buffer_head     *gb = NULL;
+    struct buffer_head     *bh = NULL;
+    RTL_BITMAP              Bitmap, Search;
+    PULONG                  Buffer = NULL;
+    ULONG                   Group, Index, Length;
+    NTSTATUS                Status;
+
+    Group = (Block - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP;
+    Index = (Block - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, &Length);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
+    if (Index + Number > Length) {
+        Status = STATUS_INVALID_PARAMETER;
+        goto errorout;
+    }
+
+    if (!bh) {
+        if (!ext4_group_desc_csum_verify(sb, Group, gd)) {
+            Status = STATUS_DISK_CORRUPT_ERROR;
+            goto errorout;
+        }
+        bh = sb_getblk_zero(sb, ext4_block_bitmap(sb, gd));
+        if (!bh) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto errorout;
+        }
+        ext4_init_block_bitmap(sb, bh, Group, gd);
+        set_buffer_uptodate(bh);
+        gd->bg_flags &= cpu_to_le16(~EXT4_BG_BLOCK_UNINIT);
+        ext4_block_bitmap_csum_set(sb, Group, gd, bh);
+        Ext2SaveGroup(IrpContext, Vcb, Group);
+    }
+
+    RtlInitializeBitMap(&Bitmap, (PULONG)bh->b_data, Length);
+
+    /* the metadata on the disk still refers to the blocks that were freed since
+       the last commit, see Ext2NewBlock */
+    Search = Bitmap;
+    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+        Buffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE, EXT2_DATA_MAGIC);
+        if (!Buffer) {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto errorout;
+        }
+        RtlCopyMemory(Buffer, bh->b_data, BLOCK_SIZE);
+        RtlInitializeBitMap(&Search, Buffer, Length);
+        Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
+                                  EXT2_FIRST_DATA_BLOCK, &Search);
+    }
+
+    if (!RtlAreBitsClear(&Search, Index, Number)) {
+        Status = STATUS_ALREADY_COMMITTED;
+        goto errorout;
+    }
+
+    RtlSetBits(&Bitmap, Index, Number);
+    mark_buffer_dirty(bh);
+
+    ext4_free_blks_set(sb, gd, RtlNumberOfClearBits(&Bitmap));
+    ext4_block_bitmap_csum_set(sb, Group, gd, bh);
+    Ext2SaveGroup(IrpContext, Vcb, Group);
+    Ext2UpdateVcbStat(IrpContext, Vcb);
+
+    /* same as in Ext2NewBlock */
+    if (!Ext2RemoveBlockExtent(Vcb, NULL, Block, Number)) {
+        DbgBreak();
+        Ext2RemoveBlockExtent(Vcb, NULL, Block, Number);
+    }
+
+    /* without a journal, freed blocks can be reused before being trimmed */
+    if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+        Ext2TrimForget(Vcb, Block, Number);
+    }
+
+errorout:
+
+    if (Buffer)
+        Ext2FreePool(Buffer, EXT2_DATA_MAGIC);
+    if (bh)
+        fini_bh(&bh);
+    if (gb)
+        fini_bh(&gb);
+
+    ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    return Status;
+}
+
 NTSTATUS
 Ext2FreeBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1417,7 +1994,9 @@ Again:
 
         Ext2SaveGroup(IrpContext, Vcb, Group);
 
-        /* remove dirty MCB to prevent Volume's lazy writing. */
+        /* remove dirty MCB to prevent Volume's lazy writing. A buffer that is
+           still dirty would add it again when it's released. */
+        forget_freed_blocks(&Vcb->bd, Block, Count);
         if (Ext2RemoveBlockExtent(Vcb, NULL, Block, Count)) {
         } else {
             DbgBreak();
@@ -2016,8 +2595,29 @@ Ext2AddEntry (
                 Inode->i_nlink = disk.i_nlink;
         }
 
-        rc = ext3_add_entry(IrpContext, de, Inode);
-        status = Ext2WinntError(rc);
+        if (IsInodeEncrypted(Vcb, &Dcb->Mcb->Inode)) {
+            /* the caller gets the name, the directory its encrypted form */
+            struct dentry *raw;
+
+            status = Ext2CryptCheckDirectory(IrpContext, Vcb, Dcb->Mcb);
+            if (!NT_SUCCESS(status))
+                __leave;
+            raw = Ext2BuildEntry(Vcb, Dcb->Mcb, FileName);
+            if (!raw) {
+                status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
+            status = Ext2CryptEncryptEntry(Dcb->Mcb, raw);
+            if (NT_SUCCESS(status)) {
+                raw->d_inode = Inode;
+                rc = ext3_add_entry(IrpContext, raw, Inode);
+                status = Ext2WinntError(rc);
+            }
+            Ext2FreeEntry(raw);
+        } else {
+            rc = ext3_add_entry(IrpContext, de, Inode);
+            status = Ext2WinntError(rc);
+        }
         if (NT_SUCCESS(status)) {
 
             /* increase dir inode's nlink for .. */
@@ -2324,6 +2924,7 @@ int ext3_check_dir_entry (const char * function, struct inode * dir,
                        function, dir->i_ino, error_msg, offset,
                        (unsigned long) le32_to_cpu(de->inode),
                        rlen, de->name_len));
+        Ext2ReportDamage((PEXT2_VCB)dir->i_sb->s_priv);
     }
     return error_msg == NULL ? 1 : 0;
 }
@@ -2805,6 +3406,7 @@ unsigned ext4_init_inode_bitmap(struct super_block *sb, struct buffer_head *bh,
     if (!ext4_group_desc_csum_verify(sb, block_group, gdp)) {
         ext4_error(sb, __FUNCTION__, "Checksum bad for group %u",
                    block_group);
+        Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
         ext4_free_blks_set(sb, gdp, 0);
         ext4_free_inodes_set(sb, gdp, 0);
         ext4_itable_unused_set(sb, gdp, 0);
@@ -2897,6 +3499,7 @@ unsigned ext4_init_block_bitmap(struct super_block *sb, struct buffer_head *bh,
         if (!ext4_group_desc_csum_verify(sb, block_group, gdp)) {
             ext4_error(sb, __FUNCTION__,
                        "Checksum bad for group %u", block_group);
+            Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
             ext4_free_blks_set(sb, gdp, 0);
             ext4_free_inodes_set(sb, gdp, 0);
             ext4_itable_unused_set(sb, gdp, 0);
@@ -3170,6 +3773,11 @@ int ext4_check_descriptors(struct super_block *sb)
         if (!ext4_group_desc_csum_verify(sb, i, gdp)) {
             printk(KERN_ERR "EXT4-fs: ext4_check_descriptors: "
                    "Checksum for group %u failed.\n", i);
+
+            /* the journal can have a newer copy of it */
+            if (!ext4_has_feature_journal_needs_recovery(sb)) {
+                Ext2ReportDamage((PEXT2_VCB)sb->s_priv);
+            }
         }
 
         if (!flexbg_flag)

@@ -140,6 +140,7 @@
 #define ID_DRV_QUICK_MOUNT              32797
 #define ID_DRV_QUICK_REMOVE             32798
 #define ID_CHECK_VOLUME                 32799
+#define ID_DEFRAGMENT                   32800
 #define IDS_LISTITEM_FILESYSTEM         57671
 #define IDS_LISTITEM_VOLUME             57672
 #define IDS_LISTITEM_TYPE               57673
@@ -171,13 +172,14 @@
 #define IDS_PERFSTAT_PROCESSED          57698
 #define IDS_DRV_QUICK_MOUNT             57699
 #define IDS_CHECK_VOLUME                57701
+#define IDS_DEFRAGMENT                  57702
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        192
-#define _APS_NEXT_COMMAND_VALUE         32800
+#define _APS_NEXT_COMMAND_VALUE         32801
 #define _APS_NEXT_CONTROL_VALUE         1071
 #define _APS_NEXT_SYMED_VALUE           106
 #endif

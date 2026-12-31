@@ -42,6 +42,27 @@ static int Ext2IterateAllEa(struct ext4_xattr_ref *xattr_ref, struct ext4_xattr_
     return EXT4_XATTR_ITERATE_CONT;
 }
 
+/* The number of names of a file, as NTFS counts them: a directory has only one
+   (Linux counts it's subdirectories as well, and programs took it for a hard
+   link), and a name which is going to be deleted isn't counted any more. */
+ULONG
+Ext2GetLinkCount(
+    IN PEXT2_FCB        Fcb,
+    IN PEXT2_CCB        Ccb,
+    IN struct inode    *Inode
+)
+{
+    ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
+
+    /* the deletion of a symlink that was followed isn't the one of it's target */
+    if (Count && IsDeletePending(Fcb, Ccb) &&
+        (!Ccb || !Ccb->SymLink || Inode == &Ext2InodeMcb(Ccb->SymLink)->Inode)) {
+        Count--;
+    }
+
+    return Count;
+}
+
 NTSTATUS
 Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -173,7 +194,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             FSI = (PFILE_STANDARD_INFORMATION) Buffer;
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;
@@ -343,7 +364,7 @@ Ext2QueryFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 FileBasicInformation->FileAttributes = FILE_ATTRIBUTE_NORMAL;
             }
 
-            FSI->NumberOfLinks = Mcb->Inode.i_nlink;
+            FSI->NumberOfLinks = Ext2GetLinkCount(Fcb, Ccb, &Mcb->Inode);
 
             if (IsVcbReadOnly(Fcb->Vcb))
                 FSI->DeletePending = FALSE;
@@ -529,6 +550,8 @@ Ext2ZeroBeforeNewEnd (
         End.QuadPart = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)End.QuadPart,
                                        (ULONGLONG)BLOCK_SIZE);
     }
+
+    Ext2FlushMappedData(Fcb, End.QuadPart);
 
     /* extents have a mark for the blocks that were never written */
     if (INODE_HAS_EXTENT(Fcb->Inode) ||
@@ -1387,6 +1410,11 @@ Ext2IsFileRemovable(
         return STATUS_CANNOT_DELETE;
     }
 
+    /* only the system can delete the files of BitLocker */
+    if (IrpContext->Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        return STATUS_ACCESS_DENIED;
+    }
+
     if (IsMcbDirectory(Mcb)) {
         if (!Ext2IsDirectoryEmpty(IrpContext, Vcb, Mcb)) {
             return STATUS_DIRECTORY_NOT_EMPTY;
@@ -1521,6 +1549,13 @@ Ext2SetRenameInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1630,6 +1665,16 @@ Ext2SetRenameInfo(
         goto errorout;
     }
 
+    /* before anything is changed */
+    if (bMove) {
+        Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    } else {
+        Status = Ext2CryptCheckDirectory(IrpContext, Vcb, TargetMcb);
+    }
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     DEBUG(DL_RES, ("Ext2SetRenameInfo: rename %wZ to %wZ\\%wZ\n",
                    &Mcb->FullName, &TargetMcb->FullName, &FileName));
 
@@ -1662,6 +1707,11 @@ Ext2SetRenameInfo(
                                            FILE_NOTIFY_CHANGE_FILE_NAME,
                                            FILE_ACTION_REMOVED);
                 }
+                goto errorout;
+            }
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
@@ -1897,6 +1947,13 @@ Ext2SetLinkInfo(
     }
 
     Irp = IrpContext->Irp;
+
+    /* only the system can change the files of BitLocker */
+    if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        Status = STATUS_ACCESS_DENIED;
+        goto errorout;
+    }
+
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
     FileObject = IrpSp->FileObject;
@@ -1999,6 +2056,11 @@ Ext2SetLinkInfo(
         goto errorout;
     }
 
+    Status = Ext2CryptCheckMove(IrpContext, Vcb, TargetMcb, Ext2InodeMcb(Mcb));
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+
     DEBUG(DL_RES, ("Ext2SetLinkInfo: %wZ\\%wZ -> %wZ\n",
                    &TargetMcb->FullName, &FileName, &Mcb->FullName));
 
@@ -2017,6 +2079,11 @@ Ext2SetLinkInfo(
 
             /* it's already a name of this file */
             if (Ext2InodeMcb(ExistingMcb) == Ext2InodeMcb(Mcb)) {
+                goto errorout;
+            }
+
+            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
@@ -2261,6 +2328,9 @@ Ext2DeleteFile(
                     }
                 }
             }
+
+            /* the extended attributes can be in a block of their own */
+            ext4_fs_delete_xattr_block(IrpContext, Vcb, Mcb);
 
             /* set delete time and free the inode */
             KeQuerySystemTime(&SysTime);

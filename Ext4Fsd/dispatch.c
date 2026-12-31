@@ -328,6 +328,10 @@ Ext2BuildRequest (PDEVICE_OBJECT   DeviceObject, PIRP Irp)
     PEXT2_IRP_CONTEXT   IrpContext = NULL;
     NTSTATUS            Status = STATUS_UNSUCCESSFUL;
 
+    /* not a volume, but what is under one */
+    if (Ext2IsLuksDevice(DeviceObject))
+        return Ext2LuksDispatch(DeviceObject, Irp);
+
     __try {
 
         __try {
