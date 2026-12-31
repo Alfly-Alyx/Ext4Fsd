@@ -68,6 +68,10 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
 {
     PEXT2_FCB   Fcb;
     PLIST_ENTRY List;
+    BOOLEAN     Zero = TRUE;
+
+    /* Ext2QueryUnusedFcb moves Fcbs to a list of its own thread */
+    ExAcquireResourceSharedLite(&Vcb->FcbLock, TRUE);
 
     for ( List = Vcb->FcbList.Flink;
             List != &Vcb->FcbList;
@@ -82,11 +86,14 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
                         Fcb->Inode->i_ino, Fcb->Mcb->ShortName.Buffer, Fcb->OpenHandleCount));
 
         if (Fcb->OpenHandleCount) {
-            return FALSE;
+            Zero = FALSE;
+            break;
         }
     }
 
-    return TRUE;
+    ExReleaseResourceLite(&Vcb->FcbLock);
+
+    return Zero;
 }
 
 NTSTATUS
