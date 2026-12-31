@@ -43,3 +43,21 @@ Ck 'space freed with the last name only' { "$([math]::Abs($b - $a) -lt 100000) $
 Ck 'Linux names' { "$(Txt X:\lh\x) $(Txt X:\lh\y) $([H]::N('X:\lh\x')) $([H]::N('X:\lh\in\z'))" } 'linux linux 3 3'
 cmd /c 'del X:\lh\x'; [IO.File]::AppendAllText('X:\lh\y', ' windows'); Ck 'Linux names after a deletion' { "$(Txt X:\lh\in\z) $([H]::N('X:\lh\in\z'))" } 'linux windows 2'
 Ck 'names of a symlink' { [V]::Del('X:\lh\s1') + ' ' + (Txt X:\lh\s2) } 'ok linux windows'
+# number of links of directories, and of names that are going to be deleted
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class D { [DllImport("kernel32", SetLastError=true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int c, byte[] o, int l);
+ [DllImport("kernel32", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, uint[] o);
+ [DllImport("kernel32", SetLastError=true)] static extern bool SetFileInformationByHandle(SafeFileHandle h, int c, ref byte b, int l);
+ [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);
+ static string One(SafeFileHandle h) { var b = new byte[24]; var u = new uint[13]; if (!GetFileInformationByHandleEx(h, 1, b, 24) || !GetFileInformationByHandle(h, u)) return "error " + Marshal.GetLastWin32Error(); return BitConverter.ToUInt32(b, 16) + "/" + u[10] + " pending " + b[20] + " dir " + b[21]; }
+ // before, while the deletion is asked, after it was taken back
+ public static string Go(string n, bool link) { using (var h = CreateFileW(n, 0x10080, 7, IntPtr.Zero, 3, 0x02000000u | (link ? 0x00200000u : 0), IntPtr.Zero)) { if (h.IsInvalid) return "open error " + Marshal.GetLastWin32Error();
+  string o = One(h); byte b = 1; if (!SetFileInformationByHandle(h, 4, ref b, 1)) return o + ", set error " + Marshal.GetLastWin32Error(); o += ", " + One(h); b = 0; SetFileInformationByHandle(h, 4, ref b, 1); return o + ", " + One(h); } } }
+'@
+foreach ($r in 'C:\hl', 'X:\hl') { mkdir $r\n\empty, $r\n\subs\1, $r\n\subs\2, $r\n\subs\3 | Out-Null; [IO.File]::WriteAllText("$r\n\one.txt", '1'); [IO.File]::WriteAllText("$r\n\two.txt", '2'); [H]::Ln("$r\n\two2.txt", "$r\n\two.txt") | Out-Null; cmd /c "mklink $r\n\lnk one.txt & mklink /d $r\n\ldir subs" | Out-Null }
+HSame 'LinkType in PowerShell' { param($r) (Get-ChildItem $r\n | sort Name | % { "$($_.Name)=$($_.LinkType)" }) -join ' ' }
+HSame 'LinkType of the root' { param($r) "[$((Get-Item $r.Substring(0, 3) -Force).LinkType)]" }
+foreach ($n in 'empty', 'subs', 'one.txt', 'two.txt', 'two2.txt', 'lnk', 'ldir') { HSame "links of $n" { param($r) [D]::Go("$r\n\$n", $true) } }
+foreach ($n in 'lnk', 'ldir') { HSame "links through $n" { param($r) [D]::Go("$r\n\$n", $false) } }
+HSame 'nothing deleted' { param($r) (Get-ChildItem $r\n | sort Name | % { $_.Name }) -join ' ' }
