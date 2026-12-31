@@ -248,7 +248,7 @@ Ext2GetVolumeBitmap(IN PEXT2_IRP_CONTEXT IrpContext)
 
         Total = TOTAL_BLOCKS;
         if (Ext2StudyMode() & 128) {    /* study: what follows is free */
-            Total = max(Total, (ULONGLONG)Vcb->PartitionInformation.PartitionLength.QuadPart / BLOCK_SIZE);
+            Total = max(Total, Ext2StudyLength(Vcb) / BLOCK_SIZE);
         }
         if (Start >= Total) {
             Status = STATUS_INVALID_PARAMETER;

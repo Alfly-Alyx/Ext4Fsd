@@ -2308,7 +2308,8 @@ Ext2DeleteReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
  * the filesystem fits. The name NTFS only for one program: 8 vds.exe,
  * 16 svchost.exe, 32 WmiPrvSE.exe, 64 mmc.exe, 256 only the service defragsvc.
  * 128: answers of NTFS about the volume, the end of a partition that is bigger
- * than its filesystem is free
+ * than its filesystem is free. 512: the clusters of the volume itself, one
+ * extent. 1024: FSCTL_MARK_HANDLE accepted from the kernel.
  */
 extern PCHAR PsGetProcessImageFileName(PEPROCESS Process);
 
@@ -2426,11 +2427,79 @@ Ext2StudyShrink(PEXT2_VCB Vcb, PIRP Irp, ULONG Length)
     return STATUS_SUCCESS;
 }
 
+/* what the partition has now, it can have changed since the mount */
+ULONGLONG
+Ext2StudyLength(PEXT2_VCB Vcb)
+{
+    GET_LENGTH_INFORMATION  Length = {0};
+    ULONG                   Size = sizeof(Length);
+
+    if (NT_SUCCESS(Ext2DiskIoControl(Vcb->TargetDeviceObject,
+                                     IOCTL_DISK_GET_LENGTH_INFO, NULL, 0,
+                                     &Length, &Size))) {
+        Vcb->PartitionInformation.PartitionLength = Length.Length;
+    }
+    return (ULONGLONG)Vcb->PartitionInformation.PartitionLength.QuadPart;
+}
+
+/* the clusters of the volume, if this is a handle of the volume */
+static BOOLEAN
+Ext2StudyVolumePointers(PEXT2_IRP_CONTEXT IrpContext, PNTSTATUS Status)
+{
+    PEXT2_VCB                   Vcb = (PEXT2_VCB)IrpContext->DeviceObject->DeviceExtension;
+    PIRP                        Irp = IrpContext->Irp;
+    PEXTENDED_IO_STACK_LOCATION Sp = (PEXTENDED_IO_STACK_LOCATION)IoGetCurrentIrpStackLocation(Irp);
+    PEXT2_FCBVCB                Xcb;
+    PRETRIEVAL_POINTERS_BUFFER  Out = Irp->UserBuffer;
+    LONGLONG                    Data[2], Total;
+
+    if (IsExt2FsDevice(IrpContext->DeviceObject) || !(Ext2StudyMode() & 512) ||
+        IrpContext->FileObject == NULL) {
+        return FALSE;
+    }
+    Xcb = (PEXT2_FCBVCB)IrpContext->FileObject->FsContext;
+    if (Xcb == NULL || Xcb->Identifier.Type != EXT2VCB) {
+        return FALSE;
+    }
+    Total = (LONGLONG)TOTAL_BLOCKS;
+    if (Ext2StudyMode() & 128) {
+        Total = (LONGLONG)max((ULONGLONG)Total, Ext2StudyLength(Vcb) / BLOCK_SIZE);
+    }
+    *Status = STATUS_SUCCESS;
+    if (Sp->Parameters.FileSystemControl.InputBufferLength < sizeof(STARTING_VCN_INPUT_BUFFER) ||
+        Sp->Parameters.FileSystemControl.OutputBufferLength < sizeof(RETRIEVAL_POINTERS_BUFFER)) {
+        *Status = STATUS_BUFFER_TOO_SMALL;
+        return TRUE;
+    }
+    Data[0] = -1;
+    Data[1] = Total;
+    __try {
+        if (Irp->RequestorMode != KernelMode) {
+            ProbeForRead(Sp->Parameters.FileSystemControl.Type3InputBuffer, sizeof(STARTING_VCN_INPUT_BUFFER), 1);
+            ProbeForWrite(Out, sizeof(RETRIEVAL_POINTERS_BUFFER), 1);
+        }
+        Data[0] = ((PSTARTING_VCN_INPUT_BUFFER)Sp->Parameters.FileSystemControl.Type3InputBuffer)->StartingVcn.QuadPart;
+        if (Data[0] < 0 || Data[0] >= Total) {
+            *Status = STATUS_END_OF_FILE;
+        } else {
+            Out->ExtentCount = 1;
+            Out->StartingVcn.QuadPart = 0;
+            Out->Extents[0].NextVcn.QuadPart = Total;
+            Out->Extents[0].Lcn.QuadPart = 0;
+            Irp->IoStatus.Information = sizeof(RETRIEVAL_POINTERS_BUFFER);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *Status = STATUS_INVALID_USER_BUFFER;
+    }
+    Ext2StudyPrint("VOLUME-POINTERS", *Status, 0, Data);
+    return TRUE;
+}
+
 static NTSTATUS
 Ext2StudyNtfsData(PEXT2_VCB Vcb, PIRP Irp, ULONG Length)
 {
     PNTFS_VOLUME_DATA_BUFFER    Data = Irp->AssociatedIrp.SystemBuffer;
-    ULONGLONG                   Size = Vcb->PartitionInformation.PartitionLength.QuadPart;
+    ULONGLONG                   Size = Ext2StudyLength(Vcb);
 
     if (!(Ext2StudyMode() & 128)) {
         return STATUS_INVALID_DEVICE_REQUEST;
@@ -2580,7 +2649,17 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2QueryRetrievalPointers(IrpContext);
         break;
 
+    case FSCTL_MARK_HANDLE:
+        Status = (Irp->RequestorMode == KernelMode && (Ext2StudyMode() & 1024)) ?
+                 STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+        Ext2CompleteIrpContext(IrpContext, Status);
+        break;
+
     case FSCTL_GET_RETRIEVAL_POINTERS:
+        if (Ext2StudyVolumePointers(IrpContext, &Status)) {
+            Ext2CompleteIrpContext(IrpContext, Status);
+            break;
+        }
         Status = Ext2GetRetrievalPointers(IrpContext);
         break;
 
@@ -2611,6 +2690,8 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Ext2CompleteIrpContext(IrpContext,  Status);
     }
+
+    Ext2StudyPrint("RESULT", FsControlCode, (ULONG)Status, NULL);
 
     return Status;
 }
@@ -3657,6 +3738,8 @@ Ext2FileSystemControl (IN PEXT2_IRP_CONTEXT IrpContext)
 
     switch (IrpContext->MinorFunction) {
 
+    case IRP_MN_KERNEL_CALL:
+        Ext2StudyPrint("KERNEL-CALL", 0, 0, NULL);
     case IRP_MN_USER_FS_REQUEST:
         Status = Ext2UserFsRequest(IrpContext);
         break;
