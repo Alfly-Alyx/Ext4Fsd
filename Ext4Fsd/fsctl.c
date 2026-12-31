@@ -1519,8 +1519,21 @@ Ext2WriteSymlink (
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PUCHAR   Data = (PUCHAR)(&Mcb->Inode.i_block[0]);
+    PUCHAR   Block = NULL;
 
     if (Size >= EXT2_LINKLEN_IN_INODE) {
+
+        if (Size >= BLOCK_SIZE) {
+            return STATUS_NAME_TOO_LONG;
+        }
+
+        /* the rest of the block has to be zero */
+        Block = Ext2AllocatePool(PagedPool, BLOCK_SIZE, 'NL2E');
+        if (!Block) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlZeroMemory(Block, BLOCK_SIZE);
+        RtlCopyMemory(Block, Buffer, Size);
 
         /* initialize inode i_block[] */
         if (0 == Mcb->Inode.i_blocks || Ext2IsFastSymlink(Vcb, &Mcb->Inode)) {
@@ -1529,10 +1542,14 @@ Ext2WriteSymlink (
             Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
         }
 
+        /* nothing is written after the end of the file */
+        Mcb->Inode.i_size = Size;
+
         Status = Ext2WriteInode(IrpContext, Vcb, Mcb,
-                                0, Buffer, Size,
+                                0, Block, BLOCK_SIZE,
                                 FALSE, BytesWritten);
         if (!NT_SUCCESS(Status)) {
+            Mcb->Inode.i_size = 0;
             goto out;
         }
 
@@ -1557,6 +1574,9 @@ Ext2WriteSymlink (
     }
 
 out:
+    if (Block) {
+        Ext2FreePool(Block, 'NL2E');
+    }
     return Status;
 }
 
