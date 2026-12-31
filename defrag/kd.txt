@@ -4,5 +4,6 @@ vertarget
 !locks
 !stacks 2 Ext2Fsd
 !process 0 17 powershell.exe
+!process 0 17 wininit.exe
 !running -it
 q

@@ -100,10 +100,15 @@ def rec(what, value): say('##', what, ':', value); results.append((what, value))
 def mon(cmd):
     s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(W + '/mon'); o = b''
     try:
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
-        s.sendall(cmd.encode() + b'\n'); o = b''
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
-    except socket.timeout: pass
+        def answer():
+            o = b''
+            while not o.endswith(b'(qemu) '):
+                d = s.recv(4096)
+                if not d: break     # closed by "quit"
+                o += d
+            return o
+        answer(); s.sendall(cmd.encode() + b'\n'); o = answer()
+    except OSError: pass
     s.close(); t = o.decode(errors='replace').split('\n', 1)[-1].replace('(qemu) ', '').strip()
     if t and not cmd.startswith('info'): say('monitor', cmd, '->', t)
     return t
@@ -294,6 +299,8 @@ except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
-try: q.wait(90)
-except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
+t = time.time()
+try: q.wait(180); rec('Windows shut down in', '%d s' % (time.time() - t))
+except subprocess.TimeoutExpired:
+    rec('SHUTDOWN', 'NOT FINISHED after 180 s'); code = 1; screen('shutdown'); mon('nmi'); time.sleep(150); screen('shutdown-nmi'); mon('quit'); time.sleep(3); q.kill()
 json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)

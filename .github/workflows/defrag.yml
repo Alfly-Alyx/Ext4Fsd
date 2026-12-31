@@ -61,7 +61,7 @@ jobs:
         working-directory: defrag
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "dump-${{ matrix.n }}", path: defrag/dump, retention-days: 1, if-no-files-found: ignore }
+        with: { name: "dump-${{ matrix.n }}", path: "defrag/dump\ndefrag/out/screen-*.png", retention-days: 1, if-no-files-found: ignore }
   kd:
     needs: vm
     if: always()
