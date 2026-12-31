@@ -111,6 +111,8 @@ if ($mode -in 'gui3', 'gui4', 'gui5', 'gui6', 'gui7') { [void][N.W]::ShowWindow(
   function Count($n, $rm, $times, $t) { $c = 0; Gone; for ($j = 1; $j -le $times; $j++) { Attach $n $rm; $x = Wait-Toast 45; $a = Age; $o = Others; $v = Letter; if ($x -match 'problem with this drive|Scan' -and $x -match $label[$n]) { $c++ }; Note "plug $n $rm $t $j : after $a s '$x', windows '$o', $v, event 55 $(Events)"
       if ($j -eq 1) { Shot "$n-$rm-$t" }; Unplug $n; Gone }; Note "COUNT $t $n removable=$rm : $c of $times" }
   if ($mode -in 'gui4', 'gui5', 'gui6', 'gui7') {
+    # a letter is there 6 to 7 s after the disk was plugged in, on a slow machine later
+    function Wait-Letter { for ($k = 0; $k -lt 60; $k++) { $v = Letter; if ($l) { return "$v after $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s" }; Start-Sleep -Milliseconds 500 }; 'no letter' }
     Add-Type -Name F -Namespace N -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint c, uint f, IntPtr t); [DllImport("kernel32", SetLastError=true)] public static extern bool DeviceIoControl(IntPtr h, uint c, byte[] i, int il, byte[] o, int ol, out int n, IntPtr p); [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);'
     function Send($c) { $h = [N.F]::CreateFileW("\\.\${l}:", 0x1000A0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero); $n = 0; $r = [N.F]::DeviceIoControl($h, $c, $null, 0, $null, 0, [ref]$n, [IntPtr]::Zero); if (!$r) { Note ("FAIL send {0:X} {1}" -f $c, [Runtime.InteropServices.Marshal]::GetLastWin32Error()) }; [void][N.F]::CloseHandle($h) }
     # waits for the window or the notification, returns what came first and when
@@ -121,7 +123,6 @@ if ($mode -in 'gui3', 'gui4', 'gui5', 'gui6', 'gui7') { [void][N.W]::ShowWindow(
     [void][N.T]::Duration(5); $sm = 'C:\t\second.txt'
     if ($mode -eq 'gui7') { # is the folder closed by the removal or by the arrival ? how long does a letter stay after the disk was unplugged ?
       function Folders { @($sh.Windows() | % LocationURL) -join ', ' }
-      function Wait-Letter { for ($i = 0; $i -lt 60; $i++) { $v = Letter; if ($l) { return "$v after $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s" }; Start-Sleep -Milliseconds 500 }; 'no letter' }
       Attach GUIBAD on on; $v = Wait-Letter; Start-Sleep 8; Gone
       foreach ($c in 'arrival', 'removal', 'both', 'arrival', 'removal', 'both', 'arrival', 'arrival') { Start-Process explorer.exe "${l}:\"; Start-Sleep 5; $b1 = Folders; if ($c -ne 'arrival') { Send 0x92408 }; if ($c -ne 'removal') { Send 0x92404 }; $x = Alert 12
         Note "COUNT ${c}: $x, folder before '$b1', after '$(Folders)'"; Close-Alert; $sh.Windows() | % { try { $_.Quit() } catch { } } }; Unplug GUIBAD; Gone
@@ -143,12 +144,12 @@ if ($mode -in 'gui3', 'gui4', 'gui5', 'gui6', 'gui7') { [void][N.W]::ShowWindow(
       $t0 = Get-Date; $l = (Get-Content $sm).Trim(); Note "=== logon with the damaged disk plugged in: $(Alert 90), $(Dirty $l), others '$(Others)'"; Shot logon; Close-Alert
       foreach ($i in 1..3) { Signal 1000; Note "after logon, signal ${i}: $(Alert 15)"; Close-Alert }; Remove-Item $sm
       if ($mode -eq 'gui5') { Unplug GUI2; Mon 'device_del uFATBAD'; Start-Sleep 4; Gone
-      foreach ($i in 0..11) { Attach INO on on; Start-Sleep 8; $v = Letter; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Start-Sleep -Milliseconds ($i * 450); Note 'MON device_del uINO'; Start-Sleep 9; Note "COUNT unplugged ${i}: was $v, volumes left $(@(Get-Volume | ? DriveLetter).Count)"; Gone }
-      Attach INO on; Start-Sleep 10; $v = Letter; Gone; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "INO saved: $(Alert 40)"; Close-Alert; Unplug INO; Gone; foreach ($i in 1..3) { Attach INO on; $x = Alert 30; Note "COUNT INO plugged again ${i}: $x, $(Letter)"; Close-Alert; Unplug INO; Gone }
+      foreach ($i in 0..11) { Attach INO on on; $v = Wait-Letter; if (!$l) { Note "FAIL INO $i no letter"; $bad++; Mon 'device_del uINO'; Start-Sleep 9; continue }; Start-Sleep 2; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Start-Sleep -Milliseconds ($i * 450); Note 'MON device_del uINO'; Start-Sleep 9; Note "COUNT unplugged ${i}: was $v, volumes left $(@(Get-Volume | ? DriveLetter).Count)"; Gone }
+      Attach INO on; $v = Wait-Letter; Start-Sleep 4; Gone; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; Note "INO saved: $(Alert 40)"; Close-Alert; Unplug INO; Gone; foreach ($i in 1..3) { Attach INO on; $x = Alert 30; Note "COUNT INO plugged again ${i}: $x, $(Letter)"; Close-Alert; Unplug INO; Gone }
       }; Note "failed: $bad"; Note ' FIN'; exit }
     if ($mode -eq 'gui5') { function Folders { @($sh.Windows() | % LocationURL) -join ', ' }
       # damage found in use, then the same but the disk is unplugged before or while the signal is sent
-      foreach ($i in 1..4) { Attach INO on on; Start-Sleep 10; $v = Letter; Gone; if ($i -ge 3) { Start-Process explorer.exe "${l}:\"; Start-Sleep 5 }; $b1 = Folders; $t0 = Get-Date; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; $x = Alert 40
+      foreach ($i in 1..4) { Attach INO on on; $v = Wait-Letter; Start-Sleep 4; Gone; if ($i -ge 3) { Start-Process explorer.exe "${l}:\"; Start-Sleep 5 }; $b1 = Folders; $t0 = Get-Date; try { [void][IO.File]::ReadAllBytes("${l}:\f7") } catch { }; $x = Alert 40
         Note "COUNT in use ${i}: $x, was $v, is $(Dirty $l), event 55 $(Events), folder before '$b1', after '$(Folders)'"; if ($i -in 1, 3) { Shot "INO-use$i" }; Close-Alert; $sh.Windows() | % { try { $_.Quit() } catch { } }; Unplug INO; Gone }
       sc.exe config Ext2Fsd start= auto | Out-Null; Attach FATBAD on; Start-Sleep 8; Gone; Attach GUI2 on; Start-Sleep 12; [void](Letter); Close-Alert; Set-Content $sm $l; Note 'restart'; Restart-Computer -Force; Start-Sleep 300; exit }
     # 1. the signal sent by hand. The first volume also turns the automatic signal off

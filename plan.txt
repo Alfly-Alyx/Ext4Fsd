@@ -17,3 +17,11 @@ x1 luks10 rluks next
 x2 resize11 resize study
 x2 crypt rcrypt next
 x2 luks11 rluks next
+d1 n120-damaged damaged n120
+d1 n120-raid raid n120
+d1 n120-use damaged n120 gui5
+d1 n120-logon damaged n120 gui6
+d2 n120-damaged damaged n120
+d2 n120-raid raid n120
+d2 n120-use damaged n120 gui5
+d2 n120-logon damaged n120 gui6
