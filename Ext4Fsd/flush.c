@@ -10,6 +10,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "ext2fs.h"
+#include <ntiologc.h>
 
 /* GLOBALS ***************************************************************/
 
@@ -31,6 +32,86 @@ Ext2FlushCompletionRoutine (
         Irp->IoStatus.Status = STATUS_SUCCESS;
 
     return STATUS_SUCCESS;
+}
+
+/*
+ * Tell the user and the system log that cached data could not be written, as
+ * the cache manager and NTFS do ("Delayed Write Failed"). It is needed when the
+ * driver flushes the cache itself and there is no caller to return the error
+ * to. Without Fcb, metadata was lost: this is reported once for each mount.
+ */
+VOID
+Ext2ReportLostWrite (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN NTSTATUS             Status
+)
+{
+    ULONGLONG                   Buffer[32];
+    POBJECT_NAME_INFORMATION    Device = (POBJECT_NAME_INFORMATION)Buffer;
+    PIO_ERROR_LOG_PACKET        Entry;
+    UNICODE_STRING              Name;
+    ULONG                       Length;
+
+    /* the locked range is still in the cache and will be written later */
+    if (Status == STATUS_FILE_LOCK_CONFLICT) {
+        return;
+    }
+
+    if (Fcb == NULL) {
+        if (IsFlagOn(Vcb->Flags, VCB_METADATA_LOST)) {
+            return;
+        }
+        SetLongFlag(Vcb->Flags, VCB_METADATA_LOST);
+    }
+
+    DEBUG(DL_ERR, ( "Ext2ReportLostWrite: %xh %wZ\n", Status,
+                    Fcb ? &Fcb->Mcb->FullName : NULL));
+
+    if (!NT_SUCCESS(ObQueryNameString(Vcb->Vpb->RealDevice, Device,
+                                      sizeof(Buffer), &Length))) {
+        return;
+    }
+
+    /* \Device\HarddiskVolume5\folder\file */
+    Length = Device->Name.Length + (Fcb ? Fcb->Mcb->FullName.Length : 0);
+    if (Length > MAXUSHORT - sizeof(WCHAR)) {
+        return;
+    }
+
+    Name.Length = 0;
+    Name.MaximumLength = (USHORT)(Length + sizeof(WCHAR));
+    Name.Buffer = Ext2AllocatePool(PagedPool, Name.MaximumLength, EXT2_FNAME_MAGIC);
+    if (Name.Buffer == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(Name.Buffer, Name.MaximumLength);
+    RtlAppendUnicodeStringToString(&Name, &Device->Name);
+    if (Fcb) {
+        RtlAppendUnicodeStringToString(&Name, &Fcb->Mcb->FullName);
+    }
+
+    IoRaiseInformationalHardError(STATUS_LOST_WRITEBEHIND_DATA, &Name, NULL);
+
+    /* the size of an entry is limited: cut long names */
+    Length = min((ULONG)Name.Length, ERROR_LOG_MAXIMUM_SIZE -
+                 sizeof(IO_ERROR_LOG_PACKET) - sizeof(WCHAR)) &
+             ~((ULONG)sizeof(WCHAR) - 1);
+    Entry = IoAllocateErrorLogEntry(Vcb->DeviceObject->DriverObject,
+                (UCHAR)(sizeof(IO_ERROR_LOG_PACKET) + Length + sizeof(WCHAR)));
+    if (Entry) {
+        RtlZeroMemory(Entry, sizeof(IO_ERROR_LOG_PACKET) + Length + sizeof(WCHAR));
+        Entry->ErrorCode = IO_LOST_DELAYED_WRITE;
+        Entry->FinalStatus = Status;
+        Entry->NumberOfStrings = 1;
+        Entry->StringOffset = sizeof(IO_ERROR_LOG_PACKET);
+        RtlCopyMemory((PUCHAR)Entry + sizeof(IO_ERROR_LOG_PACKET),
+                      Name.Buffer, Length);
+        IoWriteErrorLogEntry(Entry);
+    }
+
+    Ext2FreePool(Name.Buffer, EXT2_FNAME_MAGIC);
 }
 
 NTSTATUS

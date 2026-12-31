@@ -905,6 +905,7 @@ typedef struct _EXT2_VCB {
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
 #define VCB_RAID_MIRROR         0x00010000  /* one disk of a Linux RAID1 */
+#define VCB_METADATA_LOST       0x00020000  /* a lost write was reported */
 #define VCB_MARKED_IN_USE       0x00040000  /* EXT4_VALID_FS was cleared */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
@@ -2481,6 +2482,13 @@ Ext2DeleteFile(
 //
 // Flush.c
 //
+
+VOID
+Ext2ReportLostWrite (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN NTSTATUS             Status
+);
 
 NTSTATUS
 Ext2FlushFiles(
