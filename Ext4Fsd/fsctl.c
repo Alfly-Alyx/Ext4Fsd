@@ -2090,6 +2090,8 @@ extern PCHAR PsGetProcessImageFileName(PEPROCESS Process);
 VOID
 Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data)
 {
+    static KSPIN_LOCK Lock;
+    KIRQL           Irql;
     CHAR            Line[200];
     LARGE_INTEGER   Now;
     TIME_FIELDS     Time;
@@ -2105,9 +2107,11 @@ Ext2StudyPrint(PCHAR What, ULONG Code, ULONG Length, PLONGLONG Data)
               PsGetProcessImageFileName(PsGetCurrentProcess()),
               What, Code, Length, Data ? Data[0] : 0, Data ? Data[1] : 0);
     Line[sizeof(Line) - 1] = 0;
+    KeAcquireSpinLock(&Lock, &Irql);    /* one line at a time */
     for (i = 0; Line[i]; i++) {
         WRITE_PORT_UCHAR((PUCHAR)0xE9, (UCHAR)Line[i]);
     }
+    KeReleaseSpinLock(&Lock, Irql);
 }
 
 ULONG
