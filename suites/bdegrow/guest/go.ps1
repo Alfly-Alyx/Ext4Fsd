@@ -48,6 +48,8 @@ function Rw-Read($o) { [Rw]::Read((Phys), $o, 4096) }
 function Small { $o = $null; $r = [Vol]::Ctl($dev, 0x564058, (New-Object byte[] 0), 8, [ref]$o); if ($r -eq 'ok') { "$([math]::Round([BitConverter]::ToInt64($o, 0)/$MB, 2)) MB" } else { $r } }
 function Send($n, $c, $x) { $o = $null; Note "$n : $([Vol]::Ctl($dev, $c, $x, 0, [ref]$o))"; Start-Sleep 3 }
 function Clear-Pages($n) { Write-VolumeCache X -EA 0; Start-Sleep 1; Note "DISK $n : $([Rw]::Count((Phys), (Part).Offset, [math]::Floor((Part).Size/$MB)))" }
+# the added space must have what was written, read through the volume after it was locked
+function Read-Back($n, $o, $mb) { $c = [Rw]::Count($dev, $o, $mb); check "$n added space read back" ($c -like "$($mb*256) pages*") True; Note "$n through the volume: $c" }
 function Relock($n) { Write-VolumeCache X -EA 0; try { Lock-BitLocker X: -ForceDismount -EA Stop | Out-Null } catch { Note "$n lock: $_" }; Start-Sleep 2; Note "$n locked: $((Get-BitLockerVolume X:).LockStatus)"; try { Unlock-BitLocker X: -Password $pw -EA Stop | Out-Null } catch { Note "$n unlock: $_" }; Start-Sleep 2; State "$n, unlocked again"; check "$n files" (Files) 'all good' }
 function Fill($n, $mb) { $b = [Rw]::Pattern(); $f = [IO.File]::Create("X:\$n"); try { foreach ($i in 1..$mb) { $f.Write($b, 0, $b.Length) } } catch { Note "$n : $_" }; $f.Dispose() }
 function Dp($n, $c) { "select disk $($k.Number)", 'select partition 1', $c | Set-Content C:\t\dp.txt; Note "DISKPART $n : $((diskpart /s C:\t\dp.txt | ? { $_.Trim() } | select -Skip 5) -join ' | ')"; Start-Sleep 3 }
@@ -63,25 +65,27 @@ function Start-Volume($n, $ext, $only) { $old = Vols; On $n; $id = Vols | ? { $_
   [IO.File]::WriteAllText('X:\all.md5', ((Get-ChildItem X:\d | % { "$((Get-FileHash -Algorithm MD5 $_.FullName).Hash.ToLower())  ./d/$($_.Name)" }) -join "`n") + "`n"); Write-VolumeCache X -EA 0; State "$n start"; Req "$n start" }
 $l8 = { param($x) [BitConverter]::GetBytes([long]$x) }
 Note '######## 1. NTFS, changed by diskpart'
-Start-Volume N1 $false $true; Dp 'N1 extend' 'extend size=200'; Req 'N1 extend'; State 'N1 bigger'; Start-Sleep 20; State 'N1 bigger, 20 s later'; Fill full 400; Clear-Pages 'N1 full'; Remove-Item X:\full; Relock 'N1 bigger'; Req 'N1 lock'
+Start-Volume N1 $false $true; Dp 'N1 extend' 'extend size=200'; Req 'N1 extend'; State 'N1 bigger'; Start-Sleep 20; State 'N1 bigger, 20 s later'; Fill full 400; Clear-Pages 'N1 full'; $h = (Get-FileHash -Algorithm MD5 X:\full).Hash; Relock 'N1 bigger, full'; check 'N1 big file' (Get-FileHash -Algorithm MD5 X:\full).Hash $h; Remove-Item X:\full; Relock 'N1 bigger'; Req 'N1 lock'
 Dp 'N1 shrink' 'shrink desired=150 minimum=100'; Req 'N1 shrink'; State 'N1 smaller'; Relock 'N1 smaller'; Off
 Note '######## 2. NTFS, the partition first and then the file system'
 Start-Volume N2 $false $true; Note "N2 partition: $([Vol]::Grow($dev, 1, 200*$MB))"; Start-Sleep 3; Req 'N2 partition'; State 'N2 partition bigger'; Start-Sleep 20; State 'N2 partition bigger, 20 s later'
 Note "N2 file system: $([Vol]::Extend($dev, [math]::Floor([Vol]::Len($dev)/512)))"; Start-Sleep 3; Req 'N2 file system'; State 'N2 file system bigger'; Fill full 400; Clear-Pages 'N2 full'; Remove-Item X:\full; Relock 'N2 bigger'; Off
-function Ext($n, $only, $mode, $locked) {
+# $early: write in the added space at once, before BitLocker has said anything about it
+function Ext($n, $only, $mode, $locked, $early) {
   # what the driver of the study answers, see Ext2StudyMode
   New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd\Parameters ResizeStudy -Value $mode -PropertyType DWord -Force | Out-Null; Note "$n answers $mode"
   $chg = { param($x) if ($locked) { [Rw]::Grow($dev, $x) } else { [Vol]::Grow($dev, 1, $x) } }
   Start-Volume $n $true $only; Note "$n partition: $(& $chg (200*$MB))"; Start-Sleep 3; Req "$n partition"; State "$n partition bigger"; Start-Sleep 20; State "$n partition bigger, 20 s later"; Bde '-status X:'
-  Note "$n pattern in the new space: $([Rw]::Write($dev, 310*$MB, 100))"; Clear-Pages "$n new space, first write"
+  if ($early) { Note "$n pattern in the new space: $([Rw]::Write($dev, 310*$MB, 80))"; Clear-Pages "$n new space, first write" }
   Send "$n IOCTL_VOLUME_UPDATE_PROPERTIES" 0x560054 (New-Object byte[] 0); Req "$n update"; State "$n after update"; Bde '-resume X:'; Start-Sleep 20; State "$n after resume"; Req "$n resume"; Resume-BitLocker X: -EA 0 | Out-Null; Bde '-protectors -enable X:'
   foreach ($t in 1..60) { Start-Sleep 2; if ((Get-BitLockerVolume X:).VolumeStatus -notin 'EncryptionInProgress') { break } }; State "$n after encryption"; Clear-Pages "$n before a new write"
-  Note "$n pattern in the new space: $([Rw]::Write($dev, 310*$MB, 100))"; Clear-Pages "$n new space, second write"; Relock "$n bigger"; Clear-Pages "$n after unlocking"
+  if ($early) { Read-Back "$n, before the second write" (310*$MB) 80; Relock "$n early"; Read-Back "$n early" (310*$MB) 80 }
+  Note "$n pattern in the new space: $([Rw]::Write($dev, 300*$MB, 199))"; Clear-Pages "$n new space, second write"; Relock "$n bigger"; Read-Back "$n bigger" (300*$MB) 199; Clear-Pages "$n after unlocking"
   Send "$n IOCTL_VOLUME_PREPARE_FOR_SHRINK 350 MB" 0x56C05C (& $l8 (350*$MB)); Req "$n prepare"; State "$n prepared"; Start-Sleep 10; State "$n prepared, 10 s later"
   Note "$n partition smaller: $(& $chg (-150*$MB))"; Start-Sleep 3; Req "$n smaller"; State "$n smaller"; Relock "$n smaller"; Bde '-status X:'; Off }
 # 128: the new space is in the bitmap, 512: the clusters of the volume, 1024: FSCTL_MARK_HANDLE
-Note '######## 3. ext4, only the used space encrypted, all answers'; Ext E1 $true 1664 $true
-Note '######## 4. ext4, everything encrypted, all answers'; Ext E2 $false 1664 $true
-Note '######## 5. ext4, only the clusters of the volume, the new space is not in the bitmap'; Ext E3 $true 512 $true
-Note '######## 6. ext4 with the present answers, the partition is changed while the volume is mounted'; Ext E4 $true 0 $false
+Note '######## 3. ext4, only the used space encrypted, all answers, written at once'; Ext E1 $true 1664 $true $true
+Note '######## 4. the same, not written before BitLocker has finished'; Ext E2 $true 1664 $true $false
+Note '######## 5. ext4, everything encrypted, all answers, not written before'; Ext E3 $false 1664 $true $false
+Note '######## 6. ext4 with the present answers, the partition is changed while the volume is mounted'; Ext E4 $true 0 $false $false
 Note "failed: $bad"; Note ' FIN'
