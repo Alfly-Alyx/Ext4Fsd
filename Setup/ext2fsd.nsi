@@ -30,7 +30,8 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define X64_ONLY
 !endif
 !include "LogicLib.nsh"
-!include "WinMessages.nsh"
+!include "nsDialogs.nsh"
+!include "Sections.nsh"
 !include "x64.nsh"
 
 ; the install and uninstall programs use the display language of Windows, or the
@@ -124,29 +125,9 @@ FunctionEnd
 !macroend
 !insertmacro IS_URAW_OURS ""
 !insertmacro IS_URAW_OURS "un."
-; moves a control of the page. The position and size are in dialog units, so that
-; they fit to the font and the resolution.
-!macro MOVE_CONTROL ID X Y WIDTH HEIGHT
-System::Call '*(i ${X}, i ${Y}, i ${WIDTH}, i ${HEIGHT}) p .r2'
-System::Call 'user32::MapDialogRect(p r0, p r2)'
-System::Call '*$2(i .r3, i .r4, i .r5, i .r6)'
-System::Free $2
-GetDlgItem $1 $0 ${ID}
-System::Call 'user32::MoveWindow(p r1, i r3, i r4, i r5, i r6, i 1)'
-!macroend
-
-; the page has no place for a description. The list only has two lines, so make it
-; lower but wider, and use the text that was beside it for the description.
-Function ShowComponents
-    FindWindow $0 "#32770" "" $HWNDPARENT
-    !insertmacro MOVE_CONTROL 1032 0 27 266 24
-    !insertmacro MOVE_CONTROL 1022 0 56 266 48
-    SendMessage $1 ${WM_SETTEXT} 0 "STR:$(VOLFORMAT_DESCRIPTION)"
-    ShowWindow $1 ${SW_SHOW}
-FunctionEnd
-
 ; let the user choose if VolFormat should be installed, and explain what it does.
-Page components "" ShowComponents
+; The page for components of NSIS has no place for texts and links.
+Page custom ShowOptions LeaveOptions
 Page instfiles
 UninstPage instfiles
 
@@ -379,7 +360,7 @@ SectionEnd
 
 ; a separate program that formats drives with any installed filesystem. The
 ; driver works without it, so a failed download is not an error.
-Section "$(SECTION_VOLFORMAT)"
+Section "$(SECTION_VOLFORMAT)" SEC_VOLFORMAT
 IfFileExists $WINDIR\SysWOW64\*.* 0 view32
     SetRegView 64
 view32:
@@ -420,6 +401,72 @@ WriteRegStr HKLM "Software\VolFormat\FileSystems\ext2" "BlockSizes" "1024 2048 4
 WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext2" "LabelMax" 16
 done:
 SectionEnd
+
+Var VolFormatBox
+Var IconHandle
+
+; the page is not shown with /S, then everything is installed.
+Function ShowOptions
+    nsDialogs::Create 1018
+    Pop $0
+    StrCmp $0 "error" 0 +2
+    Abort
+
+    ${NSD_CreateIcon} 0 0 20u 20u ""
+    Pop $0
+    ${NSD_SetIconFromInstaller} $0 $IconHandle
+    ${NSD_CreateLabel} 25u 4u 240u 16u "$(OPTIONS_TEXT)"
+    Pop $0
+    CreateFont $1 "$(^Font)" "$(^FontSize)" 400 /UNDERLINE
+
+    ; the driver is always installed.
+    ${NSD_CreateCheckbox} 0 22u 100% 11u "$(SECTION_DRIVER)"
+    Pop $0
+    ${NSD_Check} $0
+    EnableWindow $0 0
+    ${NSD_CreateLink} 12u 34u 250u 10u "$(DRIVER_DOCUMENTATION)"
+    Pop $0
+    SendMessage $0 ${WM_SETFONT} $1 0
+    SetCtlColors $0 0x0066CC transparent
+    ${NSD_OnClick} $0 OpenDriverDocumentation
+
+    ${NSD_CreateCheckbox} 0 48u 100% 11u "$(SECTION_VOLFORMAT)"
+    Pop $VolFormatBox
+    ${If} ${SectionIsSelected} ${SEC_VOLFORMAT}
+        ${NSD_Check} $VolFormatBox
+    ${EndIf}
+    ${NSD_CreateLabel} 12u 60u 252u 49u "$(VOLFORMAT_DESCRIPTION)"
+    Pop $0
+    ${NSD_CreateLink} 12u 110u 250u 10u "$(VOLFORMAT_DOCUMENTATION)"
+    Pop $0
+    SendMessage $0 ${WM_SETFONT} $1 0
+    SetCtlColors $0 0x0066CC transparent
+    ${NSD_OnClick} $0 OpenVolFormatDocumentation
+
+    GetDlgItem $0 $HWNDPARENT 1
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
+    nsDialogs::Show
+    ${NSD_FreeIcon} $IconHandle
+FunctionEnd
+
+Function LeaveOptions
+    ${NSD_GetState} $VolFormatBox $0
+    ${If} $0 == ${BST_CHECKED}
+        !insertmacro SelectSection ${SEC_VOLFORMAT}
+    ${Else}
+        !insertmacro UnselectSection ${SEC_VOLFORMAT}
+    ${EndIf}
+FunctionEnd
+
+Function OpenDriverDocumentation
+    Pop $0
+    ExecShell "open" "$(DRIVER_URL)"
+FunctionEnd
+
+Function OpenVolFormatDocumentation
+    Pop $0
+    ExecShell "open" "$(VOLFORMAT_URL_DOCUMENTATION)"
+FunctionEnd
 
 Function un.onInit
     SetShellVarContext all
