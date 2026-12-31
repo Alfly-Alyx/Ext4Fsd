@@ -175,7 +175,7 @@ int ext4_fs_set_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 		      const char *name, size_t name_len, const void *data,
 		      size_t data_size, BOOL replace);
 
-int ext4_fs_set_xattr_ordered(struct ext4_xattr_ref *ref, __u8 name_index,
+int ext4_fs_replace_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 	const char *name, size_t name_len, const void *data,
 	size_t data_size);
 
