@@ -62,6 +62,7 @@ struct _EXT2_LUKS_DEVICE {
     BOOLEAN             Writable;
     BOOLEAN             Discard;        /* its header allows TRIM */
     LIST_ENTRY          Volumes;        /* EXT2_LV_DEVICE, or empty: it contains ext */
+    LONG                Resets;         /* times that the disk asked to verify them */
     PFILE_OBJECT        File;           /* of the volume, to know when it is removed */
     PVOID               Notification;
     ULONG               Volume;         /* N of \Device\HarddiskVolumeN */
@@ -91,6 +92,7 @@ typedef struct _EXT2_LV_DEVICE {
     ULONG               Number;         /* N of \Device\Ext2LuksVolumeN */
     HANDLE              Handle;         /* while it is being removed */
     BOOLEAN             Writable;
+    LONG                Resets;         /* of Luks, that this volume knows */
     EX_RUNDOWN_REF      Use;            /* requests in progress */
     CHAR                Id[32];
     ULONGLONG           Size;
@@ -870,6 +872,36 @@ Ext2LvSegment(PEXT2_LV_DEVICE Volume, ULONGLONG Offset, PULONGLONG Start)
     return NULL;
 }
 
+/* The disk was reset, or has another media. It only knows the encrypted volume, where no
+   file system would ever verify anything: each logical volume is verified instead, and
+   refuses its requests until then as the disk would. It can be called by a completion
+   routine */
+static VOID
+Ext2LvSetVerify(PEXT2_LV_DEVICE Volume, PIRP Irp)
+{
+    InterlockedIncrement(&Volume->Luks->Resets);
+    ClearFlag(Volume->Luks->RealDevice->Flags, DO_VERIFY_VOLUME);
+    SetFlag(Volume->Device->Flags, DO_VERIFY_VOLUME);
+    IoSetHardErrorOrVerifyDevice(Irp, Volume->Device);
+}
+
+/* must the volume be verified before this request? */
+static BOOLEAN
+Ext2LvMustVerify(PEXT2_LV_DEVICE Volume, PIRP Irp)
+{
+    LONG Resets = Volume->Luks->Resets;
+
+    if (Volume->Resets != Resets) {
+        Volume->Resets = Resets;
+        SetFlag(Volume->Device->Flags, DO_VERIFY_VOLUME);
+    }
+    if (!IsFlagOn(Volume->Device->Flags, DO_VERIFY_VOLUME) ||
+        IsFlagOn(IoGetCurrentIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME))
+        return FALSE;
+    IoSetHardErrorOrVerifyDevice(Irp, Volume->Device);
+    return TRUE;
+}
+
 static WORKER_THREAD_ROUTINE Ext2LvTransferParts;
 
 static VOID
@@ -905,7 +937,8 @@ Ext2LvTransferParts(PVOID Context)
             Status = Ext2LuksTransfer(IRP_MJ_WRITE, Volume->Luks->Device, Segment->Offset + Start,
                                       Buffer, Part, IrpSp->Flags);
         } else {
-            Status = Ext2LuksRead(Volume->Luks->Device, Segment->Offset + Start, Buffer, Part);
+            Status = Ext2LuksTransfer(IRP_MJ_READ, Volume->Luks->Device, Segment->Offset + Start,
+                                      Buffer, Part, IrpSp->Flags);
             if (NT_SUCCESS(Status))
                 RtlCopyMemory(Data + Done, Buffer, Part);
         }
@@ -915,6 +948,10 @@ Ext2LvTransferParts(PVOID Context)
     if (Buffer) {
         RtlSecureZeroMemory(Buffer, EXT2_LUKS_CHUNK);
         Ext2FreePool(Buffer, EXT2_LUKS_TAG);
+    }
+    if (Status == STATUS_VERIFY_REQUIRED) {
+        IoSetDeviceToVerify(PsGetCurrentThread(), NULL);
+        Ext2LvSetVerify(Volume, Irp);
     }
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = NT_SUCCESS(Status) ? Size : 0;
@@ -931,6 +968,8 @@ Ext2LvDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
+    if (Irp->IoStatus.Status == STATUS_VERIFY_REQUIRED)
+        Ext2LvSetVerify(Volume, Irp);
     if (Irp->PendingReturned)
         IoMarkIrpPending(Irp);
     ExReleaseRundownProtection(&Volume->Use);
@@ -965,6 +1004,10 @@ Ext2LvDispatchData(PEXT2_LV_DEVICE Volume, PIRP Irp)
         return Ext2LuksComplete(Irp, STATUS_INVALID_PARAMETER);
     if (!ExAcquireRundownProtection(&Volume->Use))
         return Ext2LuksComplete(Irp, STATUS_NO_SUCH_DEVICE);
+    if (Ext2LvMustVerify(Volume, Irp)) {
+        ExReleaseRundownProtection(&Volume->Use);
+        return Ext2LuksComplete(Irp, STATUS_VERIFY_REQUIRED);
+    }
 
     Segment = Ext2LvSegment(Volume, Offset, &Start);
     if (Segment && Length <= Segment->Size - (Offset - Start)) {
@@ -1104,16 +1147,6 @@ Ext2LvDispatchControl(PEXT2_LV_DEVICE Volume, PIRP Irp)
         return Volume->Writable ? Ext2LvForward(Volume, Irp) :
                                   Ext2LuksComplete(Irp, STATUS_MEDIA_WRITE_PROTECTED);
 
-    case IOCTL_DISK_CHECK_VERIFY:
-    case IOCTL_STORAGE_CHECK_VERIFY:
-    case IOCTL_STORAGE_CHECK_VERIFY2: {
-        ULONG Changes = 0;
-
-        if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(Changes))
-            return Ext2LvReturn(Irp, &Changes, sizeof(Changes));
-        return Ext2LuksComplete(Irp, STATUS_SUCCESS);
-    }
-
     case IOCTL_DISK_GET_DRIVE_GEOMETRY:
     case IOCTL_STORAGE_GET_MEDIA_TYPES:
         return Ext2LvReturn(Irp, &Volume->Geometry, sizeof(DISK_GEOMETRY));
@@ -1188,6 +1221,10 @@ Ext2LvDispatchControl(PEXT2_LV_DEVICE Volume, PIRP Irp)
     case IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES:
         return Ext2LvTrim(Volume, Irp);
 
+    case IOCTL_DISK_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY2:
+        /* is there still a media, and how many times it was changed */
     case IOCTL_STORAGE_GET_HOTPLUG_INFO:
     case IOCTL_STORAGE_QUERY_PROPERTY:
         /* the disk: size of its sectors, SSD or not, can be unplugged or not */
@@ -1654,6 +1691,7 @@ Ext2LvCreate(PEXT2_LUKS_DEVICE Luks, PEXT2_LUKS_LV Lv, PEXT2_LUKS_SEGMENT Segmen
     Volume->Luks = Luks;
     Volume->Device = Device;
     Volume->Number = Number;
+    Volume->Resets = Luks->Resets;
     ExInitializeRundownProtection(&Volume->Use);
     RtlCopyMemory(Volume->Id, Lv->Id, sizeof(Volume->Id));
     Volume->Size = Lv->Size;
