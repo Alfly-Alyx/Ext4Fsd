@@ -199,7 +199,7 @@ def busy(serial, l):
     for o, cut, grow, _ in itertools.product((0, 1, 2, 3, 4), (5000, 70001, 4096), (5900, 71000, 200000), (0, 1)):
         if grow > cut: WANT[serial]['other/tail%d.bin' % no] = hashlib.sha256(b'\xaa' * cut + (b'\0' * (max(cut, grow - 5000) - cut) if o == 4 else b'\0' * (grow - cut) if o < 3 else b'\0' * (grow - cut - 10) + b'\x55' + b'\0' * 9)).hexdigest(); no += 1
     # files that disappear while they are moved must not make the driver report a damaged volume
-    n = [start('vanish', l, 60, 9), start('load', l + ':', 60, 2, 0)]; out(EXE + ' %s:' % l); rec('vanish ' + serial, wait(n[0], 300, 'vanish')); rec('load ' + serial, wait(n[1], 300, 'load')); damage(serial, l)
+    n = [start('vanish', l, 90, 9), start('load', l + ':', 90, 2, 0)]; out(EXE + ' %s:' % l); x = wait(n[0], 400, 'vanish'); rec('vanish ' + serial, x); WANT[serial].update(('other/kept%s.bin' % a, b) for a, b in re.findall(r'kept(\d+)=(\w+)', x)); rec('load ' + serial, wait(n[1], 400, 'load')); verify(serial, l); damage(serial, l)
     rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
 def diag(serial, l):
     attach(serial, l); do('tail', l + ':\\other'); do('churn', l + ':\\big\\churn.bin', 45, 1, t=400)

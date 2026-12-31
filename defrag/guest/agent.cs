@@ -73,28 +73,46 @@ public static class Agent {
         var q = File.ReadAllBytes(f); int w = q.Length == end ? 0 : 1; for (int i = 0; i < q.Length; i++) if (q[i] != (opt == 2 && i == grow - 10 ? 0x55 : i < cut ? 0xAA : 0)) w++; if (w > 0) { bad++; res += " [opt " + opt.ToString("X") + " cut " + cut + " grow " + grow + " two " + two + " bad " + w + "]"; }
       } catch (Exception e) { bad++; res += " [opt " + opt.ToString("X") + " cut " + cut + " grow " + grow + " " + e.Message + "]"; } }
     return "files=" + no + " bad=" + bad + res; }
+  [DllImport("kernel32", SetLastError=true)] static extern bool SetFilePointerEx(SafeFileHandle h, long at, out long pos, int how);
+  [DllImport("kernel32", SetLastError=true)] static extern bool WriteFile(SafeFileHandle h, IntPtr b, int n, out int done, IntPtr ov);
+  [DllImport("kernel32", SetLastError=true)] static extern bool ReadFile(SafeFileHandle h, IntPtr b, int n, out int done, IntPtr ov);
+  // reads a file without the cache
+  static string Disk(string f, byte[] want) { int room = (want.Length + 8191) & ~4095, done, w = 0, at = -1; var x = CreateFileW(f, 0x80000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); if (x.IsInvalid) return "open error " + Marshal.GetLastWin32Error();
+    IntPtr q0 = Marshal.AllocHGlobal(room + 4096), q1 = new IntPtr((q0.ToInt64() + 4095) & ~4095L); try { if (!ReadFile(x, q1, room, out done, IntPtr.Zero) && want.Length > 0) return "read error " + Marshal.GetLastWin32Error(); if (done != want.Length) return "length " + done + " instead of " + want.Length; var b = new byte[done]; Marshal.Copy(q1, b, 0, done);
+      for (int i = 0; i < done; i++) if (b[i] != want[i] && w++ == 0) at = i; return w == 0 ? "" : w + " wrong bytes from " + at; } finally { Marshal.FreeHGlobal(q0); x.Dispose(); } }
   // the free place with the most blocks
   static bool Largest(SafeFileHandle v, out long at, out long len) { at = len = 0; var o = new byte[2 << 20]; int n; if (!DeviceIoControl(v, 0x9006F, new byte[8], 8, o, o.Length, out n, IntPtr.Zero)) return false;
     long total = BitConverter.ToInt64(o, 8), run = 0; for (long b = 0; b < total; b++) { if ((o[16 + b / 8] >> (int)(b & 7) & 1) != 0) { run = 0; continue; } if (++run > len) { len = run; at = b - run + 1; } } return len > 0; }
   // a file is deleted, truncated, renamed or replaced while it is moved: this must not look like a damaged volume
   static string Vanish(string l, int sec, int seed) { Privilege(); var r = new Random(seed); var end = DateTime.Now.AddSeconds(sec); var errs = new SortedDictionary<string, int>(); int files = 0, bad = 0, stuck = 0; string where = "";
-    string[] kinds = { "deleted, handle closed during a move", "deleted, handle still open", "truncated", "renamed", "replaced", "deleted between two moves" };
+    string[] kinds = { "deleted, handle closed during a move", "deleted, handle still open", "truncated", "renamed", "replaced", "deleted between two moves", "shortened, then as long as before", "shortened, then written again", "written in the cache", "written without the cache" }; string kept = "";
     using (var v = Vol(l)) while (DateTime.Now < end) { int kind = files++ % kinds.Length; string f = l + ":\\other\\gone.bin", g = l + ":\\other\\gone2.bin"; byte[] want = null;
       Action<string> count = x => { lock (errs) { int c; errs.TryGetValue(kinds[kind] + ": " + x, out c); errs[kinds[kind] + ": " + x] = c + 1; } };
-      try { int size = r.Next(2000000, 9000000); File.WriteAllBytes(f, Data(files, size)); var h = CreateFileW(f, 0x100080, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); if (h.IsInvalid) { count("open error " + Marshal.GetLastWin32Error()); continue; }
+      try { bool keep = kind > 1 && kind != 5 && files <= kinds.Length; int size = keep ? r.Next(900000, 1500000) : r.Next(2000000, 9000000); if (kind == 9) size &= ~4095; File.WriteAllBytes(f, Data(files, size)); var h = CreateFileW(f, 0x100080, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); if (h.IsInvalid) { count("open error " + Marshal.GetLastWin32Error()); continue; }
         long raw = h.DangerousGetHandle().ToInt64(); var first = new ManualResetEvent(false);
         var th = new Thread(() => { try { for (int i = 0; i < 6; i++) { var p = new byte[65536]; int got; long at, len; if (!DeviceIoControl(h, 0x90073, new byte[8], 8, p, p.Length, out got, IntPtr.Zero) && Marshal.GetLastWin32Error() != 234) { count("query error " + Marshal.GetLastWin32Error()); first.Set(); return; }
             int cnt = Math.Min(BitConverter.ToInt32(p, 0), (p.Length - 16) / 16); if (cnt == 0 || !Largest(v, out at, out len)) { count("nothing to move"); first.Set(); return; } len = Math.Min(len, BitConverter.ToInt64(p, 16 * cnt));
             var m = new byte[32]; BitConverter.GetBytes(raw).CopyTo(m, 0); BitConverter.GetBytes(at).CopyTo(m, 16); BitConverter.GetBytes((int)len).CopyTo(m, 24); if (kind != 5 || i > 0) first.Set();
-            bool ok = DeviceIoControl(v, 0x90074, m, 32, null, 0, out got, IntPtr.Zero); int e = Marshal.GetLastWin32Error(); count(ok ? "moved" : "error " + e); first.Set(); } } catch (ObjectDisposedException) { } catch (Exception e) { count(e.GetType().Name); } finally { first.Set(); } }); th.IsBackground = true; th.Start();
+            // every second time in four parts, without looking at the file again: the driver must not trust what it was before
+            int parts = i % 2 == 0 && len > 8 ? 4 : 1; long part = len / parts; for (int k = 0; k < parts; k++) { BitConverter.GetBytes(part * k).CopyTo(m, 8); BitConverter.GetBytes(at + part * k).CopyTo(m, 16); BitConverter.GetBytes((int)part).CopyTo(m, 24);
+              bool ok = DeviceIoControl(v, 0x90074, m, 32, null, 0, out got, IntPtr.Zero); int e = Marshal.GetLastWin32Error(); count(ok ? "moved" : "error " + e); first.Set(); } } } catch (ObjectDisposedException) { } catch (Exception e) { count(e.GetType().Name); } finally { first.Set(); } }); th.IsBackground = true; th.Start();
         first.WaitOne(30000); if (kind != 5) Thread.Sleep(r.Next(40));
         if (kind == 0) { File.Delete(f); h.Dispose(); } if (kind == 1 || kind == 5) File.Delete(f);
         if (kind == 2) { int z = r.Next(3) == 0 ? 0 : r.Next(size); using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) s.SetLength(z); want = Data(files, size); Array.Resize(ref want, z); }
         if (kind == 3) { File.Move(f, g); want = Data(files, size); } if (kind == 4) { want = Data(files + 1000, r.Next(1, 3000000)); using (var s = new FileStream(f, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) s.Write(want, 0, want.Length); }
+        if (kind >= 6) { want = Data(files, size); for (int i = 0; i < 5; i++) { Thread.Sleep(r.Next(15)); int z = r.Next(size), n = Math.Min(size - z, 1 + r.Next(400000)); var b = new byte[size]; r.NextBytes(b);
+            if (kind == 9) { z &= ~4095; n = (Math.Min(size - z, n) + 4095) & ~4095; var x = CreateFileW(f, 0xC0000000, 7, IntPtr.Zero, 3, 0xA0000000, IntPtr.Zero); if (x.IsInvalid) throw new Exception("open error " + Marshal.GetLastWin32Error()); IntPtr q0 = Marshal.AllocHGlobal(n + 4096), q1 = new IntPtr((q0.ToInt64() + 4095) & ~4095L); Marshal.Copy(b, z, q1, n);
+              long pos; int done; bool ok = SetFilePointerEx(x, z, out pos, 0) && WriteFile(x, q1, n, out done, IntPtr.Zero) && done == n; int e = Marshal.GetLastWin32Error(); Marshal.FreeHGlobal(q0); x.Dispose(); if (!ok) throw new Exception("write error " + e); Buffer.BlockCopy(b, z, want, z, n); continue; }
+            using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete)) {
+              if (kind == 8) { s.Position = z; s.Write(b, z, n); Buffer.BlockCopy(b, z, want, z, n); if (i % 2 == 0) s.Flush(true); continue; }
+              s.SetLength(z); if (kind == 6) { s.SetLength(size); Array.Clear(want, z, size - z); } else { s.Position = z; s.Write(b, z, size - z); Buffer.BlockCopy(b, z, want, z, size - z); } } } }
         if (!th.Join(60000)) { stuck++; count("STUCK"); return "stuck after " + kinds[kind]; } h.Dispose(); string q = kind == 3 ? g : f;
-        if (want == null ? File.Exists(q) : !Same(File.ReadAllBytes(q), want)) { bad++; where += " " + kinds[kind] + " file " + files; } if (want != null) File.Delete(q);
+        if (want == null ? File.Exists(q) : !Same(File.ReadAllBytes(q), want)) { bad++; where += " " + kinds[kind] + " file " + files; }
+        // what is on the disk, not in the cache
+        if (want != null) { using (var s = new FileStream(q, FileMode.Open, FileAccess.ReadWrite)) s.Flush(true); string why = Disk(q, want); if (why != "") { bad++; where += " " + kinds[kind] + " file " + files + " on the disk: " + why; } }
+        if (keep) { string to = l + ":\\other\\kept" + kind + ".bin"; File.Move(q, to); using (var h2 = System.Security.Cryptography.SHA256.Create()) kept += " kept" + kind + "=" + BitConverter.ToString(h2.ComputeHash(want)).Replace("-", "").ToLower(); } else if (want != null) File.Delete(q);
       } catch (Exception e) { count("EXCEPTION " + e.Message); } }
-    string t = ""; foreach (var x in errs) t += "; " + x.Key + " x" + x.Value; return "files=" + files + " wrong=" + bad + where + " stuck=" + stuck + t; }
+    string t = ""; foreach (var x in errs) t += "; " + x.Key + " x" + x.Value; return "files=" + files + " wrong=" + bad + where + " stuck=" + stuck + t + " |" + kept; }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
