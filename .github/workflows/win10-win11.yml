@@ -10,13 +10,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: { ref: next/120-damaged-volumes }
+        with: { ref: feature/resize }
       - uses: actions/checkout@v4
         with: { path: ci }
       - run: |
           sudo apt-get update >/dev/null; sudo apt-get install -y gcc-mingw-w64 >/dev/null
           (Ext2Fsck/build.sh x64 && Ext2Fsck/build.sh x86) >l.log 2>&1 || { tail -30 l.log; exit 1; }
-          sh ci/resize2fs/build.sh Ext2Fsck Ext2Fsck/Release/x64/resize2fs.exe   # for the suites resize, rfull and rcrypt
       - uses: actions/upload-artifact@v4
         with: { name: e2fsck, path: Ext2Fsck/Release, retention-days: 1 }
   build:
@@ -30,7 +29,7 @@ jobs:
         with: { name: e2fsck, path: e2fsck }
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
-        env: { ONLY: "names" }   # versions of versions.txt to build, all of them if empty
+        env: { ONLY: "next" }   # versions of versions.txt to build, all of them if empty
         run: ./build.ps1; Copy-Item e2fsck\x64\*.exe pkg
       - uses: actions/cache/save@v4
         with: { path: pkg, key: "pkg-${{ github.run_id }}", enableCrossOsArchive: true }
@@ -38,7 +37,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: n1 }, { os: win11, part: n2 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: win10, part: y1 }, { os: win11, part: y2 } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4

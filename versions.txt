@@ -21,6 +21,7 @@ names   feature/names-and-links             sys
 journal feature/journaling                  sys
 defrag  feature/trim-defrag                 sys defrag
 crypt   feature/encryption                  sys key
+resize  feature/resize                      setup
 # the complete version, and the same with what is still being tested
 all     test/all-prs                        setup key
 next    test/next                           setup key defrag
