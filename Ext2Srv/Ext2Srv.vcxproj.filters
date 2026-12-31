@@ -30,6 +30,9 @@
     <ClCompile Include="..\Ext2Mgr\ResizeEngine.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\Ext2Fmt\extcheck.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="RepairAlert.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

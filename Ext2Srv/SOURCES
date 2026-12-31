@@ -11,4 +11,5 @@ USE_MSVCRT=1
 SOURCES=Ext2Pipe.cpp   Ext2Srv.cpp  \
         Mount.cpp      RepairAlert.cpp  \
         Resize.cpp     ..\Ext2Mgr\ResizeEngine.cpp  \
+        ..\Ext2Fmt\extcheck.c  \
         Ext2Srv.rc
