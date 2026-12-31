@@ -29,7 +29,7 @@ function Zones($n) { [Raw]::Step = if ($n -eq 'K4') { 4096 } else { 512 }; $w = 
   Note "$n areas $((0, 8, 16 | % { [BitConverter]::ToInt64($s, $t + $_) }) -join ' '), start of the volume at $([BitConverter]::ToInt64($f, 56)), $([BitConverter]::ToUInt32($f, 28)) sectors"
   $w.ToString() -split "`r`n" | ? { $_ } | % { Note "$n refuses $_" } }
 $list = if (Test-Path C:\t\control.txt) { @(,@('B1', 'NTFS', 'XtsAes128', 'ext4', '/q')) } else {
-  @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B2', 'NTFS', 'Aes256', 'ext2', ''), @('B3', 'NTFS', 'XtsAes256', 'ext3', '/q'), @('B4', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('B5', 'FAT32', 'Aes128', 'ext3', '/q'), @('K4', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('G1', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('G2', 'FAT32', 'XtsAes128', 'ext2', ''), @('G3', 'exFAT', 'XtsAes128', 'ext3', '/q'), @('T1', 'FAT32', 'XtsAes128', 'ext4', '/q'), @('T2', 'exFAT', 'Aes128', 'ext4', '/q') }
+  @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B3', 'NTFS', 'XtsAes256', 'ext3', '/q'), @('B4', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('B5', 'FAT32', 'Aes128', 'ext3', '/q'), @('K4', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('G1', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('G3', 'exFAT', 'XtsAes128', 'ext3', '/q'), @('T1', 'FAT32', 'XtsAes128', 'ext4', '/q'), @('T2', 'exFAT', 'Aes128', 'ext4', '/q'), @('G2', 'FAT32', 'XtsAes128', 'ext2', ''), @('B2', 'NTFS', 'Aes256', 'ext2', '') }
 if (Test-Path C:\t\defrag.txt) { $list = @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B3', 'NTFS', 'XtsAes256', 'ext4', '/q') }
 if (Test-Path C:\t\control.txt) { $list = @(,@('B1', 'NTFS', 'XtsAes128', 'ext4', '/q')) }
 foreach ($c in $list) { $n = $c[0]; try { On $n

@@ -23,7 +23,7 @@ function Try1($block) { try { & $block | Out-Null; 'done' } catch { $e = $_.Exce
 # can a file be made after the volume was mounted again ?
 function Writable { Start-Sleep 2; $f = "X:\p$(Get-Random)"; $r = Try1 { [IO.File]::WriteAllText($f, 'x') }; if ($r -eq 'done') { 'yes' } else { Note "   refused: $r"; 'no' } }
 function Edit($what) { Write-VolumeCache X -EA 0; $x = [Ext]::new('\\.\X:'); if ($x.Locked) { Note "lock error $($x.Locked)" }; try { & $what $x } finally { $x.Dispose() } }
-foreach ($c in @('P1', 'ext4', ''), @('P2', 'ext2', ''), @('P3', 'ext3', '')) { $n = $c[0]; try { On $n
+foreach ($c in @('P1', 'ext4', ''), @('P3', 'ext3', ''), @('P2', 'ext2', '')) { $n = $c[0]; try { On $n
   Fmt '/fs:NTFS /q /y'
   Enable-BitLocker X: -EncryptionMethod XtsAes128 -PasswordProtector -Password $pw -UsedSpaceOnly -WarningAction SilentlyContinue -EA Stop | Out-Null
   foreach ($t in 1..120) { Start-Sleep 1; $v = Get-BitLockerVolume X:; if ($v.VolumeStatus -ne 'EncryptionInProgress') { break } }; Note "$n $($v.VolumeStatus)"

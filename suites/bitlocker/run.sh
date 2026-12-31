@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh [control] : ext in unlocked BitLocker volumes; control: with a version that doesn't know BitLocker, only one disk
 DEBIAN_FRONTEND=noninteractive apt-get install -y cryptsetup-bin >/dev/null || exit 1
-. $TOP/suites/vm.sh; U=$SYS/uext.dll; X=; [ -f $SYS/Ext2Defrag.exe ] && { X=$SYS/Ext2Defrag.exe; touch guest/defrag.txt; }
+. $TOP/suites/vm.sh; U=$SYS/uext.dll; X=; [ "$1" = defrag ] && { X=$SYS/Ext2Defrag.exe; touch guest/defrag.txt; }
 FILES="$DRV/Ext2Fsd.sys $U $X $PK/test.cer $TOP/suites/driver.ps1"
 disk() { truncate -s $(($3+2))M $W/$1.raw; if [ $2 = gpt ]; then sgdisk -n1:2048:+$3M -t1:0700 $W/$1.raw >/dev/null; else echo "2048,$(($3*2048)),7" | sfdisk -q $W/$1.raw; fi; }
 disk B1 gpt 300; D="B1"
@@ -12,7 +12,7 @@ if [ "$1" = control ]; then touch guest/control.txt; elif [ "$1" = defrag ]; the
   EXTRA="-device usb-ehci,id=ehci -drive if=none,id=dk,format=raw,file=$W/K4.raw,cache=writeback -device nvme,drive=dk,serial=K4,logical_block_size=4096,physical_block_size=4096"
   for s in T1 T2; do EXTRA="$EXTRA -drive if=none,id=d$s,format=raw,file=$W/$s.raw,cache=writeback -device usb-storage,bus=ehci.0,drive=d$s,serial=$s,removable=on"; done
 fi
-vm 70 $D; R=$?; [ "$1" ] || D="$D K4 T1 T2"
+vm 105 $D; R=$?; [ "$1" != fixed ] || D="$D K4 T1 T2"
 for s in $D; do S=512; [ $s = K4 ] && S=4096; z=$(sfdisk -J $W/$s.raw 2>/dev/null | grep -c start); L=$(losetup -fP --show -b $S $W/$s.raw); udevadm settle; sleep 1
   if printf 'Test-1234-abcd' | cryptsetup open --type bitlk --key-file - ${L}p1 bl; then
     e2fsck -fn /dev/mapper/bl >$W/f 2>&1; echo "LINUX $s e2fsck $? $(tail -1 $W/f)"; debugfs -R 'stat <1>' /dev/mapper/bl 2>/dev/null | sed -n '/BLOCKS/,$p' | cut -c1-300
