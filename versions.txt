@@ -1,5 +1,2 @@
 # name  branch  what is built
-all     test/all-prs                        sys
-open    test/quick-removal-open-files       sys
-through test/quick-removal-write-through    sys
-both    test/quick-removal-both             sys
+final   test/microsoft-settings             sys
