@@ -152,7 +152,7 @@ GROUPS = [('sata', FS, '', 512, 1000, 3000, 3), ('usb', FS, '', 512, 1000, 3000,
 PROF = os.environ.get('MODE') == 'profile'
 if PROF: GROUPS = [('usb', ['ntfs', 'ext4', 'ext3', 'ext2'], '', 512, 1000, 3000, 0), ('sata', ['ntfs', 'ext4', 'ext2'], '', 512, 1000, 3000, 0)]
 vols = []; letters = iter('GHIJKLMNOPQRS'); k = 0; ahci = 0
-c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', (open('/mnt/cpu').read().strip() if os.path.exists('/mnt/cpu') else 'host') + ',pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'qemu-xhci,id=xhci,p2=8,p3=8', '-global', 'scsi-hd.dpofua=on',
+c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'qemu-xhci,id=xhci,p2=8,p3=8', '-global', 'scsi-hd.dpofua=on',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off' % W, '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime', '-D', W + '/trace']
 for g, fss, opt, *a in GROUPS:
     if g != 'usb': c += ['-device', 'ich9-ahci,id=ahci-%s' % g]
