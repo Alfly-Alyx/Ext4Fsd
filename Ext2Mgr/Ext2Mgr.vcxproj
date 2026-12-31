@@ -372,6 +372,9 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\Ext2Fmt\extcheck.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="DelDeadLetter.cpp" />
     <ClCompile Include="DiskBox.cpp" />
     <ClCompile Include="DlgView.cpp" />

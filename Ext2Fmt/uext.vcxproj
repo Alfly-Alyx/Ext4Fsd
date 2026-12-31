@@ -300,6 +300,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="extcheck.c" />
     <ClCompile Include="mkext.c" />
     <ClCompile Include="uext.c" />
     <ClCompile Include="volume.c" />

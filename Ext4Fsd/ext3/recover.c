@@ -134,7 +134,15 @@ Ext2RecoverJournal(
         goto errorout;
     }
 
+    /* Linux had to stop writing because of an error, keep it in the superblock
+       like Linux does */
+    if (journal->j_superblock->s_errno != 0) {
+        SetFlag(Vcb->SuperBlock->s_state, EXT4_ERROR_FS);
+    }
+
 	if (ext4_has_feature_journal_needs_recovery(sb)) {
+        __u16 errors = Vcb->SuperBlock->s_state & EXT4_ERROR_FS;
+
         /* loading the journal will do a recover */
 		rc = jbd2_journal_load(journal);
 
@@ -147,6 +155,9 @@ Ext2RecoverJournal(
 
         /* reload super_block and group_description */
         Ext2RefreshSuper(IrpContext, Vcb);
+
+        /* the superblock in the journal can be older than the error */
+        SetFlag(Vcb->SuperBlock->s_state, errors);
         Ext2RefreshGroup(IrpContext, Vcb);
 
         /* clear recover flag in sb */

@@ -401,6 +401,7 @@ static int __ext4_ext_check(const char *function, unsigned int line,
 
 corrupted:
 	ext_debug("corrupted! %s\n", error_msg);
+	Ext2ReportDamage((PEXT2_VCB)inode->i_sb->s_priv);
 	return -EIO;
 }
 

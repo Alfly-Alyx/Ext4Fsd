@@ -27,6 +27,7 @@
 #include <string.h>
 #include "volume.h"
 #include "volfmt.h"
+#include "extcheck.h"
 
 /* C++ objects from ulib.dll, only the pointer to the text is used */
 typedef struct _DSTRING {
@@ -163,13 +164,14 @@ static DWORD GetDevicePath(PCWSTR Volume, PWSTR Device, size_t Count)
  * ext superblock, and e2fsck would then use these to "repair" it. So only
  * volumes that have the superblock in the normal place are accepted.
  */
-static DWORD CheckSuperblock(PCWSTR Device, PBOOL Found)
+static DWORD CheckSuperblock(PCWSTR Device, PBOOL Found, const char **Problem)
 {
     HANDLE Handle;
     PUCHAR Buffer;
     DWORD Bytes = 0, rc = ERROR_SUCCESS;
 
     *Found = FALSE;
+    *Problem = NULL;
 
     Buffer = (PUCHAR)VirtualAlloc(NULL, SUPERBLOCK_READ, MEM_COMMIT,
                                   PAGE_READWRITE);
@@ -184,13 +186,14 @@ static DWORD CheckSuperblock(PCWSTR Device, PBOOL Found)
     } else {
         if (!ReadFile(Handle, Buffer, SUPERBLOCK_READ, &Bytes, NULL)) {
             rc = GetLastError();
+        } else if (Bytes == SUPERBLOCK_READ) {
+            *Found = Buffer[SUPERBLOCK_MAGIC] == 0x53 &&
+                     Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF;
+        }
+        if (*Found) {
+            *Problem = ExtRepairProblem(Handle);
         }
         CloseHandle(Handle);
-    }
-    if (rc == ERROR_SUCCESS && Bytes == SUPERBLOCK_READ) {
-        *Found = Buffer[SUPERBLOCK_MAGIC] == 0x53 &&
-                 Buffer[SUPERBLOCK_MAGIC + 1] == 0xEF &&
-                 memcmp(Buffer, "LUKS\xba\xbe", 6) != 0;
     }
     VirtualFree(Buffer, 0, MEM_RELEASE);
 
@@ -251,6 +254,7 @@ BOOL WINAPI ChkdskEx(PDSTRING Volume, PVOID Message, BOOLEAN Fix,
     ULONG Status = CHKDSK_EXIT_COULD_NOT_CHK;
     WCHAR Device[MAX_PATH];
     DWORD ExitCode = 0, rc;
+    const char *Problem = NULL;
     BOOL Found = FALSE;
 
     UNREFERENCED_PARAMETER(Message);
@@ -261,13 +265,17 @@ BOOL WINAPI ChkdskEx(PDSTRING Volume, PVOID Message, BOOLEAN Fix,
         rc = GetDevicePath(Volume->String, Device, MAX_PATH);
     }
     if (rc == ERROR_SUCCESS) {
-        rc = CheckSuperblock(Device, &Found);
+        rc = CheckSuperblock(Device, &Found, &Problem);
         if (rc) {
             Print("The volume could not be read.\r\n");
         } else if (!Found) {
             Print("No ext2, ext3 or ext4 filesystem was found. If there was "
                   "one and its\r\nsuperblock is damaged, use e2fsck.\r\n");
             rc = ERROR_UNRECOGNIZED_VOLUME;
+        } else if (Problem) {
+            Print(Problem);
+            Print("\r\n");
+            rc = ERROR_DISK_CORRUPT;
         }
     }
     if (rc == ERROR_SUCCESS) {
