@@ -68,21 +68,25 @@ def grow(serial, l):
         if f[0] == 'k': do('close', '%s:\\%s' % (l, f), quiet=True)
     rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, files)
 def refused(serial, l):
-    """The disk loses what was not flushed, refuses everything for a while, then works again. What was flushed must stay, also after a power cut."""
+    """The disk loses what was not flushed and refuses everything until a program gets an error (Windows does the requests again
+    for some seconds first), then works again. What was flushed must stay, also after a power cut."""
     attach(serial, l); D = lossy[serial]; rnd = random.Random(serial); files = []; tot = collections.Counter()
     for i in range(10):
-        do('mkdir', '%s:\\r%d' % (l, i)); j = start('load', l + ':', 8, 2, 0); res = {'before': collections.Counter(), 'refused': collections.Counter(), 'after': collections.Counter()}; a = 2 + rnd.random(); b = a + rnd.choice((.05, .3, 1, 2)); t = time.time(); k = 0; off = 0
-        while time.time() - t < 8:
-            now = time.time() - t
-            if off == 0 and now > a: D.refuse(); off = 1
-            if off == 1 and now > b: D.accept(); off = 2
-            when = ('before', 'refused', 'after')[off]; f = 'r%d\\f%d' % (i, k); n = 1000 + 777 * (k % 20); r = do('write', '%s:\\%s' % (l, f), 600 + k, n, 'keep', t=60, quiet=True); res[when][r[:70]] += 1; k += 1
+        do('mkdir', '%s:\\r%d' % (l, i)); j = start('load', l + ':', 12, 2, 0); res = {'before': collections.Counter(), 'refused': collections.Counter(), 'after': collections.Counter()}; k = 0; off = 0; t0 = time.time(); a = 2 + rnd.random(); t1 = seen = end = None; wait_more = 0
+        ps("Get-Date -Format o | Set-Content C:\\t\\since")
+        while end is None or time.time() < end:
+            now = time.time()
+            if off == 0 and now - t0 > a: D.refuse(); off = 1; t1 = now
+            if off == 1 and (seen and now > seen + wait_more or now > t1 + 60): D.accept(); off = 2; end = time.time() + 4; t2 = time.time()
+            when = ('before', 'refused', 'after')[off]; f = 'r%d\\f%d' % (i, k); n = 1000 + 777 * (k % 20); r = do('write', '%s:\\%s' % (l, f), 600 + k, n, 'keep', t=120, quiet=True); res[when][r[:70]] += 1; k += 1
             if r == 'ok': mark(serial, f.replace('\\', '/'), 600 + k - 1, n); files.append((f, 600 + k - 1, n)); do('close', '%s:\\%s' % (l, f), quiet=True)
+            elif off == 1 and not seen: seen = time.time(); wait_more = rnd.random()
             time.sleep(.03)
-        if off == 1: D.accept()
-        x = wait(j, 100, 'load'); y = do('dismount', l, t=120); w = [do('read', '%s:\\%s' % (l, f), s, n, quiet=True) for f, s, n in files[-60:]]; bad = [z for z in w if z != 'same']; tot['wrong'] += len(bad)
-        rec('round %d %s' % (i, serial), 'refused for %.2f s; %s; load: %s; %s; flushed files read back: %d, wrong %d %s' % (b - a, {q: dict(v) for q, v in res.items()}, x[:160], y, len(w), len(bad), bad[:1]))
-    rec('refused ' + serial, 'requests refused: %d writes, %d flushes; writes lost with the cache: %d; flushed files wrong: %d' % (*D.refused, D.lost, tot['wrong'])); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, [(f.replace('\\', '/'), s, n) for f, s, n in files])
+        x = wait(j, 150, 'load'); ev = ps("Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=[datetime](Get-Content C:\\t\\since)} -EA SilentlyContinue | Group ProviderName, Id | % { \"$($_.Count)x $($_.Name)\" }")
+        y = do('dismount', l, t=120); w = [do('read', '%s:\\%s' % (l, f), s, n, quiet=True) for f, s, n in files[-60:]]; bad = [z for z in w if z != 'same']; tot['wrong'] += len(bad); tot['seen'] += bool(seen)
+        z = do('write', '%s:\\r%d\\again' % (l, i), 5, 5000, 'close', quiet=True)
+        rec('round %d %s' % (i, serial), 'refused for %.1f s, first error after %s s; %s; load: %s; events: %s; %s; flushed files read back: %d, wrong %d %s; write after mounting again: %s' % (t2 - t1, seen and round(seen - t1, 1), {q: dict(v) for q, v in res.items()}, x[:160], re.sub(r'\s+', ' ', ev)[:200], y, len(w), len(bad), bad[:1], z))
+    rec('refused ' + serial, 'rounds with an error: %d of 10; requests refused: %d writes, %d flushes; writes lost with the cache: %d; flushed files wrong: %d' % (tot['seen'], *D.refused, D.lost, tot['wrong'])); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, [(f.replace('\\', '/'), s, n) for f, s, n in files])
 def blocks():
     for (s, _), l in zip(sata, 'PQRS'): scenario('attributes ' + s, attributes, s, l)
     for s, l in zip(lossy, 'KL'): scenario('refused ' + s, refused, s, l)
