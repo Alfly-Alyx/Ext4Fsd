@@ -67,13 +67,13 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%Pro
 
 ### 5. The Unlock and Lock entries (optional)
 
-They open and close the encrypted folders of an ext4 volume with their passphrase. This registers `extkey.dll`, which has to stay in this directory:
+They open and close the encrypted folders of an ext4 volume, and the volumes encrypted with LUKS, with their passphrase. This registers `extkey.dll`, which has to stay in this directory:
 
 ```bat
 regsvr32 "%ProgramFiles%\Ext2Fsd\extkey.dll"
 ```
 
-The entries are in the right-click menu of the drives that have encrypted folders. On Windows 11, choose "Show more options" first. The passphrase is not saved anywhere.
+The entries are in the right-click menu of the drives that have encrypted folders. For a LUKS volume, "Unlock with ExtFS" is in the menu of This PC, and in the menu of the drive if the volume has a letter. On Windows 11, choose "Show more options" first. The passphrase is not saved anywhere.
 
 ### 6. VolFormat (optional)
 

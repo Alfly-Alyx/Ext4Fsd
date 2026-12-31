@@ -67,13 +67,13 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%Pro
 
 ### 5. Les entrées Déverrouiller et Verrouiller (facultatif)
 
-Elles ouvrent et referment les dossiers chiffrés d'un volume ext4 avec leur mot de passe. Cette commande inscrit `extkey.dll`, qui doit rester dans ce dossier :
+Elles ouvrent et referment, avec leur mot de passe, les dossiers chiffrés d'un volume ext4 et les volumes chiffrés avec LUKS. Cette commande inscrit `extkey.dll`, qui doit rester dans ce dossier :
 
 ```bat
 regsvr32 "%ProgramFiles%\Ext2Fsd\extkey.dll"
 ```
 
-Les entrées sont dans le clic droit des lecteurs qui ont des dossiers chiffrés. Sous Windows 11, choisissez d'abord « Afficher plus d'options ». Le mot de passe n'est enregistré nulle part.
+Les entrées sont dans le clic droit des lecteurs qui ont des dossiers chiffrés. Pour un volume LUKS, « Déverrouiller avec ExtFS » est dans le clic droit de « Ce PC », et dans celui du lecteur si le volume a une lettre. Sous Windows 11, choisissez d'abord « Afficher plus d'options ». Le mot de passe n'est enregistré nulle part.
 
 ### 6. VolFormat (facultatif)
 

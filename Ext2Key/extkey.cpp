@@ -43,7 +43,7 @@ static const GUID CLSID_ExtKeyComputer =
 #define COMPUTER    L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
 
 /* name of the driver in the menus */
-#define DRIVER_NAME     L"Ext2Fsd"
+#define DRIVER_NAME     L"ExtFS"
 
 #define MAX_POLICIES    64
 #define MAX_VOLUMES     256     /* highest N of \Device\HarddiskVolumeN */
