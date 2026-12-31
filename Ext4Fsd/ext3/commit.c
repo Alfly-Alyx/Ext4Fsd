@@ -29,7 +29,8 @@
  *
  * In the meantime, uncommitted metadata must not reach its final place:
  * when the memory manager writes a page of the volume stream, the modified
- * blocks are kept in memory (the stash) and given back if the page is read.
+ * blocks are kept in memory (the stash) and given back if the page is read. The
+ * same is done with the committed blocks that are only in the log.
  *
  * The lazy writer can be blocked by a modified page that stays pinned, as the
  * group descriptors do. So the cache of the volume is regularly cleaned by
@@ -584,10 +585,10 @@ Ext2JournalSetWritten(IN PEXT2_VCB Vcb)
 
     ExAcquireResourceExclusiveLite(&Journal->StashLock, TRUE);
     Ext2ClearAllExtents(&Vcb->Extents);
+    Ext2ClearAllExtents(&Journal->Pending);
     Ext2JournalDropStash(Vcb);
     ExReleaseResourceLite(&Journal->StashLock);
 
-    Ext2ClearAllExtents(&Journal->Pending);
     Journal->PendingBlocks = 0;
     Journal->PendingSuper = FALSE;
 
@@ -804,8 +805,10 @@ Ext2JournalWriteCommitBlock(
     return Ext2JournalWriteRing(Vcb, Head, 1, Journal->Buffer);
 }
 
-/* The transaction is larger than the journal. Write it without the journal, but
-   tell e2fsck to check everything if this is interrupted. */
+/* The transaction is larger than the journal, or than what the previous ones left
+   of it, which should not happen as they can only take a quarter of it. Write it
+   without the journal, but tell e2fsck to check everything if this is
+   interrupted. */
 static NTSTATUS
 Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
 {
@@ -1429,7 +1432,8 @@ Ext2JournalFindStash(
     return NULL;
 }
 
-/* A page of the volume stream is being written: keep what is not committed */
+/* A page of the volume stream is being written: keep what is not committed, and
+   what is only in the log. The disk still has something else. */
 NTSTATUS
 Ext2JournalStash(
     IN PEXT2_VCB    Vcb,
@@ -1452,7 +1456,12 @@ Ext2JournalStash(
 
         Size = min(Length, Unit);
 
-        if (!Ext2LookupVcbExtent(Vcb, Offset, &Lba, &Mapped) || Lba == -1) {
+        /* neither modified, nor waiting to be written to its final place */
+        if ((!Ext2LookupVcbExtent(Vcb, Offset, &Lba, &Mapped) || Lba == -1) &&
+            (!FsRtlLookupLargeMcbEntry(&Journal->Pending,
+                                       (Offset >> Vcb->IoUnitBits) + 1,
+                                       &Lba, NULL, NULL, NULL, NULL) ||
+             Lba == -1)) {
             continue;
         }
 
