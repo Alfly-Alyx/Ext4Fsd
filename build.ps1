@@ -26,6 +26,7 @@ foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' -and (!$e
   if ('srv' -in $what) { Build Ext2Srv\Ext2Srv x64; Copy-Item (Get-ChildItem Ext2Srv -Recurse -Filter Ext2Srv.exe | select -First 1).FullName $out }
   if ('uext' -in $what) { Build Ext2Fmt\uext x64; Copy-Item (Get-ChildItem Ext2Fmt -Recurse -Filter uext.dll | select -First 1).FullName $out }
   if ('key' -in $what) { Build Ext2Key\extkey x64; Copy-Item Ext2Key\Release\x64\extkey.dll $out }
+  if ('defrag' -in $what -or 'dfg' -in $what) { Build Ext2Defrag\Ext2Defrag x64; Copy-Item Ext2Defrag\Release\x64\Ext2Defrag.exe $out }
   if ('mgr' -in $what) { Build Ext2Mgr\Ext2Mgr x64; Copy-Item Ext2Mgr\Release\x64\Ext2Mgr.exe $out }
   if ('setup' -in $what) {   # all the programs, suites/place.ps1 puts them in place
     foreach ($x in 'Ext2Srv\Ext2Srv', 'Ext2Fmt\uext', 'Ext2Mgr\Ext2Mgr') { if (Test-Path "$x.vcxproj") { Build $x x64 } }
