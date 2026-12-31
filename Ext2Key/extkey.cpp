@@ -35,6 +35,13 @@ static const GUID CLSID_ExtKey =
     { 0x6e1b2c94, 0x0f57, 0x4d0b, { 0x9c, 0x3e, 0x7a, 0x5d, 0x21, 0xc8, 0xb6, 0x4f } };
 #define CLSID_TEXT  L"{6E1B2C94-0F57-4D0B-9C3E-7A5D21C8B64F}"
 
+/* the same for "This PC", that is only in the menu of folders: Windows doesn't let
+   administrators change the class of "This PC" itself */
+static const GUID CLSID_ExtKeyComputer =
+    { 0x6e1b2c95, 0x0f57, 0x4d0b, { 0x9c, 0x3e, 0x7a, 0x5d, 0x21, 0xc8, 0xb6, 0x4f } };
+#define CLSID_TEXT2 L"{6E1B2C95-0F57-4D0B-9C3E-7A5D21C8B64F}"
+#define COMPUTER    L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+
 /* name of the driver in the menus */
 #define DRIVER_NAME     L"Ext2Fsd"
 
@@ -1065,7 +1072,8 @@ static const char *const g_Verb[] = { "extunlock", "extlock", "extluksunlock", "
 class ExtKeyMenu : public IShellExtInit, public IContextMenu
 {
     LONG    m_References;
-    WCHAR   m_Drive;        /* 0 for "This PC" */
+    BOOL    m_Computer;     /* for "This PC", not for drives */
+    WCHAR   m_Drive;
     ITEM    m_Item[MAX_ITEMS];
     UINT    m_Count;
 
@@ -1107,8 +1115,32 @@ class ExtKeyMenu : public IShellExtInit, public IContextMenu
             DestroyMenu(List);
     }
 
+    static BOOL IsComputer(IDataObject *Data)
+    {
+        IShellItemArray    *Items;
+        IShellItem         *Item;
+        WCHAR              *Name;
+        DWORD               Count;
+        BOOL                Found = FALSE;
+
+        if (FAILED(SHCreateShellItemArrayFromDataObject(Data, IID_IShellItemArray, (void **)&Items)))
+            return FALSE;
+        if (SUCCEEDED(Items->GetCount(&Count)) && Count == 1 && SUCCEEDED(Items->GetItemAt(0, &Item))) {
+            if (SUCCEEDED(Item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &Name))) {
+                Found = !lstrcmpiW(Name, COMPUTER);
+                CoTaskMemFree(Name);
+            }
+            Item->Release();
+        }
+        Items->Release();
+        return Found;
+    }
+
 public:
-    ExtKeyMenu() : m_References(1), m_Drive(0), m_Count(0) { InterlockedIncrement(&g_Count); }
+    ExtKeyMenu(BOOL Computer) : m_References(1), m_Computer(Computer), m_Drive(0), m_Count(0)
+    {
+        InterlockedIncrement(&g_Count);
+    }
     virtual ~ExtKeyMenu() { InterlockedDecrement(&g_Count); }
 
     STDMETHODIMP QueryInterface(REFIID Id, void **Object)
@@ -1142,8 +1174,10 @@ public:
         m_Drive = 0;
         if (!Data)
             return E_INVALIDARG;
+        if (m_Computer)
+            return IsComputer(Data) ? S_OK : E_INVALIDARG;
         if (FAILED(Data->GetData(&Format, &Medium)))
-            return S_OK;            /* "This PC" isn't a file */
+            return E_INVALIDARG;
         if (DragQueryFileW((HDROP)Medium.hGlobal, 0xffffffff, NULL, 0) == 1 &&
             DragQueryFileW((HDROP)Medium.hGlobal, 0, Path, ARRAYSIZE(Path)) == 3 &&
             Path[1] == L':' && Path[2] == L'\\')
@@ -1162,7 +1196,7 @@ public:
         if ((Flags & CMF_DEFAULTONLY) || Last < First + 1)
             return S_OK;
 
-        if (!m_Drive) {
+        if (m_Computer) {
             AddComputer(Menu, Index, First, Last);
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_Count);
         }
@@ -1248,7 +1282,10 @@ public:
 
 class ExtKeyFactory : public IClassFactory
 {
+    BOOL    m_Computer;
+
 public:
+    ExtKeyFactory(BOOL Computer) : m_Computer(Computer) { }
     STDMETHODIMP QueryInterface(REFIID Id, void **Object)
     {
         *Object = (Id == IID_IUnknown || Id == IID_IClassFactory) ? this : NULL;
@@ -1264,7 +1301,7 @@ public:
         *Object = NULL;
         if (Outer)
             return CLASS_E_NOAGGREGATION;
-        Menu = new (std::nothrow) ExtKeyMenu;
+        Menu = new (std::nothrow) ExtKeyMenu(m_Computer);
         if (!Menu)
             return E_OUTOFMEMORY;
         Result = Menu->QueryInterface(Id, Object);
@@ -1281,7 +1318,7 @@ public:
     }
 };
 
-static ExtKeyFactory g_Factory;
+static ExtKeyFactory g_Factory(FALSE), g_FactoryComputer(TRUE);
 
 /* exports ********************************************************************/
 
@@ -1289,7 +1326,11 @@ STDAPI
 DllGetClassObject(REFCLSID Class, REFIID Id, void **Object)
 {
     *Object = NULL;
-    return Class == CLSID_ExtKey ? g_Factory.QueryInterface(Id, Object) : CLASS_E_CLASSNOTAVAILABLE;
+    if (Class == CLSID_ExtKey)
+        return g_Factory.QueryInterface(Id, Object);
+    if (Class == CLSID_ExtKeyComputer)
+        return g_FactoryComputer.QueryInterface(Id, Object);
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 STDAPI
@@ -1299,17 +1340,30 @@ DllCanUnloadNow(void)
 }
 
 #define KEY_CLASS       L"Software\\Classes\\CLSID\\" CLSID_TEXT
+#define KEY_CLASS2      L"Software\\Classes\\CLSID\\" CLSID_TEXT2
 #define KEY_MENU        L"Software\\Classes\\Drive\\shellex\\ContextMenuHandlers\\Ext2Fsd"
-
-/* "This PC" */
-#define KEY_COMPUTER    L"Software\\Classes\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\shellex\\" \
-                        L"ContextMenuHandlers\\Ext2Fsd"
+#define KEY_MENU2       L"Software\\Classes\\Folder\\shellex\\ContextMenuHandlers\\Ext2Fsd"
 
 static LSTATUS
 SetText(const WCHAR *Key, const WCHAR *Value, const WCHAR *Data)
 {
     return RegSetKeyValueW(HKEY_LOCAL_MACHINE, Key, Value, REG_SZ, Data,
                            (lstrlenW(Data) + 1) * sizeof(WCHAR));
+}
+
+static LSTATUS
+SetClass(const WCHAR *Key, const WCHAR *Path)
+{
+    WCHAR   Server[MAX_PATH];
+    LSTATUS Error;
+
+    StringCchPrintfW(Server, ARRAYSIZE(Server), L"%s\\InprocServer32", Key);
+    Error = SetText(Key, NULL, L"Ext2Fsd encrypted folders and volumes");
+    if (!Error)
+        Error = SetText(Server, NULL, Path);
+    if (!Error)
+        Error = SetText(Server, L"ThreadingModel", L"Apartment");
+    return Error;
 }
 
 STDAPI
@@ -1321,15 +1375,13 @@ DllRegisterServer(void)
 
     if (!Length || Length >= ARRAYSIZE(Path))
         return E_FAIL;
-    Error = SetText(KEY_CLASS, NULL, L"Ext2Fsd encrypted folders and volumes");
+    Error = SetClass(KEY_CLASS, Path);
     if (!Error)
-        Error = SetText(KEY_CLASS L"\\InprocServer32", NULL, Path);
-    if (!Error)
-        Error = SetText(KEY_CLASS L"\\InprocServer32", L"ThreadingModel", L"Apartment");
+        Error = SetClass(KEY_CLASS2, Path);
     if (!Error)
         Error = SetText(KEY_MENU, NULL, CLSID_TEXT);
     if (!Error)
-        Error = SetText(KEY_COMPUTER, NULL, CLSID_TEXT);
+        Error = SetText(KEY_MENU2, NULL, CLSID_TEXT2);
     return HRESULT_FROM_WIN32(Error);
 }
 
@@ -1337,8 +1389,9 @@ STDAPI
 DllUnregisterServer(void)
 {
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_MENU);
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_COMPUTER);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_MENU2);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_CLASS);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY_CLASS2);
     return S_OK;
 }
 
