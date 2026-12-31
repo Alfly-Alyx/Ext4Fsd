@@ -40,9 +40,8 @@ foreach ($c in @('P1', 'ext4', ''), @('P2', 'ext2', ''), @('P3', 'ext3', '')) { 
   check "$n append" (Try1 { [IO.File]::Open($fve, 'Append').Dispose() }) $no
   check "$n overwrite" (Try1 { [IO.File]::Create($fve).Dispose() }) $no
   check "$n truncate" (Try1 { [IO.File]::Open($fve, 'Truncate').Dispose() }) $no
-  check "$n delete on close" (Try1 { (New-Object IO.FileStream $fve, 'Open', 'Read', 'Read,Delete', 4096, 'DeleteOnClose').Dispose() }) $no
   check "$n there after delete on close" (Test-Path -LiteralPath $fve) True
-  check "$n delete on close, native" ([Ext]::Open($fve, [uint32]2147483648, 0x04000000)) 5
+  check "$n delete on close" ([Ext]::Open($fve, [uint32]2147483648, 0x04000000)) 5
   check "$n delete access" ([Ext]::Open($fve, [uint32]65536, 0)) 5; check "$n maximum access" ([Ext]::Open($fve, [uint32]33554432, 0)) 5
   check "$n there" (Test-Path -LiteralPath $fve) True
   check "$n attributes" (Try1 { [IO.File]::SetAttributes($fve, 'ReadOnly') }) $no

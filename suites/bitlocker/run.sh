@@ -1,6 +1,7 @@
 #!/bin/bash
 # run.sh [control] : ext in unlocked BitLocker volumes; control: with a version that doesn't know BitLocker, only one disk
-. $TOP/suites/vm.sh; U=$SYS/uext.dll; [ -f $U ] || U=$PK/bitl/uext.dll; X=; [ -f $SYS/Ext2Defrag.exe ] && { X=$SYS/Ext2Defrag.exe; touch guest/defrag.txt; }
+DEBIAN_FRONTEND=noninteractive apt-get install -y cryptsetup-bin >/dev/null || exit 1
+. $TOP/suites/vm.sh; U=$SYS/uext.dll; X=; [ -f $SYS/Ext2Defrag.exe ] && { X=$SYS/Ext2Defrag.exe; touch guest/defrag.txt; }
 FILES="$DRV/Ext2Fsd.sys $U $X $PK/test.cer $TOP/suites/driver.ps1"
 disk() { truncate -s $(($3+2))M $W/$1.raw; if [ $2 = gpt ]; then sgdisk -n1:2048:+$3M -t1:0700 $W/$1.raw >/dev/null; else echo "2048,$(($3*2048)),7" | sfdisk -q $W/$1.raw; fi; }
 disk B1 gpt 300; D="B1"
