@@ -1,4 +1,4 @@
-. C:\t\note.ps1; . C:\t\driver.ps1
+﻿. C:\t\note.ps1; . C:\t\driver.ps1
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 Add-Type -ReferencedAssemblies System.Core @'
 using System; using System.IO; using System.IO.MemoryMappedFiles; using System.Runtime.InteropServices; using System.Security.Cryptography; using System.ComponentModel; using Microsoft.Win32.SafeHandles; using System.Threading; using System.Collections.Generic;
