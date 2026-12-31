@@ -837,6 +837,39 @@ void __bforget(struct buffer_head *bh)
     __brelse(bh);
 }
 
+/* These blocks were freed: whoever still holds one of their buffers must not
+   write it when it's released, since the block can belong to another file. */
+void forget_freed_blocks(struct block_device *bdev, sector_t block,
+                         unsigned long count)
+{
+    struct rb_node     *node, *first = NULL;
+    struct buffer_head *bh;
+
+    ExAcquireSharedStarveExclusive(&bdev->bd_bh_lock, TRUE);
+
+    /* find the first buffer that is not before the freed blocks */
+    node = bdev->bd_bh_root.rb_node;
+    while (node) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block) {
+            first = node;
+            node = node->rb_left;
+        } else {
+            node = node->rb_right;
+        }
+    }
+
+    for (node = first; node; node = rb_next(node)) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block + count) {
+            break;
+        }
+        clear_buffer_dirty(bh);
+    }
+
+    ExReleaseResourceLite(&bdev->bd_bh_lock);
+}
+
 void __lock_buffer(struct buffer_head *bh)
 {
 }
