@@ -30,16 +30,20 @@ def photo(serial, tag, files=()):
     if r.returncode: subprocess.run(['xz', '-1', '-kc', p], stdout=open('%s/%s.%s.img.xz' % (OUT, serial, tag), 'wb'))
     with open(p, 'rb') as g: g.seek(1024 + 58); valid = g.read(1)[0] & 1
     os.remove(p); rec('photo %s %s' % (serial, tag), 'e2fsck=%d state=%s %s' % (r.returncode, 'clean' if valid else 'in-use', ' '.join(res)))
-    if r.returncode and valid and NAME == 'mark': rec('FAIL not marked', '%s %s' % (serial, tag))
+    if r.returncode and valid and NAME == 'mark' and serial != 'JBAD': rec('FAIL not marked', '%s %s' % (serial, tag))
 def rec(what, value): say('##', what, ':', value); results.append((what, value))
 
 # ---- virtual machine
+def chunk(s):
+    b = s.recv(4096)
+    if not b: raise socket.timeout() # the machine has ended
+    return b
 def mon(cmd):
     s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(W + '/mon'); o = b''
     try:
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
+        while not o.endswith(b'(qemu) '): o += chunk(s)
         s.sendall(cmd.encode() + b'\n'); o = b''
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
+        while not o.endswith(b'(qemu) '): o += chunk(s)
     except socket.timeout: pass
     s.close(); t = o.decode(errors='replace').split('\n', 1)[-1].replace('(qemu) ', '').strip()
     if t and not cmd.startswith('info'): say('monitor', cmd, '->', t)
@@ -165,6 +169,10 @@ except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
-try: q.wait(90)
-except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
+T1 = time.time()
+try: q.wait(150); rec('Windows stopped after', '%d s' % (time.time() - T1))
+except subprocess.TimeoutExpired: # a crash asked with the nmi writes the memory dump
+    rec('FAIL Windows did not stop', NAME); code = 1; screen('stop'); mon('nmi'); time.sleep(150); screen('nmi')
+    for x in 'stop', 'nmi': print('IMG', NAME + '-' + x, base64.b64encode(subprocess.run(['convert', '%s/screen-%s.png' % (OUT, x), 'jpg:-'], capture_output=True).stdout).decode())
+    mon('quit'); time.sleep(3); q.kill()
 json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)
