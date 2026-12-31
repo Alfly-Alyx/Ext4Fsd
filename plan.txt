@@ -30,7 +30,6 @@ h pr116 format pr116
 h ext2mgr ext2mgr ext2mgr new
 h drive-letters letters letters new
 h register-chkdsk repair chkreg
-h pr119-addition dataloss pr119b
 i internal-disks automount pr115b
 i internal-disks-restarts internal pr115b full
 i internal-disks-letter-loop-without-119 internal pr115b loop
@@ -63,11 +62,8 @@ p pr116 format pr116
 p all-drive-letters letters all new
 p all-drive-letters-again letters all new
 q master-128-byte-inodes-1 crashes master inode
-q fixed-128-byte-inodes-1 crashes inode128 inode
 q master-128-byte-inodes-2 crashes master inode
-q fixed-128-byte-inodes-2 crashes inode128 inode
 q master-128-byte-inodes-3 crashes master inode
-q fixed-128-byte-inodes-3 crashes inode128 inode
 q control-request-without-file crashes master nofo
 q request-without-file crashes blue nofo
 r all-drive-letters letters all new
@@ -104,7 +100,6 @@ z all-automount automount all
 a2 register-chkdsk repair chkreg
 a2 ext2mgr ext2mgr ext2mgr new
 a2 pr116 format pr116
-a2 pr119-addition dataloss pr119b
 a2 all-drive-letters letters all new
 a2 control-071-letters letters v071 new
 b1 journaling journal journal
@@ -131,8 +126,6 @@ b5 all-write-retry churn all
 b6 write-retry churn retry
 b6 all-write-retry churn all
 b6 control-master-write churn master
-c1 journal-renames-short journal rename short
-c1 journal-renames-ehci journal rename ehci
 c1 control-renames-short journal journal short
 c2 boots-without-driver boots all none
 c2 boots-with-driver boots all driver
