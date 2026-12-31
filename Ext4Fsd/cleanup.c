@@ -288,12 +288,9 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 /* The lazy writer writes the data later, as it does for the
                    file systems of Windows, unless the device can be unplugged
-                   or the cache is about to be purged. Without extents there
-                   is no unwritten state: after a power cut, the file could
-                   show what deleted files had left in its blocks. */
+                   or the cache is about to be purged. */
                 if (!IsVcbReadOnly(Vcb) &&
                     (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) ||
-                     !INODE_HAS_EXTENT(Fcb->Inode) ||
                      IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) ||
                      Fcb->NonCachedOpenCount > 0)) {
                     CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
