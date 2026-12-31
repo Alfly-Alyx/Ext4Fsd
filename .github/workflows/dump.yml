@@ -1,5 +1,5 @@
 name: windows 10 and 11 dumps
-on: { push: { branches: [ 'ci/win10-win11-dump' ] } }
+on: { push: { branches: [ 'ci/win10-win11-dump' ], paths: [ run.json, kd.txt ] } }
 permissions: { contents: read, actions: read }
 jobs:
   kd:
