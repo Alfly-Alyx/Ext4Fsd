@@ -1,7 +1,8 @@
 .reload
-!analyze -v
 .bugcheck
-kv
+!running -ti
 !locks
-!vm 1
+!stacks 2 Ext2Fsd
+!stacks 2 USBSTOR
+!exqueue f
 q
