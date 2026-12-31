@@ -29,7 +29,6 @@ extern PEXT2_GLOBAL Ext2Global;
 #pragma alloc_text(PAGE, Ext2QueryRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2GetRetrievalPointers)
 #pragma alloc_text(PAGE, Ext2UserFsRequest)
-#pragma alloc_text(PAGE, Ext2CheckMedia)
 #pragma alloc_text(PAGE, Ext2IsMediaWriteProtected)
 #pragma alloc_text(PAGE, Ext2MountVolume)
 #pragma alloc_text(PAGE, Ext2PurgeVolume)
@@ -2419,69 +2418,6 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = STATUS_INVALID_DEVICE_REQUEST;
 
         Ext2CompleteIrpContext(IrpContext,  Status);
-    }
-
-    return Status;
-}
-
-/* Check if there is a media in the device, and get the number of media changes.
-   This works while the volume is being verified or mounted. */
-NTSTATUS
-Ext2CheckMedia (
-    IN PDEVICE_OBJECT   TargetDevice,
-    OUT PULONG          ChangeCount
-)
-{
-    PIRP            Irp;
-    KEVENT          Event;
-    NTSTATUS        Status = STATUS_UNSUCCESSFUL;
-    IO_STATUS_BLOCK IoStatus;
-    LARGE_INTEGER   Timeout;
-    int             i;
-
-    *ChangeCount = 0;
-
-    /* the first request after a change can fail only to report it */
-    for (i = 0; i < 3; i++) {
-
-        KeInitializeEvent(&Event, NotificationEvent, FALSE);
-
-        Irp = IoBuildDeviceIoControlRequest( IOCTL_DISK_CHECK_VERIFY,
-                                             TargetDevice,
-                                             NULL,
-                                             0,
-                                             ChangeCount,
-                                             sizeof(ULONG),
-                                             FALSE,
-                                             &Event,
-                                             &IoStatus );
-
-        if (Irp == NULL) {
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-
-        Status = IoCallDriver(TargetDevice, Irp);
-
-        if (Status == STATUS_PENDING) {
-
-            Timeout.QuadPart = (LONGLONG)-30 * 10 * 1000 * 1000; /* 30 seconds */
-            Status = KeWaitForSingleObject( &Event, Executive, KernelMode,
-                                            FALSE, &Timeout );
-
-            if (Status == STATUS_TIMEOUT) {
-                IoCancelIrp(Irp);
-                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-                Status = STATUS_IO_TIMEOUT;
-            } else {
-                Status = IoStatus.Status;
-            }
-        }
-
-        if (Status != STATUS_VERIFY_REQUIRED) {
-            break;
-        }
     }
 
     return Status;
