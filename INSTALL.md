@@ -18,6 +18,7 @@ Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `
 | `Ext2Mgr.exe` | `Ext2Mgr` | shows the disks and changes the settings |
 | `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
+| `extkey.dll` | `Ext2Key` | adds Unlock and Lock to the right-click menu |
 
 `Ext2Srv.exe` and `Ext2Mgr.exe` also need the [Visual C++ Redistributable for x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) of Microsoft. Install it first.
 
@@ -64,7 +65,17 @@ reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFi
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
 ```
 
-### 5. VolFormat (optional)
+### 5. The Unlock and Lock entries (optional)
+
+They open and close the encrypted folders of an ext4 volume with their passphrase. This registers `extkey.dll`, which has to stay in this directory:
+
+```bat
+regsvr32 "%ProgramFiles%\Ext2Fsd\extkey.dll"
+```
+
+The entries are in the right-click menu of the drives that have encrypted folders. On Windows 11, choose "Show more options" first. The passphrase is not saved anywhere.
+
+### 6. VolFormat (optional)
 
 [VolFormat](https://github.com/Alfly-Alyx/VolFormat/releases) is a separate program that formats drives from the right-click menu. Install it, then add ext2, ext3 and ext4 to its list, and to the filesystems that its `uraw.dll` can check:
 
@@ -90,17 +101,24 @@ Stop the service and close Ext2Mgr:
 net stop Ext2Srv
 ```
 
-Then copy the new files over the old ones, repeat steps 1 to 3 and restart Windows. The old driver stays loaded until then.
+If you did step 5, the Explorer may keep `extkey.dll` open. Rename the old one, and delete it after Windows was restarted:
+
+```bat
+ren "%ProgramFiles%\Ext2Fsd\extkey.dll" extkey.old
+```
+
+Then copy the new files over the old ones, repeat steps 1 to 3 and step 5 if you did it, and restart Windows. The old driver stays loaded until then.
 
 ## Removal
 
-Close Ext2Mgr. `reg delete` shows an error for the optional steps that you left out, this is normal.
+Close Ext2Mgr. `reg delete` and `regsvr32` show an error for the optional steps that you left out, this is normal.
 
 ```bat
 net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
 reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /f
+regsvr32 /u "%ProgramFiles%\Ext2Fsd\extkey.dll"
 reg delete "HKLM\Software\VolFormat\FileSystems\ext4" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext3" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext2" /f
