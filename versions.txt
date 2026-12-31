@@ -1,2 +1,2 @@
 # name  branch  what
-logon test/alert-at-logon setup
+evt test/alert-media-event setup
