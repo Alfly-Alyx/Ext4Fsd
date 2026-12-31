@@ -2238,7 +2238,9 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Vcb->DiskGeometry = DiskGeometry;
         InitializeListHead(&Vcb->Next);
 
-        Status = Ext2LoadSuper(Vcb, FALSE, &Ext2Sb);
+        /* The device could have been reset just before: read it anyway, or
+           Windows would mount the volume as an unknown one (RAW). */
+        Status = Ext2LoadSuper(Vcb, TRUE, &Ext2Sb);
         if (!NT_SUCCESS(Status)) {
             Vcb = NULL;
             Status = STATUS_UNRECOGNIZED_VOLUME;
