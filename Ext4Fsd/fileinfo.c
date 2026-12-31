@@ -1320,6 +1320,11 @@ Ext2IsFileRemovable(
         return STATUS_CANNOT_DELETE;
     }
 
+    /* only the system can delete the files of BitLocker */
+    if (IrpContext->Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(Mcb, TRUE)) {
+        return STATUS_ACCESS_DENIED;
+    }
+
     if (IsMcbDirectory(Mcb)) {
         if (!Ext2IsDirectoryEmpty(IrpContext, Vcb, Mcb)) {
             return STATUS_DIRECTORY_NOT_EMPTY;
