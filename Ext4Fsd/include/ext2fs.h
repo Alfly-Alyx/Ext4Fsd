@@ -1149,6 +1149,7 @@ typedef struct _EXT2_CCB {
 #define CCB_OPEN_REPARSE_POINT      0x00000008
 #define CCB_DELETE_ON_CLOSE         0x00000010
 #define CCB_METADATA_MODIFIED       0x00000020  /* by a request of this handle */
+#define CCB_SEARCH_DONE             0x00000040  /* the only entry was returned */
 
 #define CCB_ALLOW_EXTENDED_DASD_IO  0x80000000
 
