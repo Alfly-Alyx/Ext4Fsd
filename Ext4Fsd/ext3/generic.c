@@ -598,6 +598,29 @@ Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
     return Status;
 }
 
+/* Copy the superblock to the cache without a buffer head: __brelse would wait
+   forever for the one of the superblock, if the caller is just writing it. */
+static BOOLEAN
+Ext2CacheSuper(IN PEXT2_VCB Vcb)
+{
+    LARGE_INTEGER       Offset;
+    PVOID               Bcb = NULL, Buffer;
+
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
+    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                   &Bcb, &Buffer)) {
+        return FALSE;
+    }
+
+    ext4_superblock_csum_set(&Vcb->sb);
+    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+    CcSetDirtyPinnedData(Bcb, NULL);
+    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
+    CcUnpinData(Bcb);
+
+    return TRUE;
+}
+
 /*
  * Before metadata is written the first time the flag EXT4_VALID_FS is cleared on
  * the disk, and it is set again when all metadata was written. If the disk is
@@ -633,7 +656,7 @@ Ext2MarkInUse(IN PEXT2_VCB Vcb)
     /* the copy in the cache could be written together with other blocks */
     SetLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
     ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2CacheSuper(Vcb);
 
     /* It must be on the disk before the other blocks. The cache can't be flushed
        here, because blocks are pinned. */
@@ -674,21 +697,14 @@ Ext2MarkClean(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
     IO_STATUS_BLOCK     IoStatus;
-    PVOID               Bcb = NULL, Buffer;
 
-    Offset.QuadPart = SUPER_BLOCK_OFFSET;
-    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
-                   &Bcb, &Buffer)) {
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    if (!Ext2CacheSuper(Vcb)) {
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
         return STATUS_UNSUCCESSFUL;
     }
 
-    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
-    ext4_superblock_csum_set(&Vcb->sb);
-    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
-    CcSetDirtyPinnedData(Bcb, NULL);
-    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
-    CcUnpinData(Bcb);
-
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
     CcFlushCache(&Vcb->SectionObject, &Offset, sizeof(EXT2_SUPER_BLOCK),
                  &IoStatus);
     if (NT_SUCCESS(IoStatus.Status)) {
