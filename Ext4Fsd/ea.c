@@ -534,21 +534,6 @@ Ext2SetEa (
 		}
 		MainResourceAcquired = TRUE;
 
-		Status = Ext2WinntError(ext4_fs_get_xattr_ref(IrpContext, Vcb, Fcb->Mcb, &xattr_ref));
-		if (!NT_SUCCESS(Status)) {
-			DbgPrint("ext4_fs_get_xattr_ref() failed!\n");
-			__leave;
-		}
-
-		XattrRefAcquired = TRUE;
-
-		//
-		// Remove all existing EA entries.
-		//
-		ext4_xattr_purge_items(&xattr_ref);
-		xattr_ref.dirty = TRUE;
-		Status = STATUS_SUCCESS;
-
 		// Iterate the whole EA buffer to do inspection
 		for (FullEa = (PFILE_FULL_EA_INFORMATION)UserBuffer;
 			FullEa < (PFILE_FULL_EA_INFORMATION)&UserBuffer[UserBufferLength];
@@ -569,21 +554,39 @@ Ext2SetEa (
 			}
 		}
 
-		// Now add EA entries to the inode
+		Status = Ext2WinntError(ext4_fs_get_xattr_ref(IrpContext, Vcb, Fcb->Mcb, &xattr_ref));
+		if (!NT_SUCCESS(Status)) {
+			DbgPrint("ext4_fs_get_xattr_ref() failed!\n");
+			__leave;
+		}
+
+		XattrRefAcquired = TRUE;
+
+		//
+		// Only the attributes in the buffer are changed, as NTFS and FAT do.
+		// An attribute without a value is removed.
+		//
 		for (FullEa = (PFILE_FULL_EA_INFORMATION)UserBuffer;
 			FullEa < (PFILE_FULL_EA_INFORMATION)&UserBuffer[UserBufferLength];
 			FullEa = (PFILE_FULL_EA_INFORMATION)(FullEa->NextEntryOffset == 0 ?
 				&UserBuffer[UserBufferLength] :
 				(PCHAR)FullEa + FullEa->NextEntryOffset)) {
 
-				int ret;
 				OEM_STRING EaName;
 
 				EaName.MaximumLength = EaName.Length = FullEa->EaNameLength;
 				EaName.Buffer = &FullEa->EaName[0];
 
-				Status = Ext2WinntError(ret =
-					ext4_fs_set_xattr_ordered(&xattr_ref,
+				if (FullEa->EaValueLength == 0) {
+					ext4_fs_remove_xattr(&xattr_ref,
+						EXT4_XATTR_INDEX_USER,
+						EaName.Buffer,
+						EaName.Length);
+					continue;
+				}
+
+				Status = Ext2WinntError(
+					ext4_fs_replace_xattr(&xattr_ref,
 						EXT4_XATTR_INDEX_USER,
 						EaName.Buffer,
 						EaName.Length,

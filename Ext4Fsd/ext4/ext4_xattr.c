@@ -246,7 +246,7 @@ static int ext4_xattr_item_resize_data(struct ext4_xattr_item *item,
 		if (!new_data)
 			return -ENOMEM;
 
-		memcpy(new_data, item->data, item->data_size);
+		memcpy(new_data, item->data, min(new_data_size, item->data_size));
 		kfree(item->data);
 
 		item->data = new_data;
@@ -292,6 +292,14 @@ static void *ext4_xattr_entry_data(struct ext4_xattr_ref *xattr_ref,
 	return ret;
 }
 
+static void ext4_xattr_use_room(size_t *room, struct ext4_xattr_item *item)
+{
+	size_t size = EXT4_XATTR_SIZE(item->data_size) +
+		      EXT4_XATTR_LEN(item->name_len);
+
+	*room = *room > size ? *room - size : 0;
+}
+
 static int ext4_xattr_block_fetch(struct ext4_xattr_ref *xattr_ref)
 {
 	int ret = 0;
@@ -328,9 +336,7 @@ static int ext4_xattr_block_fetch(struct ext4_xattr_ref *xattr_ref)
 			goto Finish;
 		}
 		ext4_xattr_item_insert(xattr_ref, item);
-		xattr_ref->block_size_rem -=
-			EXT4_XATTR_SIZE(item->data_size) +
-			EXT4_XATTR_LEN(item->name_len);
+		ext4_xattr_use_room(&xattr_ref->block_size_rem, item);
 		xattr_ref->ea_size += EXT4_XATTR_SIZE(item->data_size) +
 				      EXT4_XATTR_LEN(item->name_len);
 	}
@@ -379,9 +385,7 @@ static int ext4_xattr_inode_fetch(struct ext4_xattr_ref *xattr_ref)
 		}
 		item->in_inode = TRUE;
 		ext4_xattr_item_insert(xattr_ref, item);
-		xattr_ref->inode_size_rem -=
-			EXT4_XATTR_SIZE(item->data_size) +
-			EXT4_XATTR_LEN(item->name_len);
+		ext4_xattr_use_room(&xattr_ref->inode_size_rem, item);
 		xattr_ref->ea_size += EXT4_XATTR_SIZE(item->data_size) +
 				      EXT4_XATTR_LEN(item->name_len);
 	}
@@ -407,6 +411,22 @@ static __s32 ext4_xattr_inode_space(struct ext4_xattr_ref *xattr_ref)
 static __s32 ext4_xattr_block_space(struct ext4_xattr_ref *xattr_ref)
 {
 	return xattr_ref->fs->BlockSize;
+}
+
+/*
+ * Room for the entries and their values: the header and the four zero bytes
+ * after the last entry must fit as well.
+ */
+static void ext4_xattr_reset_room(struct ext4_xattr_ref *xattr_ref)
+{
+	__s32 room = ext4_xattr_inode_space(xattr_ref) -
+		     (__s32)sizeof(struct ext4_xattr_ibody_header) -
+		     (__s32)sizeof(__u32);
+
+	xattr_ref->inode_size_rem = room > 0 ? room : 0;
+	xattr_ref->block_size_rem = ext4_xattr_block_space(xattr_ref) -
+				    sizeof(struct ext4_xattr_header) -
+				    sizeof(__u32);
 }
 
 static int ext4_xattr_fetch(struct ext4_xattr_ref *xattr_ref)
@@ -467,6 +487,7 @@ ext4_xattr_insert_item(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
 		if (xattr_ref->block_size_rem <
 		   EXT4_XATTR_SIZE(data_size) +
 		   EXT4_XATTR_LEN(item->name_len)) {
+			ext4_xattr_item_free(item);
 			if (err)
 				*err = -ENOSPC;
 
@@ -490,70 +511,6 @@ ext4_xattr_insert_item(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
 			EXT4_XATTR_SIZE(item->data_size) +
 			EXT4_XATTR_LEN(item->name_len);
 	} else {
-		xattr_ref->block_size_rem -=
-			EXT4_XATTR_SIZE(item->data_size) +
-			EXT4_XATTR_LEN(item->name_len);
-	}
-	xattr_ref->dirty = TRUE;
-	if (err)
-		*err = 0;
-
-	return item;
-}
-
-static struct ext4_xattr_item *
-ext4_xattr_insert_item_ordered(struct ext4_xattr_ref *xattr_ref, __u8 name_index,
-	const char *name, size_t name_len, const void *data,
-	size_t data_size,
-	int *err)
-{
-	struct ext4_xattr_item *item, *last_item = NULL;
-	item = ext4_xattr_item_alloc(name_index, name, name_len);
-	if (!item) {
-		if (err)
-			*err = -ENOMEM;
-
-		return NULL;
-	}
-
-	if (!list_empty(&xattr_ref->ordered_list))
-		last_item = list_entry(xattr_ref->ordered_list.prev,
-					struct ext4_xattr_item,
-					list_node);
-
-	item->in_inode = TRUE;
-	if ((xattr_ref->inode_size_rem <
-		EXT4_XATTR_SIZE(data_size) +
-		EXT4_XATTR_LEN(item->name_len))
-			||
-		(last_item && !last_item->in_inode)) {
-		if (xattr_ref->block_size_rem <
-			EXT4_XATTR_SIZE(data_size) +
-			EXT4_XATTR_LEN(item->name_len)) {
-			if (err)
-				*err = -ENOSPC;
-
-			return NULL;
-		}
-
-		item->in_inode = FALSE;
-	}
-	if (ext4_xattr_item_alloc_data(item, data, data_size) != 0) {
-		ext4_xattr_item_free(item);
-		if (err)
-			*err = -ENOMEM;
-
-		return NULL;
-	}
-	ext4_xattr_item_insert(xattr_ref, item);
-	xattr_ref->ea_size +=
-		EXT4_XATTR_SIZE(item->data_size) + EXT4_XATTR_LEN(item->name_len);
-	if (item->in_inode) {
-		xattr_ref->inode_size_rem -=
-			EXT4_XATTR_SIZE(item->data_size) +
-			EXT4_XATTR_LEN(item->name_len);
-	}
-	else {
 		xattr_ref->block_size_rem -=
 			EXT4_XATTR_SIZE(item->data_size) +
 			EXT4_XATTR_LEN(item->name_len);
@@ -721,17 +678,22 @@ void ext4_xattr_purge_items(struct ext4_xattr_ref *xattr_ref)
 		item = next_item;
 	}
 	xattr_ref->ea_size = 0;
-	if (ext4_xattr_inode_space(xattr_ref) <
-	   sizeof(struct ext4_xattr_ibody_header))
-		xattr_ref->inode_size_rem = 0;
-	else
-		xattr_ref->inode_size_rem =
-		       ext4_xattr_inode_space(xattr_ref) -
-		       sizeof(struct ext4_xattr_ibody_header);
+	ext4_xattr_reset_room(xattr_ref);
+}
 
-	xattr_ref->block_size_rem =
-		ext4_xattr_block_space(xattr_ref) -
-		sizeof(struct ext4_xattr_header);
+/* the attributes that Windows knows, the others (access rights, encryption) stay */
+void ext4_xattr_remove_user_items(struct ext4_xattr_ref *xattr_ref)
+{
+	struct rb_node *node = rb_first(&xattr_ref->root);
+	struct ext4_xattr_item *item;
+
+	while (node) {
+		item = container_of(node, struct ext4_xattr_item, node);
+		node = rb_next(node);
+		if (item->name_index == EXT4_XATTR_INDEX_USER)
+			ext4_xattr_remove_item(xattr_ref, item->name_index,
+					       item->name, item->name_len);
+	}
 }
 
 static int ext4_xattr_try_alloc_block(struct ext4_xattr_ref *xattr_ref)
@@ -830,6 +792,8 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 	struct ext4_xattr_entry *entry = NULL;
 	struct ext4_xattr_entry *block_entry = NULL;
 	struct ext4_xattr_item *item = NULL;
+	struct rb_node *node;
+	BOOL use_block = FALSE;
 
 	inode_size_rem = ext4_xattr_inode_space(xattr_ref);
 	block_size_rem = ext4_xattr_block_space(xattr_ref);
@@ -840,6 +804,18 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 
 	if (!xattr_ref->dirty)
 		goto Finish;
+
+	/* No block is needed if everything has room in the inode */
+	if (inode_size_rem >= sizeof(struct ext4_xattr_ibody_header) +
+			      sizeof(__u32) + xattr_ref->ea_size) {
+		list_for_each_entry(item, &xattr_ref->ordered_list, struct ext4_xattr_item, list_node)
+			item->in_inode = TRUE;
+	}
+	list_for_each_entry(item, &xattr_ref->ordered_list, struct ext4_xattr_item, list_node) {
+		if (!item->in_inode)
+			use_block = TRUE;
+	}
+
 	/* If there are enough spaces in the ibody EA table.*/
 	if (inode_size_rem > sizeof(struct ext4_xattr_ibody_header)) {
 		memset(ibody_header, 0, inode_size_rem);
@@ -850,7 +826,7 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 		xattr_ref->IsOnDiskInodeDirty = TRUE;
 	}
 	/* If we need an extra block to hold the EA entries*/
-	if (xattr_ref->ea_size > inode_size_rem) {
+	if (use_block) {
 		if (!xattr_ref->block_loaded) {
 			ret = ext4_xattr_try_alloc_block(xattr_ref);
 			if (ret != 0)
@@ -890,7 +866,9 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 		}
 	}
 
-	list_for_each_entry(item, &xattr_ref->ordered_list, struct ext4_xattr_item, list_node) {
+	/* Linux only finds the entries of a block if they are sorted */
+	for (node = rb_first(&xattr_ref->root); node; node = rb_next(node)) {
+		item = container_of(node, struct ext4_xattr_item, node);
 		if (item->in_inode) {
 			ibody_data = (char *)ibody_data -
 				     EXT4_XATTR_SIZE(item->data_size);
@@ -912,6 +890,7 @@ static int ext4_xattr_write_to_disk(struct ext4_xattr_ref *xattr_ref)
 			ret = -ENOSPC;
 			DbgPrint("ext4_xattr.c: IMPOSSIBLE -ENOSPC AS WE DID INSPECTION!\n");
 			ASSERT(0);
+			break;
 		}
 		block_data =
 		    (char *)block_data - EXT4_XATTR_SIZE(item->data_size);
@@ -1017,20 +996,19 @@ Finish:
 	return ret;
 }
 
-int ext4_fs_set_xattr_ordered(struct ext4_xattr_ref *ref, __u8 name_index,
+/*
+ * Adds an attribute, or replaces it if the file already has it. The others are
+ * not changed.
+ */
+int ext4_fs_replace_xattr(struct ext4_xattr_ref *ref, __u8 name_index,
 	const char *name, size_t name_len, const void *data,
 	size_t data_size)
 {
 	int ret = 0;
-	struct ext4_xattr_item *item =
-		ext4_xattr_lookup_item(ref, name_index, name, name_len);
-	if (item) {
-		ret = -EEXIST;
-		goto Finish;
-	}
-	item = ext4_xattr_insert_item_ordered(ref, name_index, name, name_len,
+
+	ext4_xattr_remove_item(ref, name_index, name, name_len);
+	ext4_xattr_insert_item(ref, name_index, name, name_len,
 		data, data_size, &ret);
-Finish:
 	return ret;
 }
 
@@ -1108,20 +1086,7 @@ int ext4_fs_get_xattr_ref(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB fs, PEXT2_MCB 
 	}
 	ref->IsOnDiskInodeDirty = FALSE;
 
-	if (ext4_xattr_inode_space(ref) <
-	   sizeof(struct ext4_xattr_ibody_header) +
-	   sizeof(__u32))
-		ref->inode_size_rem = 0;
-	else {
-		ref->inode_size_rem =
-			ext4_xattr_inode_space(ref) -
-			sizeof(struct ext4_xattr_ibody_header);
-	}
-
-	ref->block_size_rem =
-		ext4_xattr_block_space(ref) -
-		sizeof(struct ext4_xattr_header) -
-		sizeof(__u32);
+	ext4_xattr_reset_room(ref);
 
 	rc = ext4_xattr_fetch(ref);
 	if (rc != 0) {
