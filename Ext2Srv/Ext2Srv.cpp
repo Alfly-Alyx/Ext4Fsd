@@ -54,6 +54,8 @@ void Ext2StopService()
 
     Ext2StopAutoMount();
 
+    Ext2StopRepairAlert();
+
     /* issue stop event to main thread */
     Ext2StopPipeSrv();
 
@@ -198,6 +200,7 @@ Ext2CtrlService(
             PWTSSESSION_NOTIFICATION pwn = (PWTSSESSION_NOTIFICATION)lpEventData;
             MsgLog("Session event: Session logon.\n");
             Ext2StartUserTask(NULL, _T("/startmgr"), pwn->dwSessionId, FALSE);
+            Ext2RequestRepairAlert();
             break;
         }
 
@@ -236,6 +239,7 @@ Ext2StartMain(VOID * arg)
 {
     Ext2StartPipeSrv();
     Ext2StartAutoMount();
+    Ext2StartRepairAlert();
     Ext2ReportStatus(SERVICE_RUNNING, NO_ERROR, 0);
 }
 
