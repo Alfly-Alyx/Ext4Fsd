@@ -209,9 +209,9 @@ def cut(serial, l):
 
 sata = [('CH2T', 200, 'ext2', 4096, ''), ('CHNT', 200, 'ext4', 1024, '^has_journal'), ('CH2', 200, 'ext2', 4096, ''), ('CHN', 200, 'ext4', 1024, '^has_journal'), ('CH4T', 200, 'ext4', 4096, 'metadata_csum'), ('CH3T', 200, 'ext3', 1024, '')]
 cuts = []
-def churn(serial, l):
+def churn(serial, l, r=0):
     attach(serial, l)
-    for seed in range(1, 6): rec('churn %d %s' % (seed, serial), do('churn', l + ':\\big\\churn.bin', 40, seed, t=200))
+    for seed in range(1 + r, 6 + r): rec('churn %d %s' % (seed, serial), do('churn', l + ':\\big\\churn.bin', 40, seed, t=200))
     rec('append ' + serial, do('append', l + ':\\append.bin', 60, 1, t=200))
     rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after', skip=('big/churn.bin',))
 for i, x in enumerate(sata + cuts): make(*x, i + 1)
@@ -235,7 +235,8 @@ try:
     time.sleep(10); do('ping')
     L = 'MNOPQRST'
     say('trim', ps("fsutil behavior query DisableDeleteNotify"))
-    for x, l in zip(sata, L): scenario('churn ' + x[0], churn, x[0], l)
+    for r in range(3 if NAME == 'long' else 1):
+        for x, l in zip(sata, L): scenario('churn ' + x[0], churn, x[0], l, r * 5)
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: ps('Stop-Computer -Force', 20)

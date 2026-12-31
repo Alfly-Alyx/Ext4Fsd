@@ -187,7 +187,15 @@ g2 all-churn-read-size churn size
 g2 all-churn-stale-data churn stale
 g2 all-repair repair all
 g2 all-repair-limited repair all limited
-h1 all-reinstall installer all reinstall
-h1 all-journaling journal all
-h2 all-reinstall installer all reinstall
-h2 all-journaling journal all
+h1 all-churn-read-size churn size long
+h2 all-churn-stale-data churn stale long
+h3 all-reinstall installer all reinstall
+h3 all-update installer all update
+h3 all-update-071 installer all update071
+h3 all-journaling journal all
+h3 all-repair-limited repair all limited
+h4 all-reinstall installer all reinstall
+h4 all-update installer all update
+h4 all-update-071 installer all update071
+h4 all-journaling journal all
+h4 all-repair-limited repair all limited

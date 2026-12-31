@@ -1,0 +1,8 @@
+.reload
+.bugcheck
+!analyze -v
+!thread
+!running -ti
+!locks
+!stacks 2 Ext2Fsd
+q

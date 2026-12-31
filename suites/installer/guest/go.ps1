@@ -12,6 +12,9 @@ function Next($n) { Set-Content C:\t\step.txt $n; Note "restart, then step $n"; 
 $step = [int](Get-Content C:\t\step.txt -EA 0)
 if ($step -eq 2) { check 'driver removed by the restart' (Get-Service Ext2Fsd -EA 0).Status ''; check 'exit code after the restart' (Setup) 0; check 'driver installed again' (Get-Service Ext2Fsd).Status Running; Get-Process Ext2Mgr -EA 0 | Stop-Process; Next 3 }
 if ($step -eq 3) { Start-Sleep 20; check 'driver after the last restart' (Get-Service Ext2Fsd -EA 0).Status Running; check 'driver file' (Test-Path $sys\drivers\Ext2Fsd.sys) True; check 'uext4.dll after the last restart' (Test-Path $sys\uext4.dll) True; check 'service Ext2Srv' ([bool](Get-Service Ext2Srv -EA 0)) True; Note ' FIN'; exit }
+# update.txt : a version over another one, that is installed and running
+$h = { param($f) (Get-FileHash $f -EA 0).Hash }
+if ($step -eq 4) { Start-Sleep 20; foreach ($s in 'Ext2Fsd', 'Ext2Srv') { check "$s after the restart" (Get-Service $s -EA 0).Status Running }; check 'Ext2Srv.exe after the restart' (& $h 'C:\Program Files\Ext2Fsd\Ext2Srv.exe') (& $h C:\t\Ext2Srv.exe); check 'Ext2Fsd.sys after the restart' (& $h $sys\drivers\Ext2Fsd.sys) (& $h C:\t\Ext2Fsd.sys); Note ' FIN'; exit }
 $foreign = Test-Path C:\t\foreign.txt; $vol = Test-Path C:\t\volformat.txt
 if ($foreign) { Set-Content $sys\uraw.dll 'another program' }
 if ($vol) { $hosts = "$sys\drivers\etc\hosts"; $old = Get-Content $hosts -Raw; Add-Content $hosts "`r`n127.0.0.1 github.com"; ipconfig /flushdns | Out-Null
@@ -20,7 +23,10 @@ if ($vol) { $hosts = "$sys\drivers\etc\hosts"; $old = Get-Content $hosts -Raw; A
   Get-Process Ext2Mgr, Ext2Srv -EA 0 | Stop-Process -Force }
 function Apps { (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | ? { "$($_.DisplayName) $($_.UninstallString)" -match 'Ext2|ExtFS' } | % DisplayName) -join ' | ' }
 if (Test-Path C:\t\upgrade.txt) { check 'old version: exit code' (Setup 'old-setup.exe') 0; Note "programs: $(Apps)"; Get-Process Ext2Mgr -EA 0 | Stop-Process }
-check 'exit code' (Setup) 0; Note "programs: $(Apps)"; check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; check 'driver' (Get-Service Ext2Fsd).Status Running; if (!$foreign) { check 'license of e2fsck' (Test-Path 'C:\Program Files\Ext2Fsd\Documents\e2fsck-licenses.txt') True }; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
+if (Test-Path C:\t\update.txt) { check 'old version: exit code' (Setup 'old-setup.exe') 0; Note "programs: $(Apps)"; Get-Process Ext2Mgr -EA 0 | Stop-Process; Start-Sleep 5; Note "before: Ext2Srv $((Get-Service Ext2Srv -EA 0).Status), Ext2Fsd $((Get-Service Ext2Fsd -EA 0).Status)"
+  $srv = 0; check 'update: exit code' (Setup) 0; check 'update: windows of Ext2Srv' $srv 0; Start-Sleep 5; foreach ($s in 'Ext2Fsd', 'Ext2Srv') { check "update: $s" (Get-Service $s -EA 0).Status Running }
+  check 'update: Ext2Srv.exe replaced' (& $h 'C:\Program Files\Ext2Fsd\Ext2Srv.exe') (& $h C:\t\Ext2Srv.exe); check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; Note "programs: $(Apps)"; Get-Process Ext2Mgr -EA 0 | Stop-Process; Next 4 }
+check 'exit code' (Setup) 0; if (Test-Path C:\t\reinstall.txt) { check 'windows of Ext2Srv' $srv 0 }; Note "programs: $(Apps)"; check 'one entry in the list of programs' @((Apps) -split ' \| ').Count 1; check 'driver' (Get-Service Ext2Fsd).Status Running; if (!$foreign) { check 'license of e2fsck' (Test-Path 'C:\Program Files\Ext2Fsd\Documents\e2fsck-licenses.txt') True }; check 'uext4.dll' (Test-Path $sys\uext4.dll) True
 $menu = (Get-ItemProperty HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check -EA 0).'(default)'; $name = (Get-ItemProperty HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Ext2Fsd -EA 0).DisplayName
 Note "language $((Get-UICulture).Name), right-click entry '$menu', program name '$name', start menu: $((Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ext2Fsd" -Recurse -EA 0 | % BaseName) -join ', ')"
 check 'chkdsk registration' (Chkr) $(if (Test-Path "$env:windir\SysWOW64\uext4.dll") { "$env:windir\System32\uext4.dll $env:windir\System32\uext4.dll" } else { "$env:windir\System32\uext4.dll" })  # the 64-bit installer only writes the 64-bit view
@@ -36,5 +42,5 @@ if ($vol) { check 'entries removed' (Reg) ''; check 'VolFormat kept' (Vf) True }
 if ($foreign) { check 'foreign uraw.dll kept after uninstall' "$(Get-Content $sys\uraw.dll)" 'another program' }
 check 'left after uninstall' "$(Test-Path $dir) $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ' ')".Trim() $(if ($vol) { 'True mine.txt' } else { 'False' })
 Note "left in $dir : $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ', ')"
-if (Test-Path C:\t\reinstall.txt) { check 'refused before the restart' (Setup) 350; check 'nothing installed' (Test-Path $sys\uext4.dll) False; Next 2 }
+if (Test-Path C:\t\reinstall.txt) { check 'windows of Ext2Srv, uninstallation too' $srv 0; check 'refused before the restart' (Setup) 350; check 'nothing installed' (Test-Path $sys\uext4.dll) False; Next 2 }
 Note "failed: $bad"; Note ' FIN'
