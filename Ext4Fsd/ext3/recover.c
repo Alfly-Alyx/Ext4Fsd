@@ -156,6 +156,7 @@ Ext2RecoverJournal(
                 EXT3_FEATURE_INCOMPAT_RECOVER);
 
             /* the free blocks and inodes counts are not always journaled */
+            ext4_count_free(sb);
             Ext2UpdateVcbStat(IrpContext, Vcb);
             sync_blockdev(bd);
             ClearLongFlag(Vcb->Flags, VCB_JOURNAL_RECOVER);

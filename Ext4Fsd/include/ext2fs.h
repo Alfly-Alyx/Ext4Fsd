@@ -1913,6 +1913,7 @@ unsigned ext4_init_block_bitmap(struct super_block *sb, struct buffer_head *bh,
 struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
                     ext4_group_t block_group, struct buffer_head **bh);
 ext4_fsblk_t ext4_count_free_blocks(struct super_block *sb);
+void ext4_count_free(struct super_block *sb);
 unsigned long ext4_count_free_inodes(struct super_block *sb);
 int ext4_check_descriptors(struct super_block *sb);
 

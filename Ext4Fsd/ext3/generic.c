@@ -1030,8 +1030,9 @@ Ext2UpdateVcbStat(
     IN PEXT2_VCB            Vcb
 )
 {
-    Vcb->SuperBlock->s_free_inodes_count = ext4_count_free_inodes(&Vcb->sb);
-    ext3_free_blocks_count_set(SUPER_BLOCK, ext4_count_free_blocks(&Vcb->sb));
+    Vcb->SuperBlock->s_free_inodes_count =
+        cpu_to_le32((__u32)Vcb->sbi.s_free_inodes);
+    ext3_free_blocks_count_set(SUPER_BLOCK, Vcb->sbi.s_free_blocks);
     Ext2SaveSuper(IrpContext, Vcb);
 }
 
@@ -2629,6 +2630,9 @@ void ext4_inode_table_set(struct super_block *sb,
 void ext4_free_blks_set(struct super_block *sb,
                         struct ext4_group_desc *bg, __u32 count)
 {
+    InterlockedExchangeAdd64(&EXT4_SB(sb)->s_free_blocks,
+                             (__s64)count - ext4_free_blks_count(sb, bg));
+
     bg->bg_free_blocks_count_lo = cpu_to_le16((__u16)count);
     if (EXT4_DESC_SIZE(sb) >= EXT4_MIN_DESC_SIZE_64BIT)
         bg->bg_free_blocks_count_hi = cpu_to_le16(count >> 16);
@@ -2637,6 +2641,9 @@ void ext4_free_blks_set(struct super_block *sb,
 void ext4_free_inodes_set(struct super_block *sb,
                           struct ext4_group_desc *bg, __u32 count)
 {
+    InterlockedExchangeAdd64(&EXT4_SB(sb)->s_free_inodes,
+                             (__s64)count - ext4_free_inodes_count(sb, bg));
+
     bg->bg_free_inodes_count_lo = cpu_to_le16((__u16)count);
     if (EXT4_DESC_SIZE(sb) >= EXT4_MIN_DESC_SIZE_64BIT)
         bg->bg_free_inodes_count_hi = cpu_to_le16(count >> 16);
@@ -3093,6 +3100,15 @@ unsigned long ext4_count_dirs(struct super_block * sb)
     return count;
 }
 
+/* Count again the free blocks and inodes of all the groups. That's too slow to be
+   done for every allocation: later, ext4_free_blks_set and ext4_free_inodes_set
+   keep the sums up to date. */
+void ext4_count_free(struct super_block *sb)
+{
+    EXT4_SB(sb)->s_free_blocks = ext4_count_free_blocks(sb);
+    EXT4_SB(sb)->s_free_inodes = ext4_count_free_inodes(sb);
+}
+
 /* Called at mount-time, super-block is locked */
 int ext4_check_descriptors(struct super_block *sb)
 {
@@ -3162,7 +3178,8 @@ int ext4_check_descriptors(struct super_block *sb)
         __brelse(bh);
     }
 
-    ext3_free_blocks_count_set(sbi->s_es, ext4_count_free_blocks(sb));
-    sbi->s_es->s_free_inodes_count = cpu_to_le32(ext4_count_free_inodes(sb));
+    ext4_count_free(sb);
+    ext3_free_blocks_count_set(sbi->s_es, sbi->s_free_blocks);
+    sbi->s_es->s_free_inodes_count = cpu_to_le32((__u32)sbi->s_free_inodes);
     return 1;
 }
