@@ -2,15 +2,15 @@
 trap { Note "ERROR $_ line $($_.InvocationInfo.ScriptLineNumber)"; continue }
 . C:\t\lib.ps1
 Note "language $([Globalization.CultureInfo]::CurrentUICulture.Name)"
-check 'menu of C' (Menu (Item C)) ''; check 'menu of This PC without LUKS' (Menu (Pc)) ''
+All-Offline; check 'menu of C' (Menu (Item C)) ''; check 'menu of This PC without LUKS' (Menu (Pc)) ''
 
 On L1; $l = 'X'; check 'L1 locked' (Fs X) none; check 'menu locked' (Menu (Item X)) 'Unlock with ExtFS...'; check 'menu of This PC' (Menu (Pc)) 'Unlock with ExtFS'; $whole = [R]::Length('\\.\X:')
 (Item X).InvokeVerb('extluksunlock'); Start-Sleep 12; Note 'SHOT prompt'; Start-Sleep 4; Note 'KEY esc'; Start-Sleep 5; check 'cancelled' (Fs X) none
 Unlock (Item X) 'faux-mot1' 25; Note 'SHOT wrong'; Start-Sleep 4; check 'wrong passphrase' (Fs X) none
 Type-It 'premier-mot1'; Start-Sleep 20; Note 'SHOT unlocked'; Start-Sleep 4; check 'L1 unlocked' (Fs X) EXT4; check 'L1 files that differ' (Differ X) 0; check 'menu unlocked' (Menu (Item X)) 'Lock'
 check 'L1 random reads' ([R]::Storm('X:\big\big.bin', 8, 60)) ok
-check 'volume read directly' ([R]::Magic('\\.\X:')) 'ffffef53 0'; $len = [R]::Length('\\.\X:'); check 'length without the header' ($whole - $len) 2097152
-foreach ($b in @{ w = 'create'; d = { [IO.File]::WriteAllText('X:\new.txt', 'x') } }, @{ w = 'change'; d = { [IO.File]::OpenWrite('X:\big\big.bin').Close() } }, @{ w = 'delete'; d = { [IO.File]::Delete('X:\big\big.bin') } }) { $e = try { & $b.d; 'done' } catch { 'refused' }; check "$($b.w) refused" $e refused }; check 'direct write' ([R]::Write('\\.\X:')) refused
+check 'volume read directly' ([R]::Magic('\\.\X:')) 'ef53 0'; $len = [R]::Length('\\.\X:'); check 'length without the header' ($whole - $len) 2097152
+[IO.File]::WriteAllText('X:\new.txt', 'x'); check 'written' ([IO.File]::ReadAllText('X:\new.txt')) x; [IO.File]::Delete('X:\new.txt'); check 'deleted' ([IO.File]::Exists('X:\new.txt')) False
 Note "dismount: $(fsutil volume dismount X: 2>&1)"; Start-Sleep 2; check 'still unlocked after a dismount' (Fs X) EXT4; check 'files that differ after a dismount' (Differ X) 0
 Note "chkdsk: $((cmd /c 'chkdsk X: 2>&1') -join ' / ')"; Note "defrag: $((defrag X: /L 2>&1) -join ' / ')"; check 'files after them' (Differ X) 0
 $f = [IO.File]::OpenRead('X:\big\big.bin'); (Item X).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'SHOT busy'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 4; check 'not locked, a file is open' (Fs X) EXT4

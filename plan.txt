@@ -67,3 +67,9 @@ y1 next-partsize partsize next
 y2 next-resized resized next
 z1 study-wintools wintools study
 z2 study-wintools wintools study
+c1 next-luks luks next
+c1 next-lvm lvm next
+c1 next-lukswrite lukswrite next
+c2 next-luks luks next
+c2 next-lvm lvm next
+c2 next-lukswrite lukswrite next

@@ -27,6 +27,7 @@ function Lock($l) { (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9 }
 function Letters { @('DEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | ? { [R]::Target("${_}:") -match 'Ext2LuksVolume' }) }
 function Names { $r = @{}; foreach ($l in Letters) { $r[$(try { [IO.DriveInfo]::new($l).VolumeLabel } catch { "$_" })] = "$l" }; $r }
 
+All-Offline
 # without LUKS, to compare
 Note '=== PL'; On PL; Work PL X; Full PL X; Cuts PL @('PL') @('X'); Expected X; Off
 foreach ($n in 'W1', 'W2', 'W3') { Note "=== $n"; On $n; $d = 'X'; check "$n locked" (Fs X) none; check "$n direct write, locked" ([R]::Write('\\.\X:')) refused; Unlock (Item X) 'premier-mot1' 30; Note "SHOT $n"; Start-Sleep 4; check "$n unlocked" (Fs X) $(if ($n -eq 'W3') { 'EXT3' } else { 'EXT4' }); check "$n files of Linux that differ" (Differ X) 0

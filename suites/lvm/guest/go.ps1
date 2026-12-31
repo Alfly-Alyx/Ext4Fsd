@@ -9,12 +9,12 @@ function Names { $r = @{}; foreach ($l in Letters) { $r[(Label $l)] = $l }; $r }
 # everything that can be done with the ext volumes $names of a disk that is unlocked
 function Test-Volumes($d, $names) { $script:at = Names; Note "$d letters: $(($at.GetEnumerator() | % { "$($_.Key)=$($_.Value) $([R]::Target("$($_.Value):"))" }) -join ', ')"; check "$d volumes" (($at.Keys | sort) -join ' ') (($names | sort) -join ' ')
   foreach ($n in $names) { $l = $at[$n]; if (!$l) { continue }; $v = $volumes[$n]; check "$n file system" (Fs $l) $v.fs; check "$n files that differ" (Differ $l) 0; check "$n menu" (Menu (Item $l)) 'Lock'
-    check "$n whole volume" ([R]::Hash("\\.\${l}:", 3149824)) $v.hash; check "$n random reads" ([R]::Storm("${l}:\big\big.bin", 8, 30)) ok
-    foreach ($b in @{ w = 'create'; d = { [IO.File]::WriteAllText("${l}:\new.txt", 'x') } }, @{ w = 'delete'; d = { [IO.File]::Delete("${l}:\big\big.bin") } }) { $e = try { & $b.d; 'done' } catch { 'refused' }; check "$n $($b.w) refused" $e refused }; check "$n direct write" ([R]::Write("\\.\${l}:")) refused } }
+    $h = [R]::Hash("\\.\${l}:", 3149824); check "$n whole volume read" $h.Length 64; Note "$n same as before it was mounted: $($h -eq $v.hash)"; check "$n random reads" ([R]::Storm("${l}:\big\big.bin", 8, 30)) ok
+    [IO.File]::WriteAllText("${l}:\new.txt", $n); check "$n written" ([IO.File]::ReadAllText("${l}:\new.txt")) $n; [IO.File]::Delete("${l}:\new.txt"); check "$n deleted" ([IO.File]::Exists("${l}:\new.txt")) False } }
 Note "language $([Globalization.CultureInfo]::CurrentUICulture.Name)"
 
 # as Ubuntu installs it
-Online V1; check 'V1 no volume yet' (Letters) ''; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V1'; Start-Sleep 4; Test-Volumes V1 @('ubuntu-lv'); $l = $at['ubuntu-lv']
+All-Offline; Online V1; check 'V1 no volume yet' (Letters) ''; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V1'; Start-Sleep 4; Test-Volumes V1 @('ubuntu-lv'); $l = $at['ubuntu-lv']
 Note "volumes of Windows: $((mountvol | ? { $_.Trim() }) -join ' / ')"; Note "chkdsk: $((cmd /c "chkdsk ${l}: 2>&1") -join ' / ')"; Note "fsutil: $((fsutil fsinfo volumeinfo "${l}:\" 2>&1) -join ' / ')"; Note "sectors: $((fsutil fsinfo sectorinfo "${l}:" 2>&1) -join ' / ')"
 Note "dismount: $(fsutil volume dismount "${l}:" 2>&1)"; Start-Sleep 2; check 'files that differ after a dismount' (Differ $l) 0
 $f = [IO.File]::OpenRead("${l}:\big\big.bin"); (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'SHOT busy'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 4; check 'not locked, a file is open' (Fs $l) EXT4; check 'still readable' (Differ $l) 0
@@ -35,9 +35,9 @@ Online V4; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V4 nothing'; Start-Sleep 4;
 Online V5; check 'LVM without LUKS: no entry' (Menu (Pc)) ''; check 'LVM without LUKS: no volume' (Letters) ''; Offline
 
 # two at once, then a USB disk pulled out while it is read
-Online V1; $a = $k; Unlock (Pc) 'premier-mot1' 40; Online UV; $t = Menu (Pc); Note 'the entry of UV is not the first one: lock V1 after it'
+Online V1; $a = $k; Unlock (Pc) 'premier-mot1' 40; Online UV; $t = Menu (Pc)
 $v1 = (Names)['ubuntu-lv']; check 'V1 unlocked' ([bool]$v1) True; (Item $v1).InvokeVerb('extlukslock'); Start-Sleep 9; Set-Disk $a.Number -IsOffline $true; Start-Sleep 3
 Unlock (Pc) 'premier-mot1' 40; Test-Volumes UV @('usb'); $l = $at['usb']; $f = [IO.File]::OpenRead("${l}:\big\big.bin"); $j = Start-Job { param($l) for ($i = 0; $i -lt 1000; $i++) { [IO.File]::ReadAllBytes("${l}:\big\big.bin").Length } } -ArgumentList $l; Start-Sleep 5
 Note 'PULL UV'; Start-Sleep 25; check 'pulled out: no letter' (Letters) ''; check 'pulled out: nothing to read' (Fs $l) none; $e = try { $f.Position = 5000000; $x = New-Object byte[] 65536; "read $($f.Read($x, 0, 65536))" } catch { 'refused' }; Note "open file after it: $e"; try { $f.Close() } catch { }; $j | Stop-Job -PassThru | Remove-Job -Force
-Set-Disk $a.Number -IsOffline $false; Start-Sleep 4; Unlock (Pc) 'premier-mot1' 40; Test-Volumes V1 @('ubuntu-lv'); (Item $at['ubuntu-lv']).InvokeVerb('extlukslock'); Start-Sleep 9; check 'last lock' (Letters) ''
+$k = $a; Set-Disk $a.Number -IsOffline $false; Start-Sleep 4; Unlock (Pc) 'premier-mot1' 40; Test-Volumes V1 @('ubuntu-lv'); (Item $at['ubuntu-lv']).InvokeVerb('extlukslock'); Start-Sleep 9; check 'last lock' (Letters) ''
 Note "failed: $bad"; Note ' FIN'

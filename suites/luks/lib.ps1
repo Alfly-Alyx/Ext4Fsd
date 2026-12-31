@@ -37,7 +37,8 @@ function Item($l) { $shell.NameSpace(17).Items() | ? { $_.Path -eq "${l}:\" } }
 function Menu($i) { if ($i -is [string]) { $m = [M]::List($i); Note "menu: $m"; if ($m -match 'Unlock with ExtFS') { return 'Unlock with ExtFS' }; if ($m -match '(^|/ )Lock ') { return 'Lock' }; return '' }
   $t = Get-Date; $m = @($i.Verbs() | % { $_.Name.Replace('&', '') } | ? { $_ }); Note "menu in $([int]((Get-Date) - $t).TotalMilliseconds) ms: $($m -join ' / ')"; (@($m | ? { $_ -match '^(Unlock.*|Lock)$' }) -join ' ') }
 function Type-It($s) { foreach ($c in $s.ToCharArray()) { Note "KEY $(if ($c -eq '-') { 'minus' } else { $c })"; Start-Sleep -Milliseconds 700 }; Note 'KEY ret' }
-function Ask($i) { if ($i -is [string]) { Note "chosen: $([M]::Choose($i, 'Unlock with ExtFS'))" } else { $i.InvokeVerb('extluksunlock') } }
+# in This PC: the volume of the disk $k, there is a list if several can be unlocked
+function Ask($i) { if ($i -is [string]) { $c = [M]::Choose($i, 'Unlock with ExtFS', "(disk $($k.Number),"); if ($c -like 'no entry*') { $c = [M]::Choose($i, 'Unlock with ExtFS...') }; Note "chosen: $c" } else { $i.InvokeVerb('extluksunlock') } }
 # the window of the passphrase has to be in front
 Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -53,6 +54,8 @@ function Front { $f = [Win]::Front(); if ($f -notlike 'Windows Security*') { Not
 function Unlock($i, $s, $wait) { Ask $i; Start-Sleep 10; Front; Type-It $s; Start-Sleep $wait }
 function Fs($l) { $f = try { [IO.DriveInfo]::new($l).DriveFormat } catch { '' }; if ($f) { $f } else { 'none' } }
 function Online($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"; Set-Disk $k.Number -IsOffline $false; Start-Sleep 4 }
+# Windows puts all of them online when it starts
+function All-Offline { Get-Disk | ? { !$_.IsBoot -and !$_.IsSystem -and !$_.IsOffline } | % { Set-Disk $_.Number -IsOffline $true }; Start-Sleep 3 }
 function Offline { Set-Disk $k.Number -IsOffline $true; Start-Sleep 3 }
 # the letter of the only partition of the disk
 function Letter { "$((Get-Partition -DiskNumber $k.Number | ? Type -ne Reserved | select -First 1).DriveLetter)".Trim([char]0, ' ') }
