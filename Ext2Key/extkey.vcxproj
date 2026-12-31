@@ -75,6 +75,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="encrypt.cpp" />
     <ClCompile Include="extkey.cpp" />
     <ClCompile Include="keyfile.c" />
     <ClCompile Include="luks.c" />
@@ -89,6 +90,7 @@
     <ClCompile Include="argon2\blake2\blake2b.c" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="extkey.h" />
     <ClInclude Include="keyfile.h" />
     <ClInclude Include="luks.h" />
     <ClInclude Include="luksconv.h" />
