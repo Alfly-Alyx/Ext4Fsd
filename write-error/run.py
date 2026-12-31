@@ -61,10 +61,14 @@ def rec(what, value): say('##', what, ':', value); results.append((what, value))
 def mon(cmd):
     s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(W + '/mon'); o = b''
     try:
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
+        while not o.endswith(b'(qemu) '):
+            x = s.recv(4096); o += x
+            if not x: break
         s.sendall(cmd.encode() + b'\n'); o = b''
-        while not o.endswith(b'(qemu) '): o += s.recv(4096)
-    except socket.timeout: pass
+        while not o.endswith(b'(qemu) '):
+            x = s.recv(4096); o += x
+            if not x: break # after quit
+    except (socket.timeout, OSError): pass
     s.close(); t = o.decode(errors='replace').split('\n', 1)[-1].replace('(qemu) ', '').strip()
     if t and not cmd.startswith('info'): say('monitor', cmd, '->', t)
     return t
@@ -176,6 +180,7 @@ def meta(serial, l, kind):
 THREE = [(46 * MB, 65536), (110 * MB, 65536), (182 * MB, 65536)]
 LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S'), ('JMETA', 'ext4-nojournal', 'meta', meta, 'W'), ('NCOPY', 'ntfs', THREE, copies, 'N'), ('EPROT', 'ext4', [], protect, 'P'), ('NPROT', 'ntfs', [], protect, 'Q')]
 if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
+if NAME == 'n119': LIST = [x for x in LIST if x[0] in ('ECOPY', 'EPROT', 'NPROT')]
 if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
@@ -204,6 +209,7 @@ except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
-try: q.wait(90)
-except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
+t = time.time()
+try: q.wait(600); rec('shutdown', '%.0f s' % (time.time() - t))
+except subprocess.TimeoutExpired: rec('shutdown', 'HANG, still running after 600 s'); screen('shutdown'); mon('nmi'); time.sleep(240); mon('quit'); time.sleep(3); q.kill()
 json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results]; sys.exit(code)
