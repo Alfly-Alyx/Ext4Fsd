@@ -2504,9 +2504,16 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             Status = STATUS_WRONG_VOLUME;
+            SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
+
+            /* The Vcb can't write any more. The purge needs the Fcb locks, that
+               can be held by a thread waiting for Journal.Lock. */
+            if (JournalLocked) {
+                ExReleaseResourceLite(&Vcb->Journal.Lock);
+                JournalLocked = FALSE;
+            }
             Ext2PurgeVolume(Vcb, FALSE);
 
-            SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
             ClearFlag(Vcb->TargetDeviceObject->Flags, DO_VERIFY_VOLUME);
 
             DEBUG(DL_INF, ( "Ext2VerifyVolume: Volume verify failed.\n"));
