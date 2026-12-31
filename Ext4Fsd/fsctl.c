@@ -3021,6 +3021,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         VcbResourceAcquired = FALSE;
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
+    ULONG           Tries = 0;
 
     __try {
 
@@ -3076,12 +3077,33 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             FcbResourceAcquired = FALSE;
         }
 
-        /* acquire bd lock to avoid bh creation */
-        ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
-        gdResourceAcquired = TRUE;
+        /* CcPurgeCacheSection waits until no block is pinned. A thread which has
+           pinned one, and needs a group desc block, would wait for s_gd_lock
+           forever: so keep the locks only when no block is in use. BhPinLock
+           stops new ones. */
+        while (TRUE) {
 
-        /* discard buffer_headers for group_desc */
-        Ext2DropBH(Vcb);
+            ExAcquireResourceExclusiveLite(&Vcb->BhPinLock, TRUE);
+            ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
+            gdResourceAcquired = TRUE;
+
+            /* discard buffer_headers for group_desc */
+            Ext2DropBH(Vcb);
+
+            if (NULL == rb_first(&Vcb->bd.bd_bh_root)) {
+                break;
+            }
+
+            ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
+            gdResourceAcquired = FALSE;
+
+            if (++Tries > 3000) { /* 30 seconds */
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: blocks still in use, not purged.\n"));
+                __leave;
+            }
+            Ext2Sleep(10);
+        }
 
         if (FlushBeforePurge) {
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
@@ -3104,6 +3126,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
         if (gdResourceAcquired) {
             ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+            ExReleaseResourceLite(&Vcb->BhPinLock);
         }
 
         if (FcbResourceAcquired) {
