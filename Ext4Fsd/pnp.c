@@ -269,6 +269,8 @@ Ext2PnpRemove (
 
         ExReleaseResourceLite(&Vcb->MainResource);
 
+        ExReleaseResourceLite(&Vcb->MainResource);
+
         //
         // Setup the Irp. We'll send it to the lower disk driver.
         //
@@ -350,6 +352,8 @@ Ext2PnpSurpriseRemove (
         if (Vcb->Luks) {
             Ext2LuksForget(Vcb->Luks);
         }
+
+        ExReleaseResourceLite(&Vcb->MainResource);
 
         ExReleaseResourceLite(&Vcb->MainResource);
 
