@@ -1301,7 +1301,9 @@ Again:
         BitmapCache = NULL;
         Ext2SaveGroup(IrpContext, Vcb, Group);
 
-        /* remove dirty MCB to prevent Volume's lazy writing. */
+        /* remove dirty MCB to prevent Volume's lazy writing. A buffer that is
+           still dirty would add it again when it's released. */
+        forget_freed_blocks(&Vcb->bd, Block, Count);
         if (Ext2RemoveBlockExtent(Vcb, NULL, Block, Count)) {
         } else {
             DbgBreak();
