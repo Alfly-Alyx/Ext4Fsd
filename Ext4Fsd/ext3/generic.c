@@ -719,9 +719,11 @@ Ext2SaveInodeXattr(IN PEXT2_IRP_CONTEXT IrpContext,
 	IN struct inode *Inode,
 	IN PEXT2_INODE InodeXattr)
 {
-	IO_STATUS_BLOCK     IoStatus;
+	struct ext4_inode      *ext4i;
+	struct ext4_inode_info  unused = {0};
 	LONGLONG            Offset = 0;
 	ULONG               InodeSize = Vcb->InodeSize;
+	ULONG               Start = EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize;
 	BOOLEAN             rc = 0;
 
 	/* There is no way to put EA information in such a small inode */
@@ -736,11 +738,20 @@ Ext2SaveInodeXattr(IN PEXT2_IRP_CONTEXT IrpContext,
 		goto errorout;
 	}
 
-	rc = Ext2SaveBuffer(IrpContext,
-									Vcb,
-									Offset + EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize,
-									InodeSize - EXT2_GOOD_OLD_INODE_SIZE - Inode->i_extra_isize,
-									(char *)InodeXattr + EXT2_GOOD_OLD_INODE_SIZE + Inode->i_extra_isize);
+	/* the checksum of the inode covers the attributes too */
+	ext4i = (struct ext4_inode *) Ext2AllocatePool(NonPagedPool, InodeSize, EXT2_INODE_MAGIC);
+	if (!ext4i) {
+		rc = FALSE;
+		goto errorout;
+	}
+
+	rc = Ext2LoadBuffer(NULL, Vcb, Offset, InodeSize, ext4i);
+	if (rc) {
+		RtlCopyMemory((char *)ext4i + Start, (char *)InodeXattr + Start, InodeSize - Start);
+		ext4_inode_csum_set(Inode, ext4i, &unused);
+		rc = Ext2SaveBuffer(IrpContext, Vcb, Offset, InodeSize, ext4i);
+	}
+	Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
 	if (rc && IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK)) {
 		Ext2StartFloppyFlushDpc(Vcb, NULL, NULL);
