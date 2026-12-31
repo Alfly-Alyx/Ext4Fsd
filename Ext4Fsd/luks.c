@@ -1156,14 +1156,6 @@ Ext2LvDispatchControl(PEXT2_LV_DEVICE Volume, PIRP Irp)
         return Ext2LvReturn(Irp, &Out, sizeof(Out));
     }
 
-    case IOCTL_STORAGE_GET_HOTPLUG_INFO: {
-        STORAGE_HOTPLUG_INFO Out;
-
-        RtlZeroMemory(&Out, sizeof(Out));
-        Out.Size = sizeof(Out);
-        return Ext2LvReturn(Irp, &Out, sizeof(Out));
-    }
-
     case IOCTL_VOLUME_GET_GPT_ATTRIBUTES: {
         VOLUME_GET_GPT_ATTRIBUTES_INFORMATION Out;
 
@@ -1196,8 +1188,9 @@ Ext2LvDispatchControl(PEXT2_LV_DEVICE Volume, PIRP Irp)
     case IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES:
         return Ext2LvTrim(Volume, Irp);
 
+    case IOCTL_STORAGE_GET_HOTPLUG_INFO:
     case IOCTL_STORAGE_QUERY_PROPERTY:
-        /* the disk: size of its sectors, SSD or not */
+        /* the disk: size of its sectors, SSD or not, can be unplugged or not */
         return Ext2LvForward(Volume, Irp);
     }
 
