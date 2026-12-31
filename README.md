@@ -10,10 +10,11 @@ It is a fork of [Ext4Fsd](https://github.com/bobranten/Ext4Fsd) by Bo Brantén, 
 
 ### Current state
 
-> **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is kept identical to the one of the original project, and the `extfs-windows` branch only adds this page and the `LICENSE` file.
+> **This fork has no release yet.** The work below is in development and spread over several branches. The `master` branch is kept identical to the one of the original project, and the `extfs-windows` branch adds this page and the `LICENSE` file, and leaves out the installation program.
 
 - The tests so far were mostly done in virtual machines with Windows Server 2022. Tests on Windows 10 and 11 are in progress.
 - The version in preparation is only for 64-bit Windows on Intel or AMD processors (x64), not for 32-bit Windows or ARM64.
+- There is no installation program. The version in preparation is [installed by hand](../../blob/test/all-prs/INSTALL.md).
 - Nothing has been tested on physical disks.
 - Keep a backup of your data before you try a driver built from this repository.
 
@@ -96,10 +97,11 @@ C'est un fork d'[Ext4Fsd](https://github.com/bobranten/Ext4Fsd), de Bo Brantén,
 
 ### État actuel
 
-> **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` reste identique à celle du projet d'origine, et la branche `extfs-windows` y ajoute seulement cette page et le fichier `LICENSE`.
+> **Ce fork n'a pas encore de version publiée.** Le travail décrit plus bas est en développement et réparti sur plusieurs branches. La branche `master` reste identique à celle du projet d'origine, et la branche `extfs-windows` y ajoute cette page et le fichier `LICENSE`, sans le programme d'installation.
 
 - Les essais ont surtout été faits dans des machines virtuelles sous Windows Server 2022. Ceux sous Windows 10 et 11 sont en cours.
 - La version en préparation est réservée à Windows 64 bits sur processeur Intel ou AMD (x64), pas à Windows 32 bits ni à ARM64.
+- Il n'y a pas de programme d'installation. La version en préparation s'[installe à la main](../../blob/test/all-prs/INSTALL.fr.md).
 - Rien n'a été essayé sur des disques physiques.
 - Gardez une sauvegarde de vos données avant d'essayer un pilote compilé depuis ce dépôt.
 
