@@ -1341,7 +1341,10 @@ int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
 //
 
 BOOLEAN
-Ext2IsBitLockerUnsafe(PEXT2_VCB Vcb);
+Ext2IsBitLockerUnsafe(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2IsBitLockerFile(PEXT2_MCB Mcb, BOOLEAN Folder);
 
 //
 // Block.c

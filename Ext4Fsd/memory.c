@@ -3002,7 +3002,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
 
         /* BitLocker refuses to write at some places of its volumes. Data would be lost
            there without an error, so don't write if the file system could use them */
-        if (Ext2IsBitLockerUnsafe(Vcb)) {
+        if (Ext2IsBitLockerUnsafe(IrpContext, Vcb)) {
             printk(KERN_ERR "EXT3-fs: %s: the areas of BitLocker aren't reserved, "
                    "mounting read-only.\n", Vcb->sb.s_id);
             SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);

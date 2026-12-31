@@ -40,6 +40,18 @@ static const UCHAR FveIdentifier[16] = {
     0x83, 0x99, 0xF6, 0xA3, 0x39, 0xE3, 0xD0, 0x01
 };
 
+/* {92A84D3B-DD80-4D0E-9E4E-B1E3284EAED8}, if only the used space was encrypted */
+static const UCHAR FveUsedIdentifier[16] = {
+    0x3B, 0x4D, 0xA8, 0x92, 0x80, 0xDD, 0x0E, 0x4D,
+    0x9E, 0x4E, 0xB1, 0xE3, 0x28, 0x4E, 0xAE, 0xD8
+};
+
+static BOOL IsIdentifier(const UCHAR *p)
+{
+    return memcmp(p, FveIdentifier, sizeof(FveIdentifier)) == 0 ||
+           memcmp(p, FveUsedIdentifier, sizeof(FveUsedIdentifier)) == 0;
+}
+
 static ULONGLONG Get64(const UCHAR *p)
 {
     ULONGLONG Value;
@@ -212,12 +224,10 @@ DWORD GetBitLockerRanges(HANDLE Volume, ULONGLONG VolumeSize, DWORD SectorSize,
 
         const UCHAR *Offsets = NULL;
 
-        if (memcmp(Buffer + FVE_TOGO_HEADER_OFFSETS - sizeof(FveIdentifier),
-                   FveIdentifier, sizeof(FveIdentifier)) == 0) {
+        if (IsIdentifier(Buffer + FVE_TOGO_HEADER_OFFSETS - sizeof(FveIdentifier))) {
             Offsets = Buffer + FVE_TOGO_HEADER_OFFSETS;
         } else if (memcmp(Buffer + 3, FVE_SIGNATURE, 8) == 0) {
-            if (memcmp(Buffer + FVE_HEADER_OFFSETS - sizeof(FveIdentifier),
-                       FveIdentifier, sizeof(FveIdentifier)) == 0) {
+            if (IsIdentifier(Buffer + FVE_HEADER_OFFSETS - sizeof(FveIdentifier))) {
                 Offsets = Buffer + FVE_HEADER_OFFSETS;
             } else {
                 rc = ERROR_NOT_SUPPORTED;

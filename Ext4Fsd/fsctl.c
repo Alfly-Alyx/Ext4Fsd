@@ -1831,14 +1831,18 @@ Ext2WriteSymlink (
 
     if (Size >= EXT2_LINKLEN_IN_INODE) {
 
+        /* the path and its final zero must fit in one block */
         if (Size >= BLOCK_SIZE) {
-            return STATUS_NAME_TOO_LONG;
+            Status = STATUS_NAME_TOO_LONG;
+            goto out;
         }
 
-        /* the rest of the block has to be zero */
+        /* write the whole block: it could have been used before, and e2fsck
+           takes a link for invalid if its path isn't followed by a zero */
         Block = Ext2AllocatePool(PagedPool, BLOCK_SIZE, 'NL2E');
         if (!Block) {
-            return STATUS_INSUFFICIENT_RESOURCES;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto out;
         }
         RtlZeroMemory(Block, BLOCK_SIZE);
         RtlCopyMemory(Block, Buffer, Size);
@@ -1885,6 +1889,7 @@ out:
     if (Block) {
         Ext2FreePool(Block, 'NL2E');
     }
+
     return Status;
 }
 
@@ -2923,7 +2928,6 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     NTSTATUS                Status = STATUS_UNSUCCESSFUL;
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
-    PDEVICE_OBJECT          VerifyDevice;
     BOOLEAN                 VcbResourceAcquired = FALSE;
     BOOLEAN                 JournalLocked = FALSE;
     ULONG                   ChangeCount = 0;
