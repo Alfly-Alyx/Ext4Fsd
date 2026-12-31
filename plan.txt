@@ -12,7 +12,6 @@ k2 all-dataloss dataloss all
 k2 all-journaling journal all
 k2 all-churn churn all
 x1 resize10 resize study
-x1 full rfull all
 x1 luks10 rluks next
 x2 resize11 resize study
 x2 crypt rcrypt next
