@@ -1,2 +1,2 @@
 # name  branch  what is built
-lk   feature/luks-lvm   sys key
+lw   test/luks-write-all   setup key
