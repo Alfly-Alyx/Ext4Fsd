@@ -1,6 +1,6 @@
 # The short run "blocks-only", included by run.py: freed blocks and attributes on full volumes, noncached writes that make
 # a file longer, and a disk that loses its cache and refuses everything for a while (nbd.py). cuts.py examines the logs.
-import collections, random, nbd
+import collections, random, threading, nbd
 usb = []; EXT3 = ['-O', '^extents,^64bit,^metadata_csum']
 sata = [('FRN4', ['-O', '^has_journal']), ('FRJ4', []), ('FRN3', ['-O', '^extents,^64bit,^metadata_csum,^has_journal']), ('FRJ3', EXT3)]
 cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3), ('LAT4', []), ('LAT3', EXT3), ('SPL4', []), ('HOL3', EXT3)]
@@ -125,8 +125,8 @@ def refused(serial, l):
         ps("Get-Date -Format o | Set-Content C:\\t\\since")
         while end is None or time.time() < end:
             now = time.time()
-            if off == 0 and now - t0 > a: D.refuse(); off = 1; t1 = now
-            if off == 1 and (seen and now > seen + wait_more or now > t1 + 60): D.accept(); off = 2; end = time.time() + 4; t2 = time.time()
+            if off == 0 and now - t0 > a: D.refuse(); off = 1; t1 = now; limit = threading.Timer(60, D.accept); limit.start() # Windows can try one request again for longer than do() waits
+            if off == 1 and (seen and now > seen + wait_more or now > t1 + 60): limit.cancel(); D.accept(); off = 2; end = time.time() + 4; t2 = time.time()
             when = ('before', 'refused', 'after')[off]; f = 'r%d\\f%d' % (i, k); n = 1000 + 777 * (k % 20); r = do('write', '%s:\\%s' % (l, f), 600 + k, n, 'keep', t=120, quiet=True); res[when][r[:70]] += 1; k += 1
             if r == 'ok': mark(serial, f.replace('\\', '/'), 600 + k - 1, n); files.append((f, 600 + k - 1, n)); do('close', '%s:\\%s' % (l, f), quiet=True)
             elif off == 1 and not seen: seen = time.time(); wait_more = rnd.random()
