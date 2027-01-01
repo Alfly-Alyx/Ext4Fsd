@@ -300,6 +300,37 @@ out:
     return rc;
 }
 
+/*
+ * Space behind the end of the file that was only allocated can be in many
+ * pieces after it was moved. Too many for one block of the tree: e2fsck would
+ * take that for an error, see write_tree. There is no data in it, so the last
+ * pieces are given up.
+ */
+static errcode_t cut_allocated(ext2_filsys fs, struct ext2_inode *inode,
+                               struct tree *t)
+{
+    blk64_t end = (EXT2_I_SIZE(inode) + fs->blocksize - 1) / fs->blocksize;
+    size_t max = (fs->blocksize - sizeof(struct ext3_extent_header)) /
+                 sizeof(struct ext3_extent) - 1;
+    size_t first = t->count;
+    struct map *m;
+    errcode_t rc = 0;
+    unsigned j;
+
+    while (first > 0 && t->map[first - 1].lblk >= end &&
+           t->map[first - 1].uninit) {
+        first--;
+    }
+    while (t->count - first > max && rc == 0) {
+        m = &t->map[--t->count];
+        for (j = 0; j < m->len && rc == 0; j++) {
+            rc = add_block(&unused, m->pblk + j);
+        }
+        ext2fs_iblk_sub_blocks(fs, inode, m->len);
+    }
+    return rc;
+}
+
 static void set_filesystems(ext2_filsys fs)
 {
     ext2_resize_t rfs = fs->priv_data;
@@ -378,6 +409,9 @@ errcode_t remap_block_iterate(ext2_filsys fs, ext2_ino_t ino, int flags,
     if (rc == 0 && ((ret & BLOCK_CHANGED) || old.bad_csum)) {
         for (i = 0; i < new.nodes.count && rc == 0; i++) {
             rc = add_block(&unused, new.nodes.list[i]);
+        }
+        if (rc == 0) {
+            rc = cut_allocated(fs, &inode, &new);
         }
         if (rc == 0) {
             rc = write_tree(fs, ino, &inode, &new, old.nodes.count, &spare);
