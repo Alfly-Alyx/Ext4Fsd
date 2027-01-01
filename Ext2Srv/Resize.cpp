@@ -170,12 +170,32 @@ BOOL Ext2StartResize()
     return g_rsThread != NULL;
 }
 
-/* FALSE: a volume is still being changed. The thread ends with the process */
+/* FALSE: a volume is still being changed */
 BOOL Ext2StopResize(DWORD Timeout)
 {
+    typedef BOOL (WINAPI *CANCEL_IO)(HANDLE);
+    CANCEL_IO   cancel;
+    int         i;
+
     if (!g_rsThread)
         return TRUE;
 
     SetEvent(g_rsStop);
-    return WaitForSingleObject(g_rsIdle, Timeout) == WAIT_OBJECT_0;
+    if (WaitForSingleObject(g_rsIdle, Timeout) != WAIT_OBJECT_0)
+        return FALSE;
+
+    /*
+     * The handle has to be closed before the service is reported as stopped.
+     * As long as it is open Windows believes that it can change the size, and
+     * the partition gets its new size before the filesystem.
+     */
+    cancel = (CANCEL_IO)GetProcAddress(GetModuleHandleA("kernel32.dll"),
+                                       "CancelSynchronousIo");
+    for (i = 0; i < 50; i++) {
+        if (cancel)
+            cancel(g_rsThread);
+        if (WaitForSingleObject(g_rsThread, 100) == WAIT_OBJECT_0)
+            break;
+    }
+    return TRUE;
 }
