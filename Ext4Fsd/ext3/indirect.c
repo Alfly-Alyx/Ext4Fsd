@@ -222,45 +222,64 @@ Ext2ForgetPromise(
     }
 }
 
-/* How many of these blocks of a file were promised ? */
-static ULONG
-Ext2CountPromised(
+/* Were these blocks of a file promised ? Number becomes smaller if it's not the
+   same for all of them. With Layer > 0, these are index blocks: each of them has
+   max_blocks_per_layer[Layer] blocks of the file, and Base is in the first. */
+static BOOLEAN
+Ext2IsPromised(
+    IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Layer,
     IN ULONG        Base,
-    IN ULONG        Number
+    IN OUT PULONG   Number
 )
 {
-    ULONG   Start, End;
+    ULONGLONG   First = 0, Unit = 1;
+    ULONGLONG   Start = Mcb->PromisedStart, End = Mcb->PromisedEnd;
+    ULONG       Left = Mcb->Promised;
+    ULONG       i;
 
     if (Mcb->Promised == 0) {
-        return 0;
+        return FALSE;
     }
+
     if (Layer > 0) {
-        return min(Number, Mcb->PromisedIndex);
+        for (i = 0; i < Layer; i++) {
+            First += Vcb->max_blocks_per_layer[i];
+        }
+        Unit = Vcb->max_blocks_per_layer[Layer];
+        Left = Mcb->PromisedIndex;
+    }
+    if (Left == 0 || End <= First) {
+        return FALSE;
     }
 
-    Start = max(Base, Mcb->PromisedStart);
-    End = min(Base + Number, Mcb->PromisedEnd);
+    Start = (Start > First) ? (Start - First) / Unit : 0;
+    End = (End - First + Unit - 1) / Unit;
+    Base = (ULONG)((Base - First) / Unit);
 
-    return (End > Start) ? min(End - Start, Mcb->Promised) : 0;
+    if (Base >= End) {
+        return FALSE;
+    }
+    if (Base < Start) {
+        *Number = (ULONG)min(*Number, Start - Base);
+        return FALSE;
+    }
+    *Number = (ULONG)min(*Number, End - Base);
+    *Number = min(*Number, Left);
+
+    return TRUE;
 }
 
-/* These blocks of a file are allocated */
+/* Blocks that were promised are allocated */
 static VOID
 Ext2KeepPromise(
     IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Layer,
-    IN ULONG        Base,
     IN ULONG        Number
 )
 {
-    Number = Ext2CountPromised(Mcb, Layer, Base, Number);
-    if (Number == 0) {
-        return;
-    }
-
     if (Layer > 0) {
         Mcb->PromisedIndex -= Number;
     } else {
@@ -325,7 +344,11 @@ Ext2ExpandLast(
 {
     PULONG      pData = NULL;
     ULONG       i;
+    BOOLEAN     bPromised;
     NTSTATUS    Status = STATUS_SUCCESS;
+
+    /* otherwise the block of the last call would be freed after an error */
+    *Block = 0;
 
     if (Layer > 0 || IsMcbDirectory(Mcb)) {
 
@@ -344,9 +367,11 @@ Ext2ExpandLast(
         INC_MEM_COUNT(PS_BLOCK_DATA, pData, BLOCK_SIZE);
     }
 
-    /* the volume can have no other free blocks than those that were promised */
+    /* The volume can have no other free blocks than those that were promised. The
+       caller asks again for what follows them. */
+    bPromised = Ext2IsPromised(Vcb, Mcb, Layer, Base, Number);
     if (IrpContext) {
-        if (Ext2CountPromised(Mcb, Layer, Base, *Number)) {
+        if (bPromised) {
             SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED);
         } else {
             ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED);
@@ -371,7 +396,9 @@ Ext2ExpandLast(
         goto errorout;
     }
 
-    Ext2KeepPromise(Vcb, Mcb, Layer, Base, *Number);
+    if (bPromised) {
+        Ext2KeepPromise(Vcb, Mcb, Layer, *Number);
+    }
 
     /* increase inode i_blocks */
     Mcb->Inode.i_blocks += (*Number << (BLOCK_BITS - 9));
@@ -673,26 +700,25 @@ Ext2ExpandBlock(
          * try to make all leaf block continuous to avoid fragments
          */
 
-        Number = min(SizeArray, ((*Extra + (Start & (BLOCK_SIZE/4 - 1))) * 4 / BLOCK_SIZE));
-        Wanted = 0;
+        Slot = min(SizeArray, ((*Extra + (Start & (BLOCK_SIZE/4 - 1))) * 4 / BLOCK_SIZE));
         DEBUG(DL_BLK, ("Ext2ExpandBlock: SizeArray=%xh Extra=%xh Start=%xh %xh\n",
-                       SizeArray, *Extra, Start, Number ));
-
-        for (i=0; i < Number; i++) {
-            if (BlockArray[i] == 0) {
-                Wanted += 1;
-            }
-        }
+                       SizeArray, *Extra, Start, Slot ));
 
         i = 0;
-        while (Wanted > 0) {
+        while (i < Slot) {
 
-            Number = Wanted;
+            for (Number = 0; i + Number < Slot &&
+                             BlockArray[i + Number] == 0; Number++);
+            if (Number == 0) {
+                i++;
+                continue;
+            }
+
             Status = Ext2ExpandLast(
                          IrpContext,
                          Vcb,
                          Mcb,
-                         Base,
+                         Base + i * (BLOCK_SIZE/4),
                          Layer,
                          NULL,
                          Hint,
@@ -704,13 +730,9 @@ Ext2ExpandBlock(
             }
 
             ASSERT(Number > 0);
-            Wanted -= Number;
             while (Number) {
-                if (BlockArray[i] == 0) {
-                    BlockArray[i] = Block++;
-                    Number--;
-                }
-                i++;
+                BlockArray[i++] = Block++;
+                Number--;
             }
         }
 
@@ -802,7 +824,7 @@ Ext2ExpandBlock(
                              IrpContext,
                              Vcb,
                              Mcb,
-                             Base,
+                             Base + i * Vcb->max_blocks_per_layer[Layer],
                              Layer,
                              &pData,
                              Hint,
@@ -1043,7 +1065,10 @@ Ext2TruncateBlock(
                 CcSetDirtyPinnedData(Bcb, NULL);
                 Ext2AddVcbExtent(Vcb, Offset, (LONGLONG)BLOCK_SIZE);
 
-                if (*Extra || Ext2IsBlockEmpty(pData, BLOCK_SIZE/4)) {
+                /* the blocks that stay can be promised without being allocated:
+                   they still need this index block */
+                if (*Extra || (Mcb->Promised == 0 &&
+                               Ext2IsBlockEmpty(pData, BLOCK_SIZE/4))) {
 
                     /* Ext2TruncateBlock clears it. If this block stays in
                        MetaExts, it's freed again when the file is deleted,
