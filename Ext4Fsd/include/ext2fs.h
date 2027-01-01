@@ -673,6 +673,11 @@ typedef struct _EXT2_JOURNAL {
     // be lost, so nothing can be committed until the volume is mounted again
     LONG                        WriteFailed;
 
+    // A change of the metadata could not be written to the cache, because memory
+    // was missing for a long time. Nothing more is committed, and programs that
+    // flush a file get an error.
+    LONG                        ChangeLost;
+
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
 
@@ -2803,6 +2808,12 @@ Ext2CheckExtent(
 
 VOID
 Ext2ClearAllExtents(PLARGE_MCB  Zone);
+
+VOID
+Ext2ChangeLost (IN PEXT2_VCB Vcb);
+
+LONG
+Ext2ChangeFilter (IN PEXT2_VCB Vcb, IN NTSTATUS Status);
 
 BOOLEAN
 Ext2AddVcbExtent (
