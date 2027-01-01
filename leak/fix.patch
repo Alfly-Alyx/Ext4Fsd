@@ -50,10 +50,10 @@ index 44230aa..9cef197 100644
      _endthread();
  }
 diff --git a/Ext4Fsd/block.c b/Ext4Fsd/block.c
-index bc1574d..2bbefe5 100644
+index e8f49ce..ff815ca 100644
 --- a/Ext4Fsd/block.c
 +++ b/Ext4Fsd/block.c
-@@ -448,6 +448,7 @@ Ext2SubmitBlocks(
+@@ -525,6 +525,7 @@ Ext2SubmitBlocks(
                                       Irp );
  
                  if (!Mdl)  {
@@ -61,7 +61,7 @@ index bc1574d..2bbefe5 100644
                      Status = STATUS_INSUFFICIENT_RESOURCES;
                      __leave;
                  }
-@@ -561,7 +562,8 @@ Ext2SubmitBlocks(
+@@ -638,7 +639,8 @@ Ext2SubmitBlocks(
          } else {
  
              if (Ext2CanIWait()) {
@@ -71,7 +71,7 @@ index bc1574d..2bbefe5 100644
                      Status = MasterIrp->IoStatus.Status;
                  }
                  if (pContext) {
-@@ -572,6 +574,9 @@ Ext2SubmitBlocks(
+@@ -649,6 +651,9 @@ Ext2SubmitBlocks(
                  if (bMasterCompleted) {
                      IrpContext->Irp = NULL;
                      Status = STATUS_PENDING;
@@ -82,37 +82,10 @@ index bc1574d..2bbefe5 100644
              }
          }
 diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
-index c05e90b..1fa7306 100644
+index 0e25176..661e859 100644
 --- a/Ext4Fsd/create.c
 +++ b/Ext4Fsd/create.c
-@@ -1473,15 +1473,18 @@ Openit:
-             if (BooleanFlagOn(DesiredAccess,  FILE_GENERIC_READ) &&
-                 !Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanRead)) {
-                 Status = STATUS_ACCESS_DENIED;
-+                Ext2DerefMcb(Mcb);
-                 __leave;
-             }
-             if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
-                 if (BooleanFlagOn(DesiredAccess,  FILE_WRITE_DATA | FILE_APPEND_DATA |
-                                   FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD)) {
-                     Status = STATUS_ACCESS_DENIED;
-+                    Ext2DerefMcb(Mcb);
-                     __leave;
-                 } else if (IsFlagOn(Options, FILE_DELETE_ON_CLOSE )) {
-                     Status = STATUS_CANNOT_DELETE;
-+                    Ext2DerefMcb(Mcb);
-                     __leave;
-                 }
-             }
-@@ -1496,6 +1499,7 @@ Openit:
-                                        DELETE | WRITE_DAC | WRITE_OWNER |
-                                        MAXIMUM_ALLOWED))) {
-                 Status = STATUS_ACCESS_DENIED;
-+                Ext2DerefMcb(Mcb);
-                 __leave;
-             }
- 
-@@ -2034,6 +2038,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
+@@ -2072,6 +2072,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
                                       &(Vcb->ShareAccess), TRUE);
  
          if (!NT_SUCCESS(Status)) {
@@ -121,10 +94,10 @@ index c05e90b..1fa7306 100644
          }
      } else {
 diff --git a/Ext4Fsd/fileinfo.c b/Ext4Fsd/fileinfo.c
-index e615a9f..60ea5ef 100644
+index 1d311eb..088e96b 100644
 --- a/Ext4Fsd/fileinfo.c
 +++ b/Ext4Fsd/fileinfo.c
-@@ -1607,7 +1607,9 @@ Ext2SetRenameInfo(
+@@ -1658,7 +1658,9 @@ Ext2SetRenameInfo(
              goto errorout;
          }
  
@@ -134,7 +107,7 @@ index e615a9f..60ea5ef 100644
          FileName = TargetObject->FileName;
          TargetDcb = NULL;   /* not referred yet, it is searched again below */
      }
-@@ -2029,7 +2031,9 @@ Ext2SetLinkInfo(
+@@ -2104,7 +2106,9 @@ Ext2SetLinkInfo(
              goto errorout;
          }
  
@@ -145,10 +118,10 @@ index e615a9f..60ea5ef 100644
          TargetDcb = NULL;   /* not referred yet, it is searched again below */
      }
 diff --git a/Ext4Fsd/fsctl.c b/Ext4Fsd/fsctl.c
-index 0820da2..eb5c7f6 100644
+index 5fc2d5e..fcce520 100644
 --- a/Ext4Fsd/fsctl.c
 +++ b/Ext4Fsd/fsctl.c
-@@ -836,6 +836,9 @@ Ext2QueryExtentMappings(
+@@ -868,6 +868,9 @@ Ext2QueryExtentMappings(
                           &Extent);
  
              if (!NT_SUCCESS(Status)) {
@@ -159,10 +132,10 @@ index 0820da2..eb5c7f6 100644
              }
  
 diff --git a/Ext4Fsd/linux.c b/Ext4Fsd/linux.c
-index 349cb7a..3420838 100644
+index 71b91e3..64a85e6 100644
 --- a/Ext4Fsd/linux.c
 +++ b/Ext4Fsd/linux.c
-@@ -709,6 +709,11 @@ again:
+@@ -735,6 +735,11 @@ again:
          ExReleaseResourceLite(&bdev->bd_bh_lock);
  
      } __finally {
@@ -175,10 +148,10 @@ index 349cb7a..3420838 100644
      }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index 1c280cc..a180f0a 100644
+index 5d11d64..6189080 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
-@@ -477,6 +477,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
+@@ -493,6 +493,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
          if (!NT_SUCCESS(Status)) {
              if (de)
                  Ext2FreeEntry(de);
@@ -186,7 +159,7 @@ index 1c280cc..a180f0a 100644
          }
      }
  
-@@ -3214,6 +3215,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
+@@ -3295,6 +3296,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
      Ext2CryptDestroyVcb(Vcb);
  
      Ext2DropBH(Vcb);
@@ -194,7 +167,7 @@ index 1c280cc..a180f0a 100644
  
      if (Vcb->bd.bd_bh_cache)
          kmem_cache_destroy(Vcb->bd.bd_bh_cache);
-@@ -3579,15 +3581,10 @@ Ext2QueryUnusedBH(PEXT2_VCB Vcb, PLIST_ENTRY head)
+@@ -3660,15 +3662,10 @@ Ext2QueryUnusedBH(PEXT2_VCB Vcb, PLIST_ENTRY head)
              continue;
          }
  
@@ -214,7 +187,7 @@ index 1c280cc..a180f0a 100644
      }
  
      wake = IsListEmpty(&Vcb->bd.bd_bh_free);
-@@ -3697,33 +3694,29 @@ Ext2QueryUnusedFcb(PEXT2_VCB Vcb, PLIST_ENTRY list)
+@@ -3778,33 +3775,29 @@ Ext2QueryUnusedFcb(PEXT2_VCB Vcb, PLIST_ENTRY list)
      LARGE_INTEGER   start, now;
  
      ULONG           count = 0;
@@ -256,7 +229,7 @@ index 1c280cc..a180f0a 100644
          }
  
          Ext2UnlinkFcb(Fcb);
-@@ -3734,18 +3727,62 @@ again:
+@@ -3815,18 +3808,62 @@ again:
          }
      }
  
@@ -326,7 +299,7 @@ index 1c280cc..a180f0a 100644
  }
  
  /* Reaper thread to release Fcb */
-@@ -3758,6 +3795,8 @@ Ext2FcbReaperThread(
+@@ -3839,6 +3876,8 @@ Ext2FcbReaperThread(
      PEXT2_VCB       Vcb = NULL;
      LIST_ENTRY      List, *Link;
      LARGE_INTEGER   Timeout;
@@ -335,7 +308,7 @@ index 1c280cc..a180f0a 100644
  
      BOOLEAN         GlobalAcquired = FALSE;
      BOOLEAN         DidNothing = FALSE;
-@@ -3781,8 +3820,6 @@ Ext2FcbReaperThread(
+@@ -3862,8 +3901,6 @@ Ext2FcbReaperThread(
              } else if (NonWait) {
                  Timeout.QuadPart = (LONGLONG)-10*1000*100;
                  NonWait = FALSE;
@@ -344,7 +317,7 @@ index 1c280cc..a180f0a 100644
              } else {
                  Timeout.QuadPart = (LONGLONG)-10*1000*1000*20; /* 20 seconds */
              }
-@@ -3808,7 +3845,9 @@ Ext2FcbReaperThread(
+@@ -3889,7 +3926,9 @@ Ext2FcbReaperThread(
                   Link  = Link->Flink ) {
  
                  Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
@@ -355,7 +328,7 @@ index 1c280cc..a180f0a 100644
                  if (!IsMounted(Vcb) || IsDispending(Vcb)) {
                      Pending = TRUE;
                  }
-@@ -3839,13 +3878,19 @@ Ext2FcbReaperThread(
+@@ -3920,13 +3959,19 @@ Ext2FcbReaperThread(
  
                      Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                      Link = Link->Flink;

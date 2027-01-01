@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: next, ref: test/next }, { n: fix, ref: test/next } ] } }
+    strategy: { matrix: { include: [ { n: next, ref: bc1ded8d897a982be7bd207455abacebe7fcbb2a }, { n: old, ref: bc1ded8d897a982be7bd207455abacebe7fcbb2a, patch: fix-old.patch }, { n: fix, ref: test/next, patch: fix.patch } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -17,7 +17,7 @@ jobs:
       - shell: pwsh
         run: |
           git log -1 --oneline
-          if ('${{ matrix.n }}' -eq 'fix') { git apply --whitespace=nowarn --ignore-whitespace bench\leak\fix.patch; if ($LASTEXITCODE) { exit 1 }; git diff --stat }
+          if ('${{ matrix.patch }}') { git apply --whitespace=nowarn --ignore-whitespace 'bench\leak\${{ matrix.patch }}'; if ($LASTEXITCODE) { exit 1 }; git diff --stat }
           $sd = "/p:SolutionDir=$pwd\"
           foreach ($p in 'Ext4Fsd\Ext4Fsd.vcxproj', 'Ext2Srv\Ext2Srv.vcxproj', 'Ext2Mgr\Ext2Mgr.vcxproj') { msbuild $p /p:Configuration=Release /p:Platform=x64 $sd /p:SignMode=Off /v:m; if ($LASTEXITCODE) { exit 1 } }
           mkdir up | Out-Null
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ next, fix ], part: [ 'stop,refused' ] } }
+    strategy: { fail-fast: false, matrix: { n: [ next, old, fix ], part: [ 'stop,refused' ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
