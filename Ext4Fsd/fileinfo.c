@@ -826,7 +826,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 NotifyFilter |= FILE_NOTIFY_CHANGE_ATTRIBUTES;
 
                 if (IsFlagOn(FBI->FileAttributes, FILE_ATTRIBUTE_READONLY)) {
-                    Ext2SetOwnerReadOnly(Inode->i_mode);
+                    /* files can be created in a read-only directory, which Linux
+                       would refuse to the owner */
+                    if (!bIsDirectory) {
+                        Ext2SetOwnerReadOnly(Inode->i_mode);
+                    }
                 } else {
                     Ext2SetOwnerWritable(Inode->i_mode);
                 }
@@ -1483,6 +1487,7 @@ Ext2SetDispositionInfo(
     PIO_STACK_LOCATION IrpSp;
     NTSTATUS status = STATUS_SUCCESS;
     PEXT2_MCB  Mcb = Fcb->Mcb;
+    PEXT2_MCB  NameMcb = Ccb->SymLink ? Ccb->SymLink : Mcb;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -1492,6 +1497,10 @@ Ext2SetDispositionInfo(
 
         DEBUG(DL_INF, ( "Ext2SetDispositionInformation: Removing %wZ.\n",
                         &Mcb->FullName));
+
+        if (IsMcbReadonly(Ext2InodeMcb(NameMcb))) {
+            return STATUS_CANNOT_DELETE;
+        }
 
         if (Ccb->SymLink) {
             /* the link was followed, but only the link is to be deleted:
@@ -1750,6 +1759,11 @@ Ext2SetRenameInfo(
                                            FILE_NOTIFY_CHANGE_FILE_NAME,
                                            FILE_ACTION_REMOVED);
                 }
+                goto errorout;
+            }
+
+            if (IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
@@ -2136,6 +2150,11 @@ Ext2SetLinkInfo(
 
             /* it's already a name of this file */
             if (Ext2InodeMcb(ExistingMcb) == Ext2InodeMcb(Mcb)) {
+                goto errorout;
+            }
+
+            if (IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
+                Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
 
