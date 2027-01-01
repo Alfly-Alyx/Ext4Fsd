@@ -107,7 +107,7 @@ public static class Agent {
               if (kind == 8) { s.Position = z; s.Write(b, z, n); Buffer.BlockCopy(b, z, want, z, n); if (i % 2 == 0) s.Flush(true); continue; }
               s.SetLength(z); if (kind == 6) { s.SetLength(size); Array.Clear(want, z, size - z); } else { s.Position = z; s.Write(b, z, size - z); Buffer.BlockCopy(b, z, want, z, size - z); } } } }
         if (!th.Join(60000)) { stuck++; count("STUCK"); return "stuck after " + kinds[kind]; } h.Dispose(); string q = kind == 3 ? g : f;
-        if (want == null ? File.Exists(q) : !Same(File.ReadAllBytes(q), want)) { bad++; where += " " + kinds[kind] + " file " + files; }
+        if (want == null) { int w = 0; while (File.Exists(q) && w < 50) { Thread.Sleep(100); w++; } if (w > 0) count(w < 50 ? "name freed late, another program had it open" : "NAME NOT FREED"); } if (want == null ? File.Exists(q) : !Same(File.ReadAllBytes(q), want)) { bad++; where += " " + kinds[kind] + " file " + files; }
         // what is on the disk, not in the cache
         if (want != null) { using (var s = new FileStream(q, FileMode.Open, FileAccess.ReadWrite)) s.Flush(true); string why = Disk(q, want); if (why != "") { bad++; where += " " + kinds[kind] + " file " + files + " on the disk: " + why; } }
         if (keep) { string to = l + ":\\other\\kept" + kind + ".bin"; File.Move(q, to); using (var h2 = System.Security.Cryptography.SHA256.Create()) kept += " kept" + kind + "=" + BitConverter.ToString(h2.ComputeHash(want)).Replace("-", "").ToLower(); } else if (want != null) File.Delete(q);
