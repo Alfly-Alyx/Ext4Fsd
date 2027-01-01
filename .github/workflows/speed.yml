@@ -49,21 +49,6 @@ jobs:
           foreach ($z in Get-ChildItem d -Recurse -Filter *.zst -EA 0) { $o = $z.DirectoryName; "########## $($o.Substring($pwd.Path.Length))"
             zstd -q -d $z.FullName -o $o\x.dmp; & $kd -z $o\x.dmp -y "$o;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $o -cf kd.txt | Select-Object -First 6000; Remove-Item $o\x.dmp }
           exit 0
-  dumps:
-    needs: vm
-    if: always()
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { pattern: "dump-*", path: d }
-      - shell: pwsh
-        run: |
-          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
-          foreach ($z in Get-ChildItem d -Recurse -Filter *.zst -EA 0) { $o = $z.DirectoryName; "########## $($o.Substring($pwd.Path.Length))"
-            zstd -q -d $z.FullName -o $o\x.dmp; & $kd -z $o\x.dmp -y "$o;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $o -cf kd.txt | Select-Object -First 6000; Remove-Item $o\x.dmp }
-          exit 0
   clean:
     needs: [ build, vm ]
     if: always()
