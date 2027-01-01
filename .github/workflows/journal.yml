@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: "sys-${{ contains(fromJSON('["resets","tails"]'), matrix.n) && 'after' || matrix.n }}", path: journal/sys }
+        with: { name: "sys-${{ (matrix.n == 'resets' || matrix.n == 'tails') && 'after' || matrix.n }}", path: journal/sys }
       - if: contains(fromJSON('["memold","memory","shortage","tails"]'), matrix.n)
         run: rm journal/stall-only
       - if: matrix.n == 'after'
