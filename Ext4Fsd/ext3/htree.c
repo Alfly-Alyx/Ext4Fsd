@@ -264,6 +264,12 @@ struct buffer_head *ext3_bread(struct ext2_icb *icb, struct inode *inode,
         return bh;
     }
 
+    /* A directory without this block. Block 0 of the volume isn't part of it. */
+    if (lbn == 0) {
+        *err = -EIO;
+        return NULL;
+    }
+
     bh = sb_getblk(inode->i_sb, lbn);
     if (!bh) {
         *err = -ENOMEM;
@@ -302,6 +308,13 @@ struct buffer_head *ext3_append(struct ext2_icb *icb, struct inode *inode,
 
         /* save parent directory's inode */
         Ext2SaveInode(icb, dcb->Vcb, inode);
+
+    } else {
+
+        /* the volume is full: the directory keeps its size */
+        dcb->Header.AllocationSize.QuadPart = inode->i_size;
+        *err = Ext2LinuxError(status);
+        return NULL;
     }
 
     return ext3_bread(icb, inode, *block, err);

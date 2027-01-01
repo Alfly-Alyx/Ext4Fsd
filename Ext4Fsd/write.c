@@ -1423,23 +1423,19 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     Fcb->Header.AllocationSize.QuadPart = AllocationSize.QuadPart;
                     SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_WRITE);
                 }
-                ExReleaseResourceLite(&Fcb->PagingIoResource);
-                PagingIoResourceAcquired = FALSE;
-
-                if (ByteOffset.QuadPart >= Fcb->Header.AllocationSize.QuadPart) {
-                    if (NT_SUCCESS(Status)) {
-                        DbgBreak();
-                        Status = STATUS_UNSUCCESSFUL;
-                    }
-                    __leave;
-                }
 
                 /* not enough space: don't write only a part of the data, many
-                   programs don't notice that. Cleanup frees the new blocks. */
+                   programs don't notice that */
                 if (ByteOffset.QuadPart + Length > Fcb->Header.AllocationSize.QuadPart) {
                     if (NT_SUCCESS(Status)) {
                         Status = STATUS_DISK_FULL;
                     }
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, Last.QuadPart);
+                }
+                ExReleaseResourceLite(&Fcb->PagingIoResource);
+                PagingIoResourceAcquired = FALSE;
+
+                if (ByteOffset.QuadPart + Length > Fcb->Header.AllocationSize.QuadPart) {
                     __leave;
                 }
 
