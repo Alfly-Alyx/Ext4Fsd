@@ -688,6 +688,12 @@ Again:
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
+    } else {
+        /* These blocks would be missing in the next transaction, and the file
+           system would be damaged. So nothing is committed any more until the
+           volume is mounted again. */
+        DbgPrint("Ext2Fsd: no memory to remember modified metadata.\n");
+        InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
     }
 
     return rc;
@@ -714,6 +720,8 @@ Ext2RemoveVcbExtent (
     Length = (Length >> Vcb->IoUnitBits);
 
 Again:
+
+    rc = TRUE;
 
     __try {
         FsRtlRemoveLargeMcbEntry(
