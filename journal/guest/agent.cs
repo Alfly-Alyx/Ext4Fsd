@@ -52,6 +52,9 @@ public static class Agent {
   static string Append(string f, int seed, int n) { const int B = 16384; var d = Data(seed, n * B); var mem = VirtualAlloc(IntPtr.Zero, (IntPtr)B, 0x3000, 4); int r;
     using (var h = CreateFileW(f, 0xC0000000, 3, IntPtr.Zero, 2, 0x20000080, IntPtr.Zero)) { if (h.IsInvalid) return "open error " + Marshal.GetLastWin32Error();
       for (int i = 0; i < n; i++) { Marshal.Copy(d, i * B, mem, B); if (!WriteFile(h, mem, B, out r, IntPtr.Zero) || r != B) return "write " + i + " error " + Marshal.GetLastWin32Error(); Thread.Sleep(8); } } return "ok"; }
+  // the file exists and is on the disk: it is made shorter, then longer (size: without a write, write: with new data in the cache), or its data is replaced (new)
+  static string Shorter(string f, int seed, int cut, int to, string mode) { var b = Data(seed, to); for (int i = 0; i < to; i++) b[i] |= 1;
+    using (var s = new FileStream(f, mode == "new" ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 1)) { if (mode != "new") s.SetLength(cut); if (mode == "size") s.SetLength(to); else { s.Position = cut; s.Write(b, cut, to - cut); } Thread.Sleep(300); } return "ok"; }
   static string Small(string d, int n) { Directory.CreateDirectory(d); var b = Data(7, 2000); var t = DateTime.Now; string e1 = "", e2 = ""; int bad = 0, lost = 0;
     for (int i = 0; i < n; i++) try { File.WriteAllBytes(d + "\\p" + i, b); } catch (Exception e) { if (bad++ == 0) e1 = " first: " + e.Message; } int ms = (int)(DateTime.Now - t).TotalMilliseconds;
     for (int i = 0; i < n; i++) try { if (!Same(File.ReadAllBytes(d + "\\p" + i), b)) throw new Exception("wrong data p" + i); } catch (Exception e) { if (lost++ == 0) e2 = " first: " + e.Message; }
@@ -100,7 +103,7 @@ public static class Agent {
           FileStream s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 1, k == 3 || k == 8 ? (FileOptions)0x20000000 | FileOptions.WriteThrough : FileOptions.None);
           if (k == 3 || k == 8) { IntPtr m = Marshal.AllocHGlobal(n + 4096), al = new IntPtr((m.ToInt64() + 4095) & ~4095L); Marshal.Copy(b, 0, al, n); int x; bool ok = WriteFile(s.SafeFileHandle, al, n, out x, IntPtr.Zero); int e = Marshal.GetLastWin32Error(); Marshal.FreeHGlobal(m); if (!ok) throw new Exception("write error " + e); }
           else if (k == 2 || k == 5) s.SetLength(n); else if (k != 0) s.Write(b, 0, n);
-          if (k >= 6) { cut = n - 1 - i * 37 % 3000; s.SetLength(cut); } if (k == 1 || k == 3 || k == 4 || k >= 6) Buffer.BlockCopy(b, 0, w, 0, cut);
+          if (k >= 6) { cut = n - 1 - i * 37 % 3000; if (k != 8) s.SetLength(cut); else { long z = cut; if (!SetFileInformationByHandle(s.SafeFileHandle, 6, ref z, 8)) throw new Exception("shorter: error " + Marshal.GetLastWin32Error()); } } if (k == 1 || k == 3 || k == 4 || k >= 6) Buffer.BlockCopy(b, 0, w, 0, cut);
           if (k != 4 && k != 5 && k != 7) { s.Close(); s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 1); }
           if (k == 8) { cap = n + 20000; Array.Resize(ref w, cap); s.SetLength(cap); if (!Same(Direct(f, cap), w)) { bad++; first += " read before the mapping: " + what + " cut=" + cut; } string z = Later(f, cap, w); if (z != "") { bad++; first += " asynchronous read: " + z + " " + what + " cut=" + cut; } } using (var mm = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(s, null, cap, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.ReadWrite, null, HandleInheritability.None, false)) using (var v = mm.CreateViewAccessor(0, cap)) { var q = new byte[cap]; if (k != 8) v.ReadArray(0, q, 0, cap); if (k != 8 && !Same(q, w)) { bad++; first += " mapped: " + what; } v.Write(cap - 1, (byte)7); w[cap - 1] = 7; }
           s.Close(); if (k == 8 && !Same(Direct(f, cap), w)) { bad++; first += " on the disk: " + what + " cut=" + cut; } if (!Same(File.ReadAllBytes(f), w)) { bad++; first += " read: " + what; } done++;
@@ -143,6 +146,7 @@ public static class Agent {
       case "fill": { var t = DateTime.Now; int files = 0, blocks = 0; string e = ""; foreach (int z in new int[] { 64, 8, 1 }) while (true) { try { using (var s = new FileStream(a[1] + files, FileMode.Create)) s.Write(Data(files, z * 4096), 0, z * 4096); files++; blocks += z; } catch (Exception x) { e = x.Message; try { File.Delete(a[1] + files); } catch (Exception) { } break; } } return files + " files, " + blocks + " blocks in " + (int)(DateTime.Now - t).TotalMilliseconds + " ms, then " + e; }
       case "isdir": return Directory.Exists(a[1]) ? "yes" : "no";
       case "reserve": using (var s = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite)) { long z = long.Parse(a[2]); int n = int.Parse(a[4]); bool ok = SetFileInformationByHandle(s.SafeFileHandle, 5, ref z, 8); int e = Marshal.GetLastWin32Error(); s.Write(Data(int.Parse(a[3]), n), 0, n); return ok ? "ok" : "error " + e; }
+      case "shorter": return Shorter(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]), a[5]);
       case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "race": return Race(a[1], int.Parse(a[2]));

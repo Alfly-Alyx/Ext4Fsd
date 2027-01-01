@@ -1,9 +1,9 @@
 # The short run "blocks-only", included by run.py: freed blocks and attributes on full volumes, noncached writes that make
 # a file longer, and a disk that loses its cache and refuses everything for a while (nbd.py). cuts.py examines the logs.
 import collections, random, threading, nbd
-usb = []; EXT3 = ['-O', '^extents,^64bit,^metadata_csum']
+usb = []; EXT3 = ['-O', '^extents,^64bit,^metadata_csum']; EXT2 = ['-O', '^extents,^64bit,^metadata_csum,^has_journal']
 sata = [('FRN4', ['-O', '^has_journal']), ('FRJ4', []), ('FRN3', ['-O', '^extents,^64bit,^metadata_csum,^has_journal']), ('FRJ3', EXT3)]
-cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3), ('LAT4', []), ('LAT3', EXT3), ('SPL4', []), ('HOL3', EXT3)]
+cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3), ('LAT4', []), ('LAT3', EXT3), ('SPL4', []), ('HOL3', EXT3), ('APP2', EXT2), ('SHR4', []), ('SHR3', EXT3), ('SHR2', EXT2)]
 ONLY = open('blocks-only').read().split() # the disks to use, all of them if the file is empty
 sata, cuts = [[x for x in y if not ONLY or x[0] in ONLY] for y in (sata, cuts)]
 def full_disk(serial, sig, opts):
@@ -28,7 +28,7 @@ def compare(serial, files, parts=(), scattered=()):
     x = sh('mount', '-o', 'loop,ro,noload', p, m); assert x.returncode == 0, x.stderr; wrong = 0; absent = 0; blocks = []
     for f, seed, n in files:
         if not os.path.exists(m + '/' + f): absent += 1; continue
-        got = open(m + '/' + f, 'rb').read(); want = data(seed, n)
+        got = open(m + '/' + f, 'rb').read(); want = n if isinstance(n, bytes) else data(seed, n); n = len(want)
         if got != want:
             wrong += 1; d = [k for k in range(0, n, 4096) if got[k:k + 4096] != want[k:k + 4096]]; blocks += ['%s block %d (%d different) starts with %s' % (f, d[0] // 4096, len(d), got[d[0]:d[0] + 8].hex())] if d else ['%s size %d' % (f, len(got))]
     for f, off, seed, n in parts: # written inside a longer file
@@ -77,6 +77,24 @@ def grow(serial, l):
     for f, _, _ in files:
         if f[0] == 'k': do('close', '%s:\\%s' % (l, f), quiet=True)
     rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, files)
+def shorter(serial, l):
+    """Files that are on the disk get shorter, then longer, or their data is replaced, while small files are flushed: never the old data after the new end."""
+    attach(serial, l); rnd = random.Random(serial); res = collections.Counter(); files = []
+    for g in range(1, 5): do('delete', '%s:\\g\\g%d' % (l, g), quiet=True)
+    for g in range(12):
+        todo = []
+        for k, mode in enumerate(('size', 'write', 'new')):
+            n = rnd.randint(20000, 60000); cut = 0 if mode == 'new' else rnd.randint(1, n - 1); to = cut + rnd.randint(1, 4000 if g % 2 else 30000); to += to == n; seed = 1000 + 10 * g + k
+            f = 'short_%s_%d_%d_%d_%d' % (mode, g, n, cut, to); r = do('write', '%s:\\%s' % (l, f), seed, n, 'keep', quiet=True); res['before ' + r[:60]] += 1
+            if r == 'ok': do('close', '%s:\\%s' % (l, f), quiet=True); mark(serial, f, seed, -to); todo.append((f, seed, n, cut, to, mode))
+        jobs = [(t, start('shorter', '%s:\\%s' % (l, t[0]), t[1] + 100, t[3], t[4], t[5])) for t in todo]
+        for i in range(4):
+            f = 'k%d-%d' % (g, i); r = do('write', '%s:\\%s' % (l, f), 500 + 10 * g + i, 3000 + i, 'keep', quiet=True); res[r[:60]] += 1
+            if r == 'ok': mark(serial, f, 500 + 10 * g + i, 3000 + i); files.append((f, 500 + 10 * g + i, 3000 + i)); do('close', '%s:\\%s' % (l, f), quiet=True)
+        for (f, seed, n, cut, to, mode), j in jobs:
+            r = wait(j, 60, 'shorter'); res[mode + ' ' + r[:60]] += 1
+            if r == 'ok': files.append((f, 0, data(seed, n)[:cut] + (bytes(to - cut) if mode == 'size' else bytes(x | 1 for x in data(seed + 100, to)[cut:]))))
+    rec('shorter ' + serial, dict(res)); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, files)
 def full(serial, l):
     """A volume without free blocks: what fails must leave nothing behind, and work again when there is space."""
     attach(serial, l); files = []; short = lambda r: r[:60]
@@ -140,6 +158,6 @@ def blocks():
     # Windows gives the first letters to the disks by itself
     for (s, _), l in zip(sata, 'PQRS'): scenario('attributes ' + s, attributes, s, l)
     for s, l in zip(lossy, 'VU'): scenario('refused ' + s, refused, s, l)
-    todo = dict(CUT4=('cut', cutfreed, 'Z'), CUT3=('cut', cutfreed, 'O'), APP4=('grow', grow, 'X'), APP3=('grow', grow, 'W'), FUL4=('full', full, 'T'), FUL3=('full', full, 'Y'), LAT4=('late', late, 'R'), LAT3=('late', late, 'S'), SPL4=('split', split, 'U'), HOL3=('holes', holes, 'N'))
+    todo = dict(CUT4=('cut', cutfreed, 'Z'), CUT3=('cut', cutfreed, 'O'), APP4=('grow', grow, 'X'), APP3=('grow', grow, 'W'), FUL4=('full', full, 'T'), FUL3=('full', full, 'Y'), LAT4=('late', late, 'R'), LAT3=('late', late, 'S'), SPL4=('split', split, 'U'), HOL3=('holes', holes, 'N'), APP2=('grow', grow, 'Q'), SHR4=('shorter', shorter, 'P'), SHR3=('shorter', shorter, 'T'), SHR2=('shorter', shorter, 'Z'))
     for s, _ in cuts[::-1]: n, f, l = todo[s]; scenario(n + ' ' + s, f, s, l)
     for (s, _), l in zip(sata, 'PQRS'): scenario('freed ' + s, freed, s, l)

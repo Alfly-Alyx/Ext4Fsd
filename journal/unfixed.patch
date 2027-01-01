@@ -1,0 +1,235 @@
+diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
+index f729f54..a561593 100644
+--- a/Ext4Fsd/create.c
++++ b/Ext4Fsd/create.c
+@@ -720,11 +720,6 @@ Ext2ScanDir (
+                               dir_entry->name_len);
+             }
+             *dentry = de;
+-
+-        } else if (!NT_SUCCESS(IrpContext->DirStatus)) {
+-
+-            /* otherwise a second entry with the same name could be created */
+-            Status = IrpContext->DirStatus;
+         }
+ 
+     } __finally {
+diff --git a/Ext4Fsd/except.c b/Ext4Fsd/except.c
+index ec29629..a40cc4f 100644
+--- a/Ext4Fsd/except.c
++++ b/Ext4Fsd/except.c
+@@ -170,17 +170,6 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
+                 } else {
+                     Status = STATUS_VOLUME_DISMOUNTED;
+                 }
+-            } else if (IrpContext->MajorFunction == IRP_MJ_SET_INFORMATION &&
+-                       IsFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+-                       (Status == STATUS_CANT_WAIT ||
+-                        Status == STATUS_VERIFY_REQUIRED)) {
+-
+-                /* The memory manager makes a file longer while it creates a
+-                   section, and this thread has locked the file before. Another
+-                   thread would wait for this lock forever, and the volume can't
+-                   be verified with it: refuse the section. */
+-                Status = STATUS_FILE_LOCK_CONFLICT;
+-
+             } else {
+ 
+                 /* queue it again if our request is at top level */
+@@ -201,13 +190,6 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
+ 
+             Status = Ext2PagingWriteStatus(
+                          Irp, IrpContext->MajorFunction == IRP_MJ_WRITE, Status);
+-
+-            /* The cache manager gives a program this error of a page. But no
+-               program has locked the file: only memory was missing. */
+-            if (Status == STATUS_FILE_LOCK_CONFLICT &&
+-                !IsFlagOn(Irp->Flags, IRP_PAGING_IO)) {
+-                Status = STATUS_INSUFFICIENT_RESOURCES;
+-            }
+             Irp->IoStatus.Status = Status;
+ 
+             if (IoIsErrorUserInduced(Status)) {
+diff --git a/Ext4Fsd/ext3/commit.c b/Ext4Fsd/ext3/commit.c
+index 2ecb8d7..7f1164a 100644
+--- a/Ext4Fsd/ext3/commit.c
++++ b/Ext4Fsd/ext3/commit.c
+@@ -1074,28 +1074,19 @@ Ext2JournalWriteOversized(
+     __le16              State = Vcb->SuperBlock->s_state;
+     NTSTATUS            Status;
+ 
+-    /* the last transactions in the log are still valid after this */
+-    Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
++    /* the last transactions must not be replayed over what follows */
++    Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
+     if (NT_SUCCESS(Status)) {
+-        Status = Ext2JournalFlush(Vcb);
++        Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
+     }
+-    if (!NT_SUCCESS(Status)) {
+-        return Status;
++    if (NT_SUCCESS(Status)) {
++        Status = Ext2JournalFlush(Vcb);
+     }
+-
+-    /* but they must not be replayed over what follows */
+-    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
+-    Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
+     if (!NT_SUCCESS(Status)) {
+         return Status;
+     }
+ 
+     *Started = TRUE;
+-    Status = Ext2JournalFlush(Vcb);
+-    if (!NT_SUCCESS(Status)) {
+-        return Status;
+-    }
+-
+     Journal->TailBlocks = 0;
+     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
+     Ext2JournalSaveSuper(Vcb);
+@@ -1228,7 +1219,7 @@ Ext2JournalCommitAll(
+     if (Journal->PendingBlocks + Needed + 1 > Size) {
+         BOOLEAN Started = FALSE;
+ 
+-        /* it can be tried again if the log still has its transactions */
++        /* it can be tried again if nothing was written */
+         Status = Ext2JournalWriteOversized(Vcb, &Started);
+         if (!NT_SUCCESS(Status) && (Started || Journal->WriteFailed)) {
+             Ext2JournalAbort(Vcb, Status);
+@@ -1308,12 +1299,7 @@ writehome:
+         Status = Ext2JournalFlush(Vcb);
+     }
+     if (!NT_SUCCESS(Status)) {
+-        /* if only memory was missing, the log still has everything and a later
+-           commit does this again */
+-        if (Journal->WriteFailed || !IsMemoryMissing(Status) || !bAdded ||
+-            !Ext2JournalSetCommitted(Vcb)) {
+-            Ext2JournalAbort(Vcb, Status);
+-        }
++        Ext2JournalAbort(Vcb, Status);
+         return Status;
+     }
+ 
+diff --git a/Ext4Fsd/ext3/htree.c b/Ext4Fsd/ext3/htree.c
+index 61e8ed1..99701c3 100644
+--- a/Ext4Fsd/ext3/htree.c
++++ b/Ext4Fsd/ext3/htree.c
+@@ -2099,8 +2099,7 @@ int ext3_is_dir_empty(struct ext2_icb *icb, struct inode *inode)
+             ext3_warning(inode->i_sb, __FUNCTION__,
+                          "bad directory (dir #%lu) - no data block",
+                          inode->i_ino);
+-        /* it may not be deleted if it couldn't be read */
+-        return !err || err == -EIO;
++        return 1;
+     }
+     de = (struct ext3_dir_entry_2 *) bh->b_data;
+     de1 = ext3_next_entry(de);
+@@ -2127,8 +2126,6 @@ int ext3_is_dir_empty(struct ext2_icb *icb, struct inode *inode)
+                 if (err)
+                     ext3_error(sb, __FUNCTION__, "error %d reading directory"
+                                " #%lu offset %u", err, inode->i_ino, offset);
+-                if (err && err != -EIO)
+-                    return 0;
+                 offset += sb->s_blocksize;
+                 continue;
+             }
+@@ -2213,15 +2210,6 @@ static inline int search_dirblock(struct buffer_head * bh,
+  * The returned buffer_head has ->b_count elevated.  The caller is expected
+  * to brelse() it when appropriate.
+  */
+-/* A name isn't missing if a block of its directory couldn't be read. A block
+-   that doesn't exist at all (-EIO of ext3_bread) is no error. */
+-static void ext3_dir_error(struct ext2_icb *icb, int err)
+-{
+-    if (icb && err)
+-        icb->DirStatus = (err == -ENOMEM) ? STATUS_INSUFFICIENT_RESOURCES :
+-                                            STATUS_UNEXPECTED_IO_ERROR;
+-}
+-
+ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
+                                                   struct dentry *dentry,
+                                                   struct ext3_dir_entry_2 ** res_dir)
+@@ -2237,12 +2225,10 @@ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
+ 				   buffer */
+     int num = 0;
+     ext3_lblk_t  nblocks;
+-    int i, err = 0;
++    int i, err;
+     int namelen = dentry->d_name.len;
+ 
+     *res_dir = NULL;
+-    if (icb)
+-        icb->DirStatus = STATUS_SUCCESS;
+     if (namelen > EXT3_NAME_LEN)
+         return NULL;
+ 
+@@ -2256,11 +2242,8 @@ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
+          * return.  Otherwise, fall back to doing a search the
+          * old fashioned way.
+          */
+-        if (bh || (err != ERR_BAD_DX_DIR)) {
+-            if (!bh && err != -ENOENT)
+-                ext3_dir_error(icb, err);
++        if (bh || (err != ERR_BAD_DX_DIR))
+             return bh;
+-        }
+         dxtrace(printk("ext4_find_entry: dx failed, "
+                        "falling back\n"));
+     }
+@@ -2289,11 +2272,8 @@ restart:
+                     break;
+                 }
+                 num++;
+-                err = 0;
+                 bh = ext3_bread(icb, dir, b++, &err);
+                 bh_use[ra_max] = bh;
+-                if (!bh && err != -EIO)
+-                    ext3_dir_error(icb, err);
+             }
+         }
+         if ((bh = bh_use[ra_ptr++]) == NULL)
+diff --git a/Ext4Fsd/fileinfo.c b/Ext4Fsd/fileinfo.c
+index 718876b..a1d7766 100644
+--- a/Ext4Fsd/fileinfo.c
++++ b/Ext4Fsd/fileinfo.c
+@@ -1809,12 +1809,6 @@ Ext2SetRenameInfo(
+                  0
+              );
+ 
+-    /* without an answer, a second entry with the same name could be created */
+-    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+-        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+-        goto errorout;
+-    }
+-
+     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
+ 
+         if (!ReplaceIfExists) {
+@@ -2221,12 +2215,6 @@ Ext2SetLinkInfo(
+ 
+     Status = Ext2LookupFile(IrpContext, Vcb, &FileName,
+                             TargetMcb, &ExistingMcb, 0);
+-    /* without an answer, a second entry with the same name could be created */
+-    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+-        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+-        goto errorout;
+-    }
+-
+     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
+ 
+         if (!ReplaceIfExists) {
+diff --git a/Ext4Fsd/include/ext2fs.h b/Ext4Fsd/include/ext2fs.h
+index 1a1d9e0..4d8fbe6 100644
+--- a/Ext4Fsd/include/ext2fs.h
++++ b/Ext4Fsd/include/ext2fs.h
+@@ -1326,9 +1326,6 @@ typedef struct ext2_icb {
+     // The exception code when an exception is in progress
+     NTSTATUS            ExceptionCode;
+ 
+-    // Why a part of a directory couldn't be read by ext3_find_entry
+-    NTSTATUS            DirStatus;
+-
+ } EXT2_IRP_CONTEXT, *PEXT2_IRP_CONTEXT;
+ 
+ 

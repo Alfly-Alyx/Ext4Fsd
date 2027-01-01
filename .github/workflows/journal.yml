@@ -5,15 +5,17 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 3b75e517a39294a9ed2d74d3c8c75e720e812d58 }, { n: mapold, ref: 9a1c69c59eb7b38288f8be408d3fc1a988760b7a } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 374f38153473a01f24dee81e0e1d21d31d5876a1 }, { n: memory, ref: 374f38153473a01f24dee81e0e1d21d31d5876a1 }, { n: aimed, ref: 374f38153473a01f24dee81e0e1d21d31d5876a1 }, { n: aimold, ref: 374f38153473a01f24dee81e0e1d21d31d5876a1 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
       - uses: actions/checkout@v4
-        if: contains(fromJSON('["memold","memory","shortage"]'), matrix.n)
+        if: contains(fromJSON('["memold","memory","shortage","aimed","aimold"]'), matrix.n)
         with: { path: ci }
       - if: contains(fromJSON('["memold","memory","shortage"]'), matrix.n)
         run: python ci/journal/faults.py . ${{ matrix.n }}
+      - if: startsWith(matrix.n, 'aim')
+        run: python ci/journal/aims.py . ${{ matrix.n }}
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: |
@@ -32,15 +34,15 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ tails, mapold, swaps ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ after, tails, memory, aimed, aimold ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ (matrix.n == 'swaps' || matrix.n == 'tails') && 'after' || matrix.n }}", path: journal/sys }
-      - if: contains(fromJSON('["memold","memory","shortage","tails","mapold"]'), matrix.n)
+      - if: contains(fromJSON('["memold","memory","shortage","tails","mapold","aimed","aimold"]'), matrix.n)
         run: rm journal/stall-only
       - if: matrix.n == 'after'
-        run: rm journal/stall-only; echo REF4 APP3 FUL3 LAT3 HOL3 CUT3 > journal/blocks-only
+        run: rm journal/stall-only; echo SHR4 SHR3 SHR2 APP4 APP3 APP2 CUT3 FUL3 LAT3 HOL3 > journal/blocks-only
       - run: sudo -E LIMIT=100 bash run.sh ${{ matrix.n }}
         working-directory: journal
       - uses: actions/upload-artifact@v4

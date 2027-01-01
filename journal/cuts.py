@@ -27,7 +27,11 @@ def test(p, name, files, mount):
     for path, seed, n in files:
         o = p + '.x'; os.path.exists(o) and os.remove(o); sh('debugfs', '-R', 'dump /%s %s' % (path, o), p); got = open(o, 'rb').read() if os.path.exists(o) else None
         if n < 0: # a file that was growing: it can be shorter, but what is in it must be right (-n is its final length)
-            if got:
+            if got and path.startswith('short_'): # made shorter, then longer: the old data may only be there with the old size
+                _, mode, _, was, cut, to = path.split('_'); was, cut, to = int(was), int(cut), int(to); r.setdefault('grown', []).append(mode); o = data(seed, was); w = bytes(to) if mode == 'size' else bytes(x | 1 for x in data(seed + 100, to))
+                e = next((q for q in range(len(got)) if got[q] != (o[q] if q < was else 0) and not (q >= cut and got[q] == 0)), -1) if len(got) == was else next((q for q in range(len(got)) if got[q] != (o[q] if q < cut else w[q] if q < to else 0) and not (q >= cut and got[q] == 0)), -1)
+                if e >= 0: r.setdefault('old', []).append('%s length %d, wrong from %d: %s%s' % (path, len(got), e, got[e:e + 6].hex(), ', its own old data' if got[e:e + 6] == o[e:e + 6] else ''))
+            elif got:
                 r.setdefault('grown', []).append(path.split('/')[-1][0]); w = data(seed, -n)
                 if got != w[:len(got)]: k = next((q for q in range(min(len(got), -n)) if got[q] != w[q]), -n); (r['bad'] if 'nocache' in path else r.setdefault('old', [])).append('%s length %d, wrong from %d: %s' % (path, len(got), k, got[k:k + 6].hex()))
             continue
@@ -35,7 +39,7 @@ def test(p, name, files, mount):
     for q in (p, p + '.x'): os.path.exists(q) and os.remove(q)
     return r
 marks = json.load(open(W + '/marks.json')) if os.path.exists(W + '/marks.json') else {}
-for disk in [d for d in ('HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('%s/%s.start' % (W, d))] if os.path.exists('blocks-only') else ('CUK4', 'CUK3') if NAME == 'tails' else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
+for disk in [d for d in ('SHR4', 'SHR3', 'SHR2', 'APP2', 'HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('%s/%s.start' % (W, d))] if os.path.exists('blocks-only') else ('CUK4', 'CUK3') if NAME == 'tails' else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
     try:
         log = '%s/%s.log' % (W, disk); info = [(i, n, fl) for i, _, n, fl, _ in entries(log)]
         if not info: print('##', NAME, disk, 'no writes'); continue
@@ -72,7 +76,7 @@ for disk in [d for d in ('HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4',
                                 if z < .45: put(img, o, x)
                                 elif z < .6: put(img, o, x[:512 * rnd.randint(0, len(x) // 512)])
                         k += 1; p = '%s/%s.%d' % (S, disk, k); open(p, 'wb').write(img)
-                        old = [m[1:] for m in marks.get(disk, []) if m[0] < i]; files = [m for m in old if m[2] >= 0][-24 if os.path.exists('blocks-only') or disk[:3] == 'CUK' else -6:] + [m for m in old if m[2] < 0][-4:]
+                        old = [m[1:] for m in marks.get(disk, []) if m[0] < i]; files = [m for m in old if m[2] >= 0][-24 if os.path.exists('blocks-only') or disk[:3] == 'CUK' else -6:] + [m for m in old if m[2] < 0][-6:]
                         while len(jobs) >= 12: res.append(jobs.popleft().result())
                         jobs.append(ex.submit(test, p, '%s entry %d %s' % (disk, i, how), files, k % 3 == 0))
             res += [j.result() for j in jobs]

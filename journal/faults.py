@@ -15,5 +15,5 @@ s = s[:i] + a + '{\r\n    NTSTATUS Status;\r\n    InterlockedIncrement(&Ext2Moun
 open(D + 'fsctl.c', 'w', newline='').write(s.replace(a, a.replace('Ext2MountVolume', 'Ext2MountVolumeOnce'), 1))
 if sys.argv[2] == 'shortage': edit('misc.c', ('((ULONGLONG)10 * 10 * 1000 * 1000)', '((ULONGLONG)3 * 1000 * 1000)')); edit('ext3/indirect.c', ('Tries < 200', 'Tries < 6')); edit('ext3/generic.c', ('Tries >= 200', 'Tries >= 6'))
 edit('ext3/commit.c', ('    IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);', '    Ext2FaultNote(5); IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);'), ('    Ext2Sleep(50);', '    Ext2FaultNote(6); Ext2Sleep(50);'),
-     ('    DbgPrint("Ext2Fsd: journal aborted', '    Ext2FaultNote(7); DbgPrint("Ext2Fsd: journal aborted'), ('    Status = Ext2JournalCommitAll(Vcb);', '    Ext2FaultCommit(); Status = Ext2JournalCommitAll(Vcb); if (IsMemoryMissing(Status)) Ext2FaultNote(8);'))
+     ('    DbgPrint("Ext2Fsd: journal aborted', '    Ext2FaultNote(7); DbgPrint("Ext2Fsd: journal aborted'), ('    Status = Ext2JournalCommitAll(Vcb, bLogOnly);', '    Ext2FaultCommit(); Status = Ext2JournalCommitAll(Vcb, bLogOnly); if (IsMemoryMissing(Status)) Ext2FaultNote(8);'))
 edit('fsctl.c', ('no memory for the last commit.\\n"));', 'no memory for the last commit.\\n")); InterlockedIncrement(&Ext2Faults[9]);')); include('fsctl.c')

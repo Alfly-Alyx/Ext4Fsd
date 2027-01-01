@@ -316,6 +316,32 @@ def mapclose():
         rec('dismount ' + s, do('dismount', l, t=120)); s.startswith('NTF') or photo(s, 'mappings-and-closes')
     for s, l in (('NTFSA', 'N'), ('TSA4', 'P'), ('TSA3', 'Q')): attach(s, l); once(s, l, 40)
     for s, m in (('MCU4', 'E4'), ('MCU3', 'E3')): disk(s, m, 800 + int(s[-1])); k = plug(s, 'V'); once(s, 'V', 60); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
+def aimed(model):
+    """One chosen failure at a time (aims.h), on a USB key."""
+    s = 'AIM' + model[1]; disk(s, model, 900 + int(model[1])); k = plug(s, 'V'); aim = lambda i: do('isdir', 'V:\\aim%d' % i, quiet=True); files = []
+    hits = lambda: ps(r"$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Aims; if ($b) { (1..7 | % { [BitConverter]::ToInt32($b, 4*$_) }) -join ' ' } else { 'none' }")
+    def put(f, seed, n, mode='keep'):
+        r = do('write', 'V:\\' + f.replace('/', '\\'), seed, n, mode, quiet=True)
+        if r == 'ok': files.append((f, seed, n)); mode == 'keep' and do('close', 'V:\\' + f.replace('/', '\\'), quiet=True)
+        return r[:90]
+    for d in ('big', 'full'): do('mkdir', 'V:\\' + d)
+    for i, f in enumerate(('file1', 'file2', 'x', 'full/f', 'big/p7')): put(f, 50 + i, 3000 + i)
+    for i in range(300): do('write', 'V:\\big\\q%d' % i, 1, 10, 'close', quiet=True)
+    rec('dismount ' + s, do('dismount', 'V', t=120)); [do('isdir', 'V:\\' + d, quiet=True) for d in ('big', 'full')]; do('read', 'V:\\x', 52, 3002, quiet=True); aim(1)
+    r = ps(r"""function t($n,$b){ try { & $b; "$n accepted" } catch { "$n refused: $($_.Exception.InnerException.Message)" } }
+(t 'new file1' { [IO.File]::Open('V:\file1','CreateNew').Close() }), (t 'new big\p7' { [IO.File]::Open('V:\big\p7','CreateNew').Close() }), (t 'rename x to file2' { [IO.File]::Move('V:\x','V:\file2') }), (t 'rename x to big\p7' { [IO.File]::Move('V:\x','V:\big\p7') }), (t 'delete a folder that is not empty' { [IO.Directory]::Delete('V:\full') }) -join '; '""")
+    aim(0); rec('1 directory not read ' + s, r); rec('1 names ' + s, ps(r"""(('V:\','file1'),('V:\','file2'),('V:\','x'),('V:\','full'),('V:\big\','p7') | % { $n=$_[1]; "$n=$(@([IO.Directory]::GetFileSystemEntries($_[0]) | ? { $_.EndsWith('\' + $n) }).Count)" }) -join ' '""")); photo(s, '1', files)
+    aim(2); rec('2 cache without memory ' + s, put('w1', 60, 5000) + '; then: ' + put('w2', 61, 5000)); aim(0)
+    for a, what in ((3, 'final place'), (4, 'larger than the journal'), (6, 'larger, without a failure')):
+        b = [put('b%d-%d' % (a, i), 100 * a + i, 3000 + i) for i in range(6)]; h = hits(); aim(a); r = [put('h%d-%d' % (a, i), 100 * a + 50 + i, 3000 + 400 * i) for i in range(40)]; x = do('flush', 'V', t=90); aim(0); r += [put('i%d-%d' % (a, i), 100 * a + i, 2000 + i) for i in range(5)]
+        rec('%d %s %s' % (a, what, s), 'failures before: %s, now: %s; first %s, then %d of 45 written and flushed, %s; volume: %s' % (h, hits(), set(b), r.count('ok'), [(i, z) for i, z in enumerate(r) if z != 'ok'][:3], x)); photo(s, str(a), files)
+    y = [do('dismount', 'V', t=120) for _ in range(2)]; rec('dismount ' + s, y); photo(s, 'dismounted', files)
+    for a in (7, 5) if NAME == 'aimed' or model == 'E3' else (): # without the correction, the program is expected to hang
+        aim(a)
+        try: r = ps(r"""try { [IO.File]::WriteAllBytes('V:\m%d', (New-Object byte[] 5000)); $m = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile('V:\m%d', 'Open', $null, 50000); $m.Dispose(); 'mapped' } catch { "refused: $($_.Exception.InnerException.Message)" }; (Get-Item V:\m%d).Length""" % (a, a, a), 60)
+        except Hang as e: rec('%d section %s' % (a, s), 'HANG, %s' % e); screen('hang-%s-%d' % (s, a)); raise SystemExit('the program hangs')
+        aim(0); rec('%d section %s' % (a, s), '%s; failures: %s' % (r, hits()))
+    rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'end', files)
 def race(serial, l):
     attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
@@ -339,12 +365,13 @@ if BLOCKS: exec(open('blocks.py').read())
 else:
     usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
     sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
+    if NAME in ('aimed', 'aimold'): usb = []; sata = [('FIX4', 'E4')]
     if NAME in ('tails', 'mapold'): sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
     cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]; keys = [('CUK4', 'E4'), ('CUK3', 'E3')] if NAME == 'tails' else []
-    if keys: cuts = []
+    if keys or NAME in ('aimed', 'aimold'): cuts = []
     mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
     for i, (s, m) in enumerate(usb + sata + cuts + keys): disk(s, m, i + 1)
-    for s, o in () if keys else mkfs.items():
+    for s, o in mkfs.items() if cuts else ():
         p = W + '/new'; open(p, 'wb').truncate(48 << 20); x = sh('mkfs.ext4', '-q', '-F', *o, p); assert x.returncode == 0, x.stderr
         os.makedirs(W + '/mp', exist_ok=True); x = sh('mount', '-o', 'loop', p, W + '/mp'); assert x.returncode == 0, x.stderr; os.mkdir(W + '/mp/linux'); sh('umount', W + '/mp')
         say(s, sh('dumpe2fs', '-h', p).stdout.replace('\n', '; ')); 
@@ -372,6 +399,7 @@ try:
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
     if NAME == 'swaps': scenario('swaps', swap, 'qdqdqd'); raise SystemExit('end of the short run')
+    if NAME in ('aimed', 'aimold'): [scenario('aimed ' + m, aimed, m) for m in ('E4', 'E3')]; raise SystemExit('end of the short run')
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
     if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); scenario('mappings and closes', mapclose); [scenario('cut ' + s, keycut, s, l) for (s, _), l in zip(keys, 'KL')]; raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
