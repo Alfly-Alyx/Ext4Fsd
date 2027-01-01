@@ -164,6 +164,13 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
 
             Status = Ext2PagingWriteStatus(
                          Irp, IrpContext->MajorFunction == IRP_MJ_WRITE, Status);
+
+            /* The cache manager gives a program this error of a page. But no
+               program has locked the file: only memory was missing. */
+            if (Status == STATUS_FILE_LOCK_CONFLICT &&
+                !IsFlagOn(Irp->Flags, IRP_PAGING_IO)) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            }
             Irp->IoStatus.Status = Status;
 
             if (IoIsErrorUserInduced(Status)) {
