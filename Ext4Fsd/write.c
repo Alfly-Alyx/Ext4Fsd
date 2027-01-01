@@ -225,6 +225,35 @@ Ext2ZeroDisk (
     return IoStatus.Status;
 }
 
+NTSTATUS
+Ext2ZeroBlocks (
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Block,
+    IN ULONG        Number
+    )
+{
+    LONGLONG        Offset = (LONGLONG)(Block << BLOCK_BITS);
+    LONGLONG        End = Offset + ((LONGLONG)Number << BLOCK_BITS);
+    ULONG           Size;
+    PVOID           Zeros;
+    NTSTATUS        Status = STATUS_SUCCESS;
+
+    Zeros = Ext2AllocatePool(NonPagedPool, EXT2_ZERO_SIZE, EXT2_DATA_MAGIC);
+    if (!Zeros) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RtlZeroMemory(Zeros, EXT2_ZERO_SIZE);
+
+    for (; Offset < End && NT_SUCCESS(Status); Offset += Size) {
+        Size = (ULONG)min(End - Offset, EXT2_ZERO_SIZE);
+        Status = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros, Offset, Size);
+    }
+
+    Ext2FreePool(Zeros, EXT2_DATA_MAGIC);
+
+    return Status;
+}
+
 /* Write zeros to the blocks of a file from Start to End, but not to its holes.
    Without Partial, the end of the sector with Start is already zero. */
 static NTSTATUS

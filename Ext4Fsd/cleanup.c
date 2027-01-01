@@ -279,7 +279,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                    ext3 volume, and e2fsck would make the file longer. */
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE) ||
                     Fcb->Header.AllocationSize.QuadPart >=
-                    Fcb->Mcb->Inode.i_size + BLOCK_SIZE) {
+                    (LONGLONG)Fcb->Mcb->Inode.i_size + (LONGLONG)BLOCK_SIZE) {
 
                     LARGE_INTEGER Size;
 
