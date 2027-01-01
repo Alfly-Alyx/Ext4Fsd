@@ -1,7 +1,7 @@
 /* Only for the tests, never in the driver: memory is missing for 3 seconds out of 20, so often in the middle of an operation. Every fifth time
    it is for 15 seconds, and a part of the allocations succeeds. */
 #pragma once
-__declspec(selectany) volatile LONG Ext2Faults[15];
+__declspec(selectany) volatile LONG Ext2Faults[16];
 __declspec(selectany) volatile LONG Ext2FaultSeed;
 __declspec(selectany) volatile LONG Ext2Mounting; /* a volume that is not mounted can't be tested */
 static __inline BOOLEAN Ext2Fault(int Kind, ULONG Percent)
@@ -29,7 +29,20 @@ static __inline BOOLEAN Ext2FaultRaise(void) { ExRaiseStatus(STATUS_INSUFFICIENT
 #define ExAllocateFromNPagedLookasideList(l) (Ext2Fault(12, 30) ? NULL : (ExAllocateFromNPagedLookasideList)(l))
 #define FsRtlAddLargeMcbEntry(...) (Ext2Fault(3, 30) ? FALSE : (FsRtlAddLargeMcbEntry)(__VA_ARGS__))
 #ifdef FAULTS_COMMIT
-#define CcCopyRead(...) (Ext2Fault(1, 50) ? Ext2FaultRaise() : (CcCopyRead)(__VA_ARGS__))
+/* One read of each commit is refused once, with an error that isn't missing memory: the first read of the first commit, the second of the second... */
+static LONG Ext2FaultCommits, Ext2FaultReads;
+static __inline void Ext2FaultCommit(void) { Ext2FaultReads = 0; InterlockedIncrement(&Ext2FaultCommits); }
+static __inline BOOLEAN Ext2FaultSingle(void)
+{
+#ifdef FAULTS_SINGLE
+    if (Ext2Mounting || InterlockedIncrement(&Ext2FaultReads) != Ext2FaultCommits % 40) return FALSE;
+    InterlockedIncrement(&Ext2Faults[15]); return TRUE;
+#else
+    return FALSE;
+#endif
+}
+#define CcCopyRead(...) (Ext2FaultSingle() ? FALSE : Ext2Fault(1, 50) ? Ext2FaultRaise() : (CcCopyRead)(__VA_ARGS__))
+#define Ext2ReadSync(...) (Ext2FaultSingle() ? STATUS_IO_DEVICE_ERROR : (Ext2ReadSync)(__VA_ARGS__))
 #define Ext2AllocatePool(t, s, g) ((g) == 'SJ2E' && Ext2Fault(4, 50) ? NULL : (Ext2AllocatePool)(t, s, g))
 #endif
 #ifdef FAULTS_BLOCK
