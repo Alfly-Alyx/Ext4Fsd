@@ -550,6 +550,27 @@ Ext2LuksIsSame(PEXT2_LUKS_DEVICE Luks)
     return Same;
 }
 
+/* Another file system can be mounted on the volume of the disk since, for the new media: it
+   must not be asked to verify because of a write of the old one */
+static BOOLEAN
+Ext2LuksSetVerify(PEXT2_LUKS_DEVICE Luks)
+{
+    PDEVICE_OBJECT  Device;
+    BOOLEAN         Mine = FALSE;
+    KIRQL           Irql;
+
+    IoAcquireVpbSpinLock(&Irql);
+    if (Luks->RealDevice->Vpb && IsFlagOn(Luks->RealDevice->Vpb->Flags, VPB_MOUNTED)) {
+        Device = Luks->RealDevice->Vpb->DeviceObject;
+        Mine = Device && Device->DriverObject == Luks->Device->DriverObject &&
+               ((PEXT2_VCB)Device->DeviceExtension)->Luks == Luks;
+    }
+    if (Mine)
+        SetFlag(Luks->RealDevice->Flags, DO_VERIFY_VOLUME);
+    IoReleaseVpbSpinLock(Irql);
+    return Mine;
+}
+
 /* Before each write: is the media still the one that was unlocked? The disk refuses a request
    after a change only if a file system is mounted on its volume. None is when it has logical
    volumes: the disk driver would do the write again on the new media */
@@ -557,6 +578,7 @@ static NTSTATUS
 Ext2LuksCheckMedia(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
 {
     ULONG       Changes;
+    BOOLEAN     Verify;
     NTSTATUS    Status;
 
     if (!Luks->Removable)
@@ -565,16 +587,16 @@ Ext2LuksCheckMedia(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
     if (!NT_SUCCESS(Status))
         return Status;
     if (Changes == Luks->Changes)
-        return Luks->Changed ? STATUS_MEDIA_WRITE_PROTECTED : STATUS_SUCCESS;
+        return Luks->Changed ? STATUS_NO_SUCH_DEVICE : STATUS_SUCCESS;
 
     /* the same one is back: the file system verifies it. Another one: nothing is written on it */
-    SetFlag(Luks->RealDevice->Flags, DO_VERIFY_VOLUME);
-    if (Irp->Tail.Overlay.Thread)
+    Verify = !IsListEmpty(&Luks->Volumes) || Ext2LuksSetVerify(Luks);
+    if (Verify && Irp->Tail.Overlay.Thread)
         IoSetHardErrorOrVerifyDevice(Irp, Luks->RealDevice);
     Luks->Changed = !Ext2LuksIsSame(Luks);
     KeMemoryBarrier();
     Luks->Changes = Changes;
-    return STATUS_VERIFY_REQUIRED;
+    return Verify ? STATUS_VERIFY_REQUIRED : STATUS_NO_SUCH_DEVICE;
 }
 
 /* for a mount: with a reference, that the volume keeps in Vcb->Luks */
@@ -938,8 +960,16 @@ Ext2LvSegment(PEXT2_LV_DEVICE Volume, ULONGLONG Offset, PULONGLONG Start)
 static VOID
 Ext2LvSetVerify(PEXT2_LV_DEVICE Volume, PIRP Irp)
 {
+    PDEVICE_OBJECT  RealDevice = Volume->Luks->RealDevice;
+    KIRQL           Irql;
+
     InterlockedIncrement(&Volume->Luks->Resets);
-    ClearFlag(Volume->Luks->RealDevice->Flags, DO_VERIFY_VOLUME);
+    /* no file system answers there, except if the disk has another media now */
+    IoAcquireVpbSpinLock(&Irql);
+    if (!RealDevice->Vpb || !IsFlagOn(RealDevice->Vpb->Flags, VPB_MOUNTED) ||
+        IsFlagOn(RealDevice->Vpb->Flags, VPB_RAW_MOUNT))
+        ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+    IoReleaseVpbSpinLock(Irql);
     SetFlag(Volume->Device->Flags, DO_VERIFY_VOLUME);
     IoSetHardErrorOrVerifyDevice(Irp, Volume->Device);
 }
