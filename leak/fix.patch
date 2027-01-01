@@ -175,7 +175,7 @@ index 349cb7a..3420838 100644
      }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index 1c280cc..44db6a6 100644
+index 1c280cc..a180f0a 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -477,6 +477,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
@@ -256,7 +256,7 @@ index 1c280cc..44db6a6 100644
          }
  
          Ext2UnlinkFcb(Fcb);
-@@ -3734,18 +3727,38 @@ again:
+@@ -3734,18 +3727,62 @@ again:
          }
      }
  
@@ -269,41 +269,73 @@ index 1c280cc..44db6a6 100644
 +    return count >= (ULONG)Ext2Global->MaxDepth;
 +}
 +
++#define EXT2_PURGE_MAX  32
++
 +/* The device was removed. The cache manager keeps a file whose last data could not
 +   be written, or whose cleanup was interrupted by an error, and this file keeps the
-+   Vcb: throw this data away, nobody can write it any more. */
-+static VOID
-+Ext2PurgeClosedFiles(PEXT2_VCB Vcb)
++   Vcb. Get such files, each with a reference, which also keeps the Vcb. */
++static ULONG
++Ext2GetClosedFiles(PEXT2_VCB Vcb, PEXT2_FCB *Files, ULONG Count)
 +{
 +    PEXT2_FCB       Fcb;
-+    PLIST_ENTRY     Next;
++    ULONG           left;
 +
 +    ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
 +
-+    for (Next = Vcb->FcbList.Flink; Next != &Vcb->FcbList; Next = Next->Flink) {
++    for (left = Vcb->FcbCount; left > 0 && Count < EXT2_PURGE_MAX &&
++                               !IsListEmpty(&Vcb->FcbList); left--) {
  
 -    if (retry) {
 -        if (++tries < (Vcb->FcbCount >> 4) )
 -            goto again;
-+        Fcb = CONTAINING_RECORD(Next, EXT2_FCB, Next);
-+        if (Fcb->OpenHandleCount != 0 || Fcb->ReferenceCount == 0 ||
-+            Fcb->SectionObject.DataSectionObject == NULL) {
-+            continue;
-+        }
++        /* the next ones have their turn the next time */
++        Fcb = CONTAINING_RECORD(RemoveHeadList(&Vcb->FcbList), EXT2_FCB, Next);
++        InsertTailList(&Vcb->FcbList, &Fcb->Next);
 +
-+        if (ExAcquireResourceExclusiveLite(&Fcb->MainResource, FALSE)) {
-+            CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, TRUE);
-+            ExReleaseResourceLite(&Fcb->MainResource);
++        if (Fcb->OpenHandleCount == 0 && Fcb->ReferenceCount != 0 &&
++            Fcb->SectionObject.DataSectionObject != NULL) {
++            Ext2ReferXcb(&Fcb->ReferenceCount);
++            Files[Count++] = Fcb;
 +        }
      }
  
      ExReleaseResourceLite(&Vcb->FcbLock);
--
+ 
 -    return 0;
++    return Count;
++}
++
++/* Throw their data away, nobody can write it any more. That can wait for the cache
++   manager: the locks of the driver and of the volume must not be held. */
++static VOID
++Ext2PurgeClosedFiles(PEXT2_FCB *Files, ULONG Count)
++{
++    PEXT2_FCB       Fcb;
++
++    while (Count > 0) {
++
++        Fcb = Files[--Count];
++        if (ExAcquireResourceExclusiveLite(&Fcb->MainResource, FALSE)) {
++            if (Fcb->OpenHandleCount == 0) {
++                CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, TRUE);
++            }
++            ExReleaseResourceLite(&Fcb->MainResource);
++        }
++        Ext2DerefXcb(&Fcb->ReferenceCount);
++    }
  }
  
  /* Reaper thread to release Fcb */
-@@ -3781,8 +3794,6 @@ Ext2FcbReaperThread(
+@@ -3758,6 +3795,8 @@ Ext2FcbReaperThread(
+     PEXT2_VCB       Vcb = NULL;
+     LIST_ENTRY      List, *Link;
+     LARGE_INTEGER   Timeout;
++    PEXT2_FCB       Files[EXT2_PURGE_MAX];
++    ULONG           Count = 0;
+ 
+     BOOLEAN         GlobalAcquired = FALSE;
+     BOOLEAN         DidNothing = FALSE;
+@@ -3781,8 +3820,6 @@ Ext2FcbReaperThread(
              } else if (NonWait) {
                  Timeout.QuadPart = (LONGLONG)-10*1000*100;
                  NonWait = FALSE;
@@ -312,7 +344,7 @@ index 1c280cc..44db6a6 100644
              } else {
                  Timeout.QuadPart = (LONGLONG)-10*1000*1000*20; /* 20 seconds */
              }
-@@ -3808,7 +3819,9 @@ Ext2FcbReaperThread(
+@@ -3808,7 +3845,9 @@ Ext2FcbReaperThread(
                   Link  = Link->Flink ) {
  
                  Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
@@ -323,7 +355,7 @@ index 1c280cc..44db6a6 100644
                  if (!IsMounted(Vcb) || IsDispending(Vcb)) {
                      Pending = TRUE;
                  }
-@@ -3839,9 +3852,13 @@ Ext2FcbReaperThread(
+@@ -3839,13 +3878,19 @@ Ext2FcbReaperThread(
  
                      Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                      Link = Link->Flink;
@@ -335,7 +367,13 @@ index 1c280cc..44db6a6 100644
 +                    if (0 == Vcb->ReferenceCount) {
                          Ext2CheckDismount(NULL, Vcb, FALSE);
 +                    } else if (IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
-+                        Ext2PurgeClosedFiles(Vcb);
++                        Count = Ext2GetClosedFiles(Vcb, Files, Count);
                      }
                  }
                  ExReleaseResourceLite(&Ext2Global->Resource);
+                 GlobalAcquired = FALSE;
++                Ext2PurgeClosedFiles(Files, Count);
++                Count = 0;
+                 KeClearEvent(&Reaper->Wait);
+             }
+         }
