@@ -928,6 +928,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             }
             PagingIoResourceAcquired = TRUE;
 
+            /* the disk could have been given back while waiting for the lock */
+            if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DEVICE_REMOVED)) {
+                Status = STATUS_TOO_LATE;
+                __leave;
+            }
+
             if ( (ByteOffset.QuadPart + Length) > Fcb->Header.FileSize.QuadPart) {
 
                 if (ByteOffset.QuadPart >= Fcb->Header.AllocationSize.QuadPart) {
@@ -964,6 +970,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
             MainResourceAcquired = TRUE;
+
+            /* the cache of this file could have been purged for the last time */
+            if (FlagOn(Vcb->Flags, VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+                Status = STATUS_TOO_LATE;
+                __leave;
+            }
 
             //
             //  Do flushing for such cases
@@ -1408,6 +1420,13 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
             FcbOrVcb = (PEXT2_FCBVCB) FileObject->FsContext;
 
             if (FcbOrVcb->Identifier.Type == EXT2VCB) {
+
+                /* old metadata, for a disk that can be used by others */
+                if (IsFlagOn(Vcb->Flags, VCB_WRITES_STOPPED) &&
+                    IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+                    Status = STATUS_TOO_LATE;
+                    __leave;
+                }
 
                 Status = Ext2WriteVolume(IrpContext);
                 if (!NT_SUCCESS(Status)) {

@@ -218,6 +218,7 @@ Ext2PnpQueryRemove (
         if (NT_SUCCESS(Status)) {
             ASSERT(!VcbAcquired);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2CheckDismount ...\n"));
+            Ext2StopWrites(Vcb);
             bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2FlushVolume bDelted=%xh ...\n", bDeleted));
         }

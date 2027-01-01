@@ -390,7 +390,7 @@ Ext2InvalidateVolumes ( IN PEXT2_IRP_CONTEXT IrpContext )
                     SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
                     ExReleaseResourceLite(&Vcb->MainResource);
 
-                    Ext2PurgeVolume(Vcb, FALSE);
+                    Ext2StopWrites(Vcb);
                     Ext2CheckDismount(IrpContext, Vcb, TRUE);
 
                 } else {
@@ -2584,7 +2584,9 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ExReleaseResourceLite(&Vcb->MainResource);
         VcbResourceAcquired = FALSE;
 
+        Ext2RefuseWrites(Vcb);
         Ext2PurgeVolume(Vcb, TRUE);
+        Ext2StopWrites(Vcb);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
@@ -2618,6 +2620,8 @@ Ext2CheckDismount (
     NewVpb = Ext2AllocatePool(NonPagedPool, VPB_SIZE, TAG_VPB);
     if (NewVpb == NULL) {
         DEBUG(DL_ERR, ( "Ex2CheckDismount: failed to allocate NewVpb.\n"));
+        /* still mounted */
+        ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
         return FALSE;
     }
     DEBUG(DL_DBG, ("Ext2CheckDismount: NewVpb allocated: %p\n", NewVpb));
@@ -2713,6 +2717,51 @@ Ext2CheckDismount (
     }
 
     return bDeleted;
+}
+
+/* Set Flag and wait for the writes in progress. They check it after they have
+   acquired the locks of the file. The locks are the same as in Ext2PurgeVolume. */
+static VOID
+Ext2SetWriteBarrier (IN PEXT2_VCB Vcb, IN ULONG Flag)
+{
+    PLIST_ENTRY     Link;
+    PEXT2_FCB       Fcb;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    SetLongFlag(Vcb->Flags, Flag);
+
+    ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
+    for (Link = Vcb->FcbList.Flink; Link != &Vcb->FcbList; Link = Link->Flink) {
+        Fcb = CONTAINING_RECORD(Link, EXT2_FCB, Next);
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+        /* FsRtlCopyWrite writes to the cache without asking this driver */
+        Fcb->Header.IsFastIoPossible = FastIoIsNotPossible;
+        ExReleaseResourceLite(&Fcb->PagingIoResource);
+        ExReleaseResourceLite(&Fcb->MainResource);
+    }
+    ExReleaseResourceLite(&Vcb->FcbLock);
+
+    ExReleaseResourceLite(&Vcb->MainResource);
+}
+
+/* The volume is going to be dismounted: refuse new data and new changes, before
+   the cache is flushed for the last time. */
+VOID
+Ext2RefuseWrites (IN PEXT2_VCB Vcb)
+{
+    Ext2SetWriteBarrier(Vcb, VCB_DISMOUNTING);
+}
+
+/* Before the disk is given back: refuse all the writes, also those of the cache
+   and of mapped files. */
+VOID
+Ext2StopWrites (IN PEXT2_VCB Vcb)
+{
+    Ext2SetWriteBarrier(Vcb, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
+
+    /* what was changed since the last flush can't be written any more */
+    Ext2PurgeVolume(Vcb, FALSE);
 }
 
 NTSTATUS
