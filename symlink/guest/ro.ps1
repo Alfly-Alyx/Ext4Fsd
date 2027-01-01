@@ -16,7 +16,7 @@ public static class R { [DllImport("kernel32", SetLastError=true, CharSet=CharSe
 '@
 function RSame($name, [scriptblock]$do) { $v = foreach ($r in 'C:\ro', 'X:\ro') { try { "$(& $do $r | select -Last 1)" } catch { "exception $($_.Exception.GetBaseException().Message)" -replace '[CX]:', '' } }
   if ("$($v[0])" -eq "$($v[1])") { Note "PASS read-only: $name : $($v[1])" } else { Note "FAIL read-only: $name : '$($v[1])' instead of '$($v[0])'" } }
-foreach ($r in 'C:\ro', 'X:\ro') { mkdir $r\d\sub, $r\e, $r\x, $r\full\k | Out-Null; foreach ($n in 'f', 'g', 'h', 'i', 'src', 'src2', 'src3', 'd\in', 'full\a', 'full\k\b') { [IO.File]::WriteAllText("$r\$n", $n) }; foreach ($n in 'f', 'g', 'full\a', 'full\k\b', 'full\k') { [void][R]::Set("$r\$n", 1) } }
+foreach ($r in 'C:\ro', 'X:\ro') { if (Test-Path $r) { cmd /c "attrib -r $r\* /s /d & rd /s /q $r" }; mkdir $r\d\sub, $r\e, $r\x, $r\full\k | Out-Null; foreach ($n in 'f', 'g', 'h', 'i', 'src', 'src2', 'src3', 'd\in', 'full\a', 'full\k\b') { [IO.File]::WriteAllText("$r\$n", $n) }; foreach ($n in 'f', 'g', 'full\a', 'full\k\b', 'full\k') { [void][R]::Set("$r\$n", 1) } }
 $rd = [uint32]2147483648; $wr = [uint32]1073741824
 RSame 'shown' { param($r) "$([R]::Get("$r\f")) $([R]::Get("$r\h")) $((Get-ChildItem $r -File | ? IsReadOnly | % Name) -join ',')" }
 RSame 'open to read' { param($r) "$([R]::Open("$r\f", $rd, 3, 0)) $([R]::Open("$r\f", 0x100, 3, 0)) $([R]::Open("$r\f", 0x10000, 3, 0))" }
@@ -37,7 +37,7 @@ RSame 'del /f and Remove-Item' { param($r) [IO.File]::WriteAllText("$r\p", 'p');
 RSame 'rd /s' { param($r) cmd /c "rd /s /q $r\full 2>nul"; "$(Test-Path $r\full)" }
 RSame 'POSIX delete' { param($r) foreach ($n in 'u1', 'u2') { [IO.File]::WriteAllText("$r\$n", $n); [void][R]::Set("$r\$n", 1) }; $a = [R]::Disp("$r\u1", 21, 3); $b = [R]::Disp("$r\u2", 21, 0x13); "$a $([R]::Get("$r\u1")) $b $([R]::Get("$r\u2"))" }
 # files that are read-only in Linux
-Ck 'read-only in Linux' { "$([R]::Get('X:\perm\f444')) $([R]::Get('X:\perm\f644')) $([R]::Get('X:\perm\f555')) $([R]::Get('X:\perm\f755')) $([R]::Get('X:\perm\f464')) $([R]::Get('X:\perm\d555')) $((Get-ChildItem X:\perm -File | ? IsReadOnly | % Name) -join ',')" } 'ro rw ro rw ro rw f444,f464,f555'
+Ck 'read-only in Linux' { "$([R]::Get('X:\perm\f444')) $([R]::Get('X:\perm\f644')) $([R]::Get('X:\perm\f555')) $([R]::Get('X:\perm\f755')) $([R]::Get('X:\perm\f464')) $([R]::Get('X:\perm\d555')) $((Get-ChildItem X:\perm -File | ? IsReadOnly | % Name | sort) -join ',')" } 'ro rw ro rw ro rw f444,f464,f555'
 Ck 'refused' { "$([R]::Open('X:\perm\f444', $wr, 3, 0)) $([R]::Del('X:\perm\f444')) $([R]::Open('X:\perm\f644', $wr, 3, 0))" } 'error 5 error 5 open write ok'
 Ck 'new file in a directory of Linux without the write permission' { [IO.File]::WriteAllText('X:\perm\d555\n', 'n'); "$([R]::Get('X:\perm\d555\n')) $([R]::Del('X:\perm\d555\n')) $([R]::Rd('X:\perm\d555'))" } 'rw ok ok'
 Ck 'writable again' { "$([R]::Set('X:\perm\f555', 128)) $([R]::Open('X:\perm\f555', $wr, 3, 0))" } 'ok open write ok'
