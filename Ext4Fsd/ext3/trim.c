@@ -746,7 +746,6 @@ Ext2TrimChooseFree(
 
     /* no block can be allocated while this is held */
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
-    __try {
 
     /* as for a volume that is locked, see Ext2TrimSuspend */
     if (!Ext2TrimIsAllowed(Vcb)) {
@@ -801,11 +800,9 @@ Ext2TrimChooseFree(
         *Next = min(End, First + BLOCKS_PER_GROUP);
     }
 
-errorout: ;
+errorout:
 
-    } __finally {
-        ExReleaseResourceLite(&Vcb->MetaBlock);
-    }
+    ExReleaseResourceLite(&Vcb->MetaBlock);
 
     return Status;
 }
