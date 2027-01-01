@@ -113,6 +113,9 @@ if ($d.IsOffline) { Set-Disk $d.Number -IsOffline $false }; if ($d.IsReadOnly) {
     say('attach', serial, o); m = re.search(r'disk=(\d+)', o)
     if not m: raise Exception('attach %s: %s' % (serial, o))
     f = do('format', letter, t=60)
+    for i in range(10 if FAULTS else 0):
+        if f.upper().startswith('EXT'): break
+        time.sleep(3); f = do('format', letter, t=60)
     if not f.upper().startswith('NTFS' if serial.startswith('NTF') else 'EXT'): raise Exception('attach %s: file system %s' % (serial, f))
     return m[1]
 def scenario(name, f, *a):
@@ -208,7 +211,7 @@ $a = [IO.Directory]::GetFiles('V:\a').Count; $b = [IO.Directory]::GetFiles('V:\b
 foreach($f in [IO.Directory]::GetFiles('V:\a') + [IO.Directory]::GetFiles('V:\b')) { if ([IO.File]::ReadAllText($f) -notmatch '^text \d+$') { $w++ } }
 "filled with $n files ($m); files in a: $a of 45, in b: $b of 10, wrong: $w, folder: $([IO.Directory]::GetDirectories('V:\b') -join ','); errors: $($e.Count) $(($e | select -First 4) -join ' / ')" """, 300))
     rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'after'); os.remove('/dev/shm/d/%s.raw' % s)
-def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused','file write'; if ($b) { (0..10 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
+def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused','file write','pool','list'; if ($b) { (0..12 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
 def memory(n):
     """A driver where memory is missing from time to time (faults.h). Once the dismount is accepted, everything must be on the disk."""
     for i in range(1, n + 1):
@@ -266,7 +269,7 @@ def gaps(t1, t2):
 stalled = threading.Event(); collisions = []
 def journal(serial, l): attach(serial, l); rec('write with a damaged journal', do('write', l + ':\\forbidden', 5, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after')
 
-BLOCKS = os.path.exists('blocks-only')
+FAULTS = NAME in ('memory', 'shortage'); BLOCKS = os.path.exists('blocks-only')
 if BLOCKS: exec(open('blocks.py').read())
 else:
     usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
@@ -305,7 +308,7 @@ try:
         for g in range(20):
             if time.time() - T0 < 3900: scenario('resets %d' % (g + 1), reset, 12)
         raise SystemExit('end of the short run')
-    if NAME == 'memory':
+    if FAULTS:
         for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
         rec('faults during the loads', faults())
         for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)

@@ -5,15 +5,15 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: memory, ref: 7a377f4eeb88b7a66642f69440737346baaf8873 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: memory, ref: e4594d84f11a91be80de16908a1a0106ce32e043 }, { n: shortage, ref: e4594d84f11a91be80de16908a1a0106ce32e043 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
       - uses: actions/checkout@v4
-        if: matrix.n == 'memory'
+        if: matrix.n == 'memory' || matrix.n == 'shortage'
         with: { path: ci }
-      - if: matrix.n == 'memory'
-        run: python ci/journal/faults.py .
+      - if: matrix.n == 'memory' || matrix.n == 'shortage'
+        run: python ci/journal/faults.py . ${{ matrix.n }}
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: |
@@ -32,12 +32,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ memory ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ memory, shortage ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ matrix.n }}", path: journal/sys }
-      - if: matrix.n == 'memory'
+      - if: matrix.n == 'memory' || matrix.n == 'shortage'
         run: rm journal/stall-only
       - run: sudo -E LIMIT=100 bash run.sh ${{ matrix.n }}
         working-directory: journal
