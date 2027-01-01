@@ -350,7 +350,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                                            (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
                         }
                     }
-                    ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE|FCB_ALLOC_IN_WRITE|FCB_ALLOC_IN_SETINFO);
+                    ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE|FCB_ALLOC_IN_WRITE|FCB_ALLOC_IN_SETINFO|FCB_ALLOC_AHEAD);
                     ExReleaseResourceLite(&Fcb->PagingIoResource);
                     FcbPagingIoResourceAcquired = FALSE;
                 }

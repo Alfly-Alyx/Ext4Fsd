@@ -1022,6 +1022,12 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                     __leave;
                 }
 
+                /* the end of the last block has to be zeroed on cleanup: the file
+                   becomes longer in the blocks that were allocated in advance */
+                if (EndOfFile.QuadPart > Fcb->Header.FileSize.QuadPart) {
+                    SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                }
+
                 /* truncate file blocks */
                 Status = Ext2TruncateFile(IrpContext, Vcb, Mcb, &NewSize);
 

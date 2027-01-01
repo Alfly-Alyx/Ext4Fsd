@@ -1045,6 +1045,11 @@ typedef struct _EXT2_FCB {
 #define FCB_ALLOC_IN_WRITE          0x00000100
 #define FCB_ALLOC_IN_SETINFO        0x00000200
 #define FCB_LOST_WRITE              0x00000400  /* a lost write was reported */
+#define FCB_ALLOC_AHEAD             0x00000800  /* extents up to AllocationSize */
+
+/* blocks allocated in advance: from this offset in the file, at most this size */
+#define EXT2_ALLOC_AHEAD_MIN        (64 * 1024)
+#define EXT2_ALLOC_AHEAD_MAX        (1024 * 1024)
 
 #define FCB_DELETE_PENDING          0x80000000
 
