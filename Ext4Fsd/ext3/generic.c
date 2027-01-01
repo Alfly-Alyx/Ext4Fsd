@@ -343,7 +343,7 @@ static BOOLEAN
 Ext2CacheSuper(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
-    PVOID               Bcb = NULL, Buffer;
+    PVOID               Bcb = NULL, Buffer = NULL;
     NTSTATUS            Status;
     BOOLEAN             rc = FALSE;
     ULONG               Tries;
