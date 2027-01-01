@@ -70,6 +70,7 @@ n4 next-links links next all
 y1 next-resized resized next
 y1 next-partsize partsize next
 y2 next-resized resized next
+y3 next-space resized next space
 z1 study-wintools wintools study
 z2 study-wintools wintools study
 c1 next-luks luks next
