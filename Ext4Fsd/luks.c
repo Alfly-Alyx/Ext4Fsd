@@ -63,6 +63,9 @@ struct _EXT2_LUKS_DEVICE {
     BOOLEAN             Discard;        /* its header allows TRIM */
     LIST_ENTRY          Volumes;        /* EXT2_LV_DEVICE, or empty: it contains ext */
     LONG                Resets;         /* times that the disk asked to verify them */
+    BOOLEAN             Removable;      /* its media can be changed */
+    BOOLEAN             Changed;        /* another one is there: nothing is written */
+    ULONG               Changes;        /* count of the disk when it was unlocked */
     PFILE_OBJECT        File;           /* of the volume, to know when it is removed */
     PVOID               Notification;
     ULONG               Volume;         /* N of \Device\HarddiskVolumeN */
@@ -284,6 +287,25 @@ Ext2LuksCrypt(PEXT2_LUKS_THREAD Thread, ULONGLONG Offset, PUCHAR Data, ULONG Siz
     return Status;
 }
 
+/* how many times the media was changed. The answer also comes while the volume is verified */
+static NTSTATUS
+Ext2LuksGetChanges(PDEVICE_OBJECT Device, PULONG Changes)
+{
+    NTSTATUS    Status = STATUS_UNSUCCESSFUL;
+    ULONG       i;
+
+    /* the first request after a change or a reset can fail only to report it */
+    for (i = 0; i < 3; i++) {
+        Status = Ext2LuksIoControl(Device, IOCTL_DISK_CHECK_VERIFY, NULL, 0, Changes, sizeof(ULONG));
+        if (Status != STATUS_VERIFY_REQUIRED)
+            break;
+        IoSetDeviceToVerify(PsGetCurrentThread(), NULL);
+    }
+    return Status;
+}
+
+static NTSTATUS Ext2LuksCheckMedia(PEXT2_LUKS_DEVICE Luks, PIRP Irp);
+
 static IO_COMPLETION_ROUTINE Ext2LuksWritten;
 
 static NTSTATUS
@@ -341,7 +363,7 @@ static NTSTATUS
 Ext2LuksWriteData(PEXT2_LUKS_THREAD Thread, PIRP Irp, ULONGLONG Offset, PUCHAR Data, ULONG Size)
 {
     ULONG       Part;
-    NTSTATUS    Status = STATUS_SUCCESS;
+    NTSTATUS    Status = Ext2LuksCheckMedia(Thread->Luks, Irp);
 
     while (Size && NT_SUCCESS(Status)) {
         Part = min(Size, EXT2_LUKS_WRITE);
@@ -528,11 +550,39 @@ Ext2LuksIsSame(PEXT2_LUKS_DEVICE Luks)
     return Same;
 }
 
+/* Before each write: is the media still the one that was unlocked? The disk refuses a request
+   after a change only if a file system is mounted on its volume. None is when it has logical
+   volumes: the disk driver would do the write again on the new media */
+static NTSTATUS
+Ext2LuksCheckMedia(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
+{
+    ULONG       Changes;
+    NTSTATUS    Status;
+
+    if (!Luks->Removable)
+        return STATUS_SUCCESS;
+    Status = Ext2LuksGetChanges(Luks->LowerDevice, &Changes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Changes == Luks->Changes)
+        return Luks->Changed ? STATUS_MEDIA_WRITE_PROTECTED : STATUS_SUCCESS;
+
+    /* the same one is back: the file system verifies it. Another one: nothing is written on it */
+    SetFlag(Luks->RealDevice->Flags, DO_VERIFY_VOLUME);
+    if (Irp->Tail.Overlay.Thread)
+        IoSetHardErrorOrVerifyDevice(Irp, Luks->RealDevice);
+    Luks->Changed = !Ext2LuksIsSame(Luks);
+    KeMemoryBarrier();
+    Luks->Changes = Changes;
+    return STATUS_VERIFY_REQUIRED;
+}
+
 /* for a mount: with a reference, that the volume keeps in Vcb->Luks */
 PEXT2_LUKS_DEVICE
 Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice)
 {
-    PEXT2_LUKS_DEVICE Luks = Ext2LuksFind(RealDevice);
+    PEXT2_LUKS_DEVICE   Luks = Ext2LuksFind(RealDevice);
+    ULONG               Changes;
 
     if (Luks && !IsListEmpty(&Luks->Volumes)) {
         Ext2LuksDereference(Luks);      /* its logical volumes are mounted, not itself */
@@ -543,8 +593,14 @@ Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice)
         Ext2LuksDereference(Luks);
         Luks = NULL;
     }
-    if (Luks)
+    if (Luks) {
+        /* it's mounted again, nothing is left of the old mount */
+        if (Luks->Removable && NT_SUCCESS(Ext2LuksGetChanges(Luks->LowerDevice, &Changes))) {
+            Luks->Changes = Changes;
+            Luks->Changed = FALSE;
+        }
         *TargetDevice = Luks->Device;
+    }
     return Luks;
 }
 
@@ -593,13 +649,16 @@ Ext2LuksCreate(PEXT2_LUKS Request, PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT Low
     Luks->Writable = !(Request->Flags & EXT2_LUKS_READ_ONLY) &&
                      NT_SUCCESS(Ext2LuksIoControl(LowerDevice, IOCTL_DISK_IS_WRITABLE,
                                                   NULL, 0, NULL, 0));
-    Luks->Discard = Luks->Writable && (Request->Flags & EXT2_LUKS_DISCARD);
+    Luks->Removable = BooleanFlagOn(RealDevice->Characteristics, FILE_REMOVABLE_MEDIA);
+    /* not on a media that can be replaced by another one just before */
+    Luks->Discard = Luks->Writable && !Luks->Removable && (Request->Flags & EXT2_LUKS_DISCARD);
     RtlCopyMemory(Luks->Header, Header, EXT2_LUKS_HEADER);
     ExInitializeRundownProtection(&Luks->KeyUse);
     KeInitializeSpinLock(&Luks->Lock);
     InitializeListHead(&Luks->Queue);
     InitializeListHead(&Luks->Volumes);
     KeInitializeSemaphore(&Luks->Ready, 0, MAXLONG);
+    Status = Luks->Removable ? Ext2LuksGetChanges(LowerDevice, &Luks->Changes) : STATUS_SUCCESS;
 
     Device->DeviceType = LowerDevice->DeviceType;
     Device->Characteristics = LowerDevice->Characteristics & ~FILE_DEVICE_SECURE_OPEN;
@@ -822,7 +881,7 @@ Ext2LuksDispatchControl(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
 
     switch (Code) {
     case IOCTL_DISK_IS_WRITABLE:
-        if (!Luks->Writable)
+        if (!Luks->Writable || Luks->Changed)
             return Ext2LuksComplete(Irp, STATUS_MEDIA_WRITE_PROTECTED);
         break;
     case IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES:
@@ -1711,7 +1770,7 @@ Ext2LvCreate(PEXT2_LUKS_DEVICE Luks, PEXT2_LUKS_LV Lv, PEXT2_LUKS_SEGMENT Segmen
                                &Volume->Geometry, sizeof(DISK_GEOMETRY));
     if (!NT_SUCCESS(Status))
         goto errorout;
-    Volume->Geometry.MediaType = FixedMedia;
+    Volume->Geometry.MediaType = Luks->Removable ? RemovableMedia : FixedMedia;
     Volume->Geometry.TracksPerCylinder = 1;
     Volume->Geometry.SectorsPerTrack = PAGE_SIZE / Volume->Geometry.BytesPerSector;
     Volume->Geometry.Cylinders.QuadPart = Volume->Size / PAGE_SIZE;
@@ -1720,6 +1779,9 @@ Ext2LvCreate(PEXT2_LUKS_DEVICE Luks, PEXT2_LUKS_LV Lv, PEXT2_LUKS_SEGMENT Segmen
     Device->AlignmentRequirement = Luks->Device->AlignmentRequirement;
     Device->SectorSize = (USHORT)Volume->Geometry.BytesPerSector;
     SetFlag(Device->Flags, DO_DIRECT_IO);
+    /* the file system then asks before each request if the media was changed */
+    if (Luks->Removable)
+        SetFlag(Device->Characteristics, FILE_REMOVABLE_MEDIA);
 
     Status = Ext2LuksRead(Device, 0, Buffer, PAGE_SIZE);
     if (!NT_SUCCESS(Status))
