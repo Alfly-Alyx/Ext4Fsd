@@ -101,6 +101,17 @@ public static class Agent {
   [DllImport("kernel32", SetLastError=true, EntryPoint="SetFilePointerEx")] static extern bool SetVol(SafeFileHandle h, long d, out long p, int how);
   static string Keep(string how, string l, string f, int seed, int n, string id) { int w; var b = Buf(seed, n); IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 2, 0, IntPtr.Zero); if (h == new IntPtr(-1)) return "create " + E(false);
     string o = "write " + E(WriteRaw(h, b, n, out w, IntPtr.Zero)); NtClose(h); if (how == "part") Thread.Sleep(12000); return o + ", " + how + ": " + Ask(how, l, f, id); }
+  // one step with a file that Windows believes to be on the disk; the handle that wrote it stays open (kept)
+  static string Lost(string how, string f, int seed, int n) { int r; var d = Data(seed, n);
+    if (how == "open") { kept = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 2, 0, IntPtr.Zero); return kept == new IntPtr(-1) ? "create " + E(false) : "write " + E(WriteRaw(kept, Buf(seed, n), n, out r, IntPtr.Zero)); }
+    if (how == "flush") return E(FlushRaw(kept));
+    if (how == "close") return "0x" + NtClose(kept).ToString("x");
+    IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 4, how == "through" ? 0x80000000 : 0x20000000, IntPtr.Zero); if (h == new IntPtr(-1)) return "open " + E(false); string o;
+    if (how == "through") o = E(WriteRaw(h, Buf(seed, n), n, out r, IntPtr.Zero));
+    else { IntPtr m = Marshal.AllocHGlobal(8192), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); var x = new byte[4096]; int good = 0, old = 0, bad = 0, last = 0;
+      for (int i = 0; i < n; i += 4096) { if (!ReadRaw(h, b, 4096, out r, IntPtr.Zero)) { long p; last = Marshal.GetLastWin32Error(); bad++; SetFilePointerEx(h, i + 4096, out p, 0); continue; } Marshal.Copy(b, x, 0, 4096); bool same = true; for (int k = 0; k < 4096; k++) if (x[k] != d[i + k]) same = false; if (same) good++; else old++; }
+      o = good + " pages good, " + old + " old, " + bad + " refused (" + last + ")"; }
+    NtClose(h); return o; }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] : "error " + Marshal.GetLastWin32Error(); } }
   static string Do(string[] a) {
@@ -130,6 +141,7 @@ public static class Agent {
       case "small2": return Small2(int.Parse(a[1]), int.Parse(a[2]), a[3] == "end");
       case "oldclose": return "0x" + NtClose(kept).ToString("x");
       case "volflush": return Flush(a[1]);
+      case "lost": return Lost(a[1], a[2], int.Parse(a[3]), int.Parse(a[4]));
       case "ps": return Ps(a[1]);
     } return "unknown command"; }
   public static void Run(string hello) {

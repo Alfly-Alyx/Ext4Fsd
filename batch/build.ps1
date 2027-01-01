@@ -12,7 +12,7 @@ $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' 
 [IO.File]::WriteAllBytes("$top\up\common\test.cer", $c.Export('Cert'))
 foreach ($n in Get-Content ci\batch\plan.txt | ? { $_ -match '^[a-z0-9]+\|' } | % { $_.Split('|')[2] } | Sort-Object -Unique) {
   "##### $n"; git worktree add -q -f --detach "$top\w-$n" $sha; $s = "$top\w-$n"
-  if ($n -in 'memory', 'shortage') { python ci\journal\faults.py $s $n } elseif ($n -like 'aim*') { python ci\journal\aims.py $s $n } elseif ($n -eq 'strace') { python ci\write-error\trace.py $s } elseif ($n -ne 'std') { throw "unknown driver $n" }
+  if ($n -in 'memory', 'shortage') { python ci\journal\faults.py $s $n } elseif ($n -like 'aim*') { python ci\journal\aims.py $s $n } elseif ($n -eq 'strace') { python ci\write-error\trace.py $s } elseif ($n -eq 'forget') { python ci\write-error\forget.py $s } elseif ($n -ne 'std') { throw "unknown driver $n" }
   if ($LASTEXITCODE) { throw "FAILED patch $n" }
   git -C $s diff --stat; if ($n -ne 'std' -and !(git -C $s diff --name-only)) { throw "nothing changed for $n" }
   build $s 'Ext4Fsd\Ext4Fsd.vcxproj'; mkdir "up\$n" | Out-Null

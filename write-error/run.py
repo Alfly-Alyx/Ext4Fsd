@@ -236,6 +236,31 @@ def kept(serial, l, kind):
         for x, y in ((r.split(': ', 1)[-1], a), (q, b)):
             if how not in ('nobuf', 'part') and not re.search('ERROR|error|refused', x) and y.startswith('NOT'): wrong.append(f)
     rec('accepted before the file was on the disk ' + serial, ' '.join(wrong) or 'never'); time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
+def lost(serial, l, kind):
+    """With the driver "forget": Windows believes that the refused pages are on the disk and never writes them again. Is the program that wrote them told once, even if somebody else has found the loss first? No old data without an error, and no volume that can't be locked any more."""
+    attach(serial, l); size = 4 * MB; wrong = []; tried = 0; fs = [('filler', 50, 24 * MB)]; do('write', l + ':\\filler', 50, 24 * MB, 'close', t=300); do('volflush', l); events(serial + ' before')
+    def no(name, cond): cond and wrong.append(name)
+    for i, who in enumerate(('nobody', 'read', 'volume', 'lock')):
+        f = 'l%d_%s' % (i, who); p = '%s:\\%s' % (l, f); a = (p, 51 + i, size); fs.append((f, 51 + i, size)); arm(serial); o = do('lost', 'open', *a, t=300)
+        if who == 'lock': o += ', close ' + do('lost', 'close', *a)
+        time.sleep(15); arm(serial, 0); time.sleep(35); ph = photo(serial, f, 51 + i, size); forgotten = ph.startswith('NOT'); tried += forgotten; rec('%s %s' % (f, serial), o + '; 50 s later: ' + ph)
+        if who == 'lock':
+            t1 = time.time()
+            while True:
+                q = do('ask', 'lock', l, p, '', t=300)
+                if time.time() - t1 > 90 or not re.search('ERROR|error|refused', q): break
+                time.sleep(3)
+            rec('%s, lock %s' % (f, serial), '%s after %d s' % (q, time.time() - t1)); no(f + ' lock', re.search('ERROR|error|refused', q))
+        else:
+            if who == 'read': rec('%s, read first %s' % (f, serial), do('lost', 'read', *a, t=300))
+            if who == 'volume': rec('%s, volume flushed first %s' % (f, serial), do('volflush', l, t=300))
+            x = [do('lost', 'flush', *a, t=300) for _ in range(3)]; rec('%s, three flushes by the writer %s' % (f, serial), ' / '.join(x)); no(f + ' first flush', forgotten and x[0] == 'ok'); no(f + ' last flush', x[2] != 'ok')
+        r = do('lost', 'read', *a, t=300); rec('%s, read without the cache %s' % (f, serial), r); no(f + ' read', who != 'lock' and ' 0 old' not in r); no(f + ' read', forgotten and who != 'lock' and ' 0 refused' in r)
+        if who != 'lock': do('lost', 'close', *a)
+        w = do('lost', 'through', *a, t=300); ph = photo(serial, f, 51 + i, size); r = do('lost', 'read', *a, t=300); rec('%s, written again %s' % (f, serial), '%s; %s; %s' % (w, ph, r)); no(f + ' written again', w != 'ok' or ph.startswith('NOT') or ' 0 refused' not in r)
+    a = (l + ':\\through', 57, size); fs.append(('through', 57, size)); arm(serial); w = do('lost', 'through', *a, t=300); ph = photo(serial, 'through', 57, size); arm(serial, 0); rec('write-through while the disk refuses ' + serial, w + '; ' + ph); no('write-through', w == 'ok' and ph.startswith('NOT')); tried += ph.startswith('NOT')
+    w = do('lost', 'through', *a, t=300); ph = photo(serial, 'through', 57, size); rec('write-through again ' + serial, w + '; ' + ph); no('write-through again', w != 'ok' or ph.startswith('NOT'))
+    rec('WRONG ' + serial, (', '.join(wrong) or 'nothing') + '; refused and forgotten in %d of 5 files' % tried); time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
 def through(serial, l, kind):
     """A disk that loses its power right after a write to a file opened for write-through: is the file there, with its size and its data?"""
     attach(serial, l); events(serial + ' before'); fs = []; tot = {}
@@ -288,6 +313,7 @@ if NAME in ('thru', 'thruold'): LIST = [('ETHR', 'ext4', [], through, 'R'), ('JT
 if NAME in ('thru', 'thruold'): LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V'), ('NSHA', 'ntfs', [], share, 'W'), ('EINP', 'ext4', [], inplace, 'H'), ('JINP', 'ext4-nojournal', [], inplace, 'I'), ('TINP', 'ext3', [], inplace, 'J'), ('NINP', 'ntfs', [], inplace, 'K')]
 if NAME == 'strace': LIST = [('ETRA', 'ext4', [], sharetrace, 'R'), ('TTRA', 'ext3', [], sharetrace, 'S'), ('EMIX', 'ext4', [], mixed, 'T'), ('TMIX', 'ext3', [], mixed, 'U'), ('NMIX', 'ntfs', [], mixed, 'V'), ('EBUS', 'ext4', [], busylock, 'W'), ('TBUS', 'ext3', [], busylock, 'H'), ('NBUS', 'ntfs', [], busylock, 'I')]
 if NAME == 'kept': PART = [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140]; LIST = [('EKEP', 'ext4', PART, kept, 'R'), ('TKEP', 'ext3', PART, kept, 'S'), ('JKEP', 'ext4-nojournal', PART, kept, 'T')]
+if NAME == 'lost': PART = [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140]; LIST = [('ELOS', 'ext4', PART, lost, 'R'), ('TLOS', 'ext3', PART, lost, 'S'), ('JLOS', 'ext4-nojournal', PART, lost, 'T')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'user,model=e1000e,restrict=on' if NAME.startswith(('thru', 'share', 'strace')) else 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
