@@ -1087,6 +1087,82 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     return Status;
 }
 
+/* Is this block of a page in a hole of the file, and has the page only zeros
+   for it? */
+static BOOLEAN
+Ext2IsEmptyBlock (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset,
+    IN PUCHAR               Buffer,
+    IN ULONG                Length
+    )
+{
+    ULONGLONG   Block = 0;
+    ULONG       Mapped = 0;
+    ULONG       i;
+
+    for (i = 0; i < Length; i++) {
+        if (Buffer[i]) {
+            return FALSE;
+        }
+    }
+
+    return !Ext2IsRangeMapped(Vcb, Mcb, Offset, Length) &&
+           NT_SUCCESS(Ext2BlockMap(IrpContext, Vcb, Mcb,
+                                   (ULONG)(Offset >> BLOCK_BITS), FALSE,
+                                   &Block, &Mapped)) && Block == 0;
+}
+
+/* The cache writes whole pages. When the blocks are smaller, a page can have
+   blocks that no program has written. They stay holes: there may be no space
+   for them any more, and then the data next to them would be lost. */
+static NTSTATUS
+Ext2BuildPageExtents (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset,
+    IN PUCHAR               Buffer,
+    IN ULONG                Size,
+    OUT PEXT2_EXTENT *      Chain
+    )
+{
+    PEXT2_EXTENT   *Last = Chain;
+    PEXT2_EXTENT    Part;
+    ULONG           Start, End;
+    NTSTATUS        Status = STATUS_SUCCESS;
+
+    *Chain = NULL;
+
+    for (Start = 0; Start < Size && NT_SUCCESS(Status); Start = End) {
+
+        End = Start;
+        while (End < Size &&
+               !Ext2IsEmptyBlock(IrpContext, Vcb, Mcb, Offset + End,
+                                 Buffer + End, min(BLOCK_SIZE, Size - End))) {
+            End += min(BLOCK_SIZE, Size - End);
+        }
+
+        if (End == Start) {
+            End += min(BLOCK_SIZE, Size - End);
+            continue;
+        }
+
+        Status = Ext2BuildExtents(IrpContext, Vcb, Mcb,
+                                  (ULONGLONG)(Offset + Start), End - Start,
+                                  TRUE, &Part);
+        *Last = Part;
+        for (; Part; Part = Part->Next) {
+            Part->Offset += Start;
+            Last = &Part->Next;
+        }
+    }
+
+    return Status;
+}
+
 NTSTATUS
 Ext2WriteInode (
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1118,15 +1194,29 @@ Ext2WriteInode (
             __leave;
         }
 
-        Status = Ext2BuildExtents (
-                     IrpContext,
-                     Vcb,
-                     Mcb,
-                     Offset,
-                     Size,
-                     S_ISDIR(Mcb->Inode.i_mode) ? FALSE : TRUE,
-                     &Chain
-                 );
+        if (bDirectIo && BLOCK_SIZE < PAGE_SIZE &&
+            !S_ISDIR(Mcb->Inode.i_mode) &&
+            IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO) &&
+            (Offset & (BLOCK_SIZE - 1)) == 0 &&
+            !Ext2IsRangeMapped(Vcb, Mcb, (LONGLONG)Offset, Size)) {
+            Buffer = Ext2GetUserBuffer(IrpContext->Irp);
+        }
+
+        if (bDirectIo && Buffer) {
+            Status = Ext2BuildPageExtents(IrpContext, Vcb, Mcb,
+                                          (LONGLONG)Offset, (PUCHAR)Buffer,
+                                          Size, &Chain);
+        } else {
+            Status = Ext2BuildExtents (
+                         IrpContext,
+                         Vcb,
+                         Mcb,
+                         Offset,
+                         Size,
+                         S_ISDIR(Mcb->Inode.i_mode) ? FALSE : TRUE,
+                         &Chain
+                     );
+        }
 
         if (!NT_SUCCESS(Status)) {
             __leave;
