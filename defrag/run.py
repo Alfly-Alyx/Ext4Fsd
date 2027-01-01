@@ -206,6 +206,15 @@ def busy(serial, l):
     # files that disappear while they are moved must not make the driver report a damaged volume
     n = [start('vanish', l, 90, 9), start('load', l + ':', 90, 2, 0)]; out(EXE + ' %s:' % l); x = wait(n[0], 400, 'vanish'); rec('vanish ' + serial, x); WANT[serial].update(('other/kept%s.bin' % a, b) for a, b in re.findall(r'kept(\d+)=(\w+)', x)); rec('load ' + serial, wait(n[1], 400, 'load')); verify(serial, l); damage(serial, l)
     rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
+def freed(serial, l):
+    """A file is shortened, another one gets its blocks, then the first one is deleted: nothing may be freed twice."""
+    attach(serial, l); r = ps(r"""if (!('Agent' -as [type])) { Add-Type -Path C:\t\agent.cs -ReferencedAssemblies System.dll, System.Core.dll }; $d = '%s:\other'; $f = [IO.File]::Open("$d\a.bin", 'Create', 'ReadWrite', 'ReadWrite,Delete'); $x = [Agent]::Data(1, 6000000); $f.Write($x, 0, $x.Length); $f.Flush($true); $f.SetLength(20000); $f.Flush($true)
+[void][Agent]::Flush('%s'); Start-Sleep 12; $n = [int](New-Object IO.DriveInfo '%s').AvailableFreeSpace; $n -= 400KB; $x = [Agent]::Data(2, $n); $b = [IO.File]::Create("$d\b.bin"); $b.Write($x, 0, $n); $b.Flush($true); $b.Close(); [void][Agent]::Flush('%s')
+$f.Close(); [IO.File]::Delete("$d\a.bin"); [void][Agent]::Flush('%s'); Start-Sleep 12; $i = 0; foreach ($i in 1..40) { try { [IO.File]::WriteAllBytes("$d\c$i.bin", [Agent]::Data(50 + $i, 10000)) } catch { "c$i : $_"; break } }
+$h = [Security.Cryptography.SHA256]::Create(); 'size ' + $n + ' sha=' + [BitConverter]::ToString($h.ComputeHash($x)).Replace('-', '').ToLower()""" % (l, l, l, l, l), 250); rec('freed twice ' + serial, r)
+    m = re.search(r'sha=(\w+)', r)
+    if m: WANT[serial]['other/b.bin'] = m[1]
+    verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
 def diag(serial, l):
     attach(serial, l); do('tail', l + ':\\other'); do('churn', l + ':\\big\\churn.bin', 45, 1, t=400)
     for k in range(2):
@@ -254,8 +263,9 @@ sata = [('HD4K', 256, 'ext4', 4096, 'metadata_csum,64bit'), ('HD41', 200, 'ext4'
 more = [('BSY4', 256, 'ext4', 4096, 'metadata_csum'), ('BSY1', 200, 'ext4', 1024, ''), ('BSY3', 256, 'ext3', 1024, ''), ('BSY2', 200, 'ext2', 4096, ''), ('BSYN', 200, 'ext4', 1024, '^has_journal')]
 keys = [('USB4', 128, 'ext4', 4096, 'metadata_csum'), ('USB3', 128, 'ext3', 1024, ''), ('USB2', 128, 'ext2', 4096, '')]
 cuts = [('CUT4', 48, 'ext4', 4096, 'metadata_csum,64bit'), ('CUTK', 48, 'ext4', 1024, 'metadata_csum'), ('CUT3', 48, 'ext3', 1024, ''), ('CUT2', 48, 'ext2', 1024, ''), ('CUTN', 48, 'ext4', 4096, '^has_journal')]
+freeds = [('FR31', 48, 'ext3', 1024, ''), ('FR21', 48, 'ext2', 1024, ''), ('FR24', 128, 'ext2', 4096, ''), ('FR41', 48, 'ext4', 1024, '')]
 diags = [('DG%s' % c, 256, 'ext4', 4096, 'metadata_csum') for c in 'ABCDEF']
-NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
+NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'freed': (freeds, []), 'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
 for i, x in enumerate(sata + cuts): make(*x, i + 1)
 for x in cuts: shutil.copy('%s/%s.raw' % (W, x[0]), '%s/%s.start' % (W, x[0]))
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci',
@@ -292,6 +302,8 @@ try:
             if resets: break
     if NAME == 'busy':
         for x, l in zip(sata, L): scenario('busy ' + x[0], busy, x[0], l)
+    if NAME == 'freed':
+        for x, l in zip(sata, L): scenario('freed ' + x[0], freed, x[0], l)
     if NAME == 'cut':
         for x, l in zip(cuts, L): scenario('cut ' + x[0], cut, x[0], l)
         for x, l, t in zip(sata, 'VWY', (3, 5, 4)): scenario('usb ' + x[0], usb, x[0], l, t)

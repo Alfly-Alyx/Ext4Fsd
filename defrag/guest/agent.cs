@@ -12,7 +12,7 @@ public static class Agent {
   static bool Same(byte[] x, byte[] y) { if (x.Length != y.Length) return false; for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return false; return true; }
   static SafeFileHandle Vol(string l) { var h = CreateFileW(@"\\.\" + l + ":", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h.IsInvalid) throw new Exception("open volume error " + Marshal.GetLastWin32Error()); return h; }
   static string Io(SafeFileHandle h, string n, uint c) { int r; return DeviceIoControl(h, c, null, 0, null, 0, out r, IntPtr.Zero) ? n + " ok" : n + " error " + Marshal.GetLastWin32Error(); }
-  static string Flush(string l) { using (var h = Vol(l)) return FlushFileBuffers(h) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
+  public static string Flush(string l) { using (var h = Vol(l)) return FlushFileBuffers(h) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
   static string Write(string f, int seed, int n, string mode) { var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); s.Write(Data(seed, n), 0, n);
     if (mode == "keep") { s.Flush(true); lock (open) open[f] = s; } else s.Close(); return "ok"; }
   static string Load(string d, int sec, int nt, bool flushVol) {
@@ -88,7 +88,7 @@ public static class Agent {
     string[] kinds = { "deleted, handle closed during a move", "deleted, handle still open", "truncated", "renamed", "replaced", "deleted between two moves", "shortened, then as long as before", "shortened, then written again", "written in the cache", "written without the cache" }; string kept = "";
     using (var v = Vol(l)) while (DateTime.Now < end) { int kind = files++ % kinds.Length; string f = l + ":\\other\\gone.bin", g = l + ":\\other\\gone2.bin"; byte[] want = null;
       Action<string> count = x => { lock (errs) { int c; errs.TryGetValue(kinds[kind] + ": " + x, out c); errs[kinds[kind] + ": " + x] = c + 1; } };
-      try { bool keep = kind > 1 && kind != 5 && files <= kinds.Length; int size = keep ? r.Next(900000, 1500000) : r.Next(2000000, 9000000); if (kind == 9) size &= ~4095; File.WriteAllBytes(f, Data(files, size)); var h = CreateFileW(f, 0x100080, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); if (h.IsInvalid) { count("open error " + Marshal.GetLastWin32Error()); continue; }
+      try { bool keep = kind > 1 && kind != 5 && files <= kinds.Length; int size = keep ? r.Next(900000, 1500000) : r.Next(2000000, 9000000); if (kind == 9) size &= ~4095; File.WriteAllBytes(f, Data(files, size)); if (files / kinds.Length % 2 == 0) using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite)) s.Flush(true); var h = CreateFileW(f, 0x100080, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); if (h.IsInvalid) { count("open error " + Marshal.GetLastWin32Error()); continue; }
         long raw = h.DangerousGetHandle().ToInt64(); var first = new ManualResetEvent(false);
         var th = new Thread(() => { try { for (int i = 0; i < 6; i++) { var p = new byte[65536]; int got; long at, len; if (!DeviceIoControl(h, 0x90073, new byte[8], 8, p, p.Length, out got, IntPtr.Zero) && Marshal.GetLastWin32Error() != 234) { count("query error " + Marshal.GetLastWin32Error()); first.Set(); return; }
             int cnt = Math.Min(BitConverter.ToInt32(p, 0), (p.Length - 16) / 16); if (cnt == 0 || !Largest(v, out at, out len)) { count("nothing to move"); first.Set(); return; } len = Math.Min(len, BitConverter.ToInt64(p, 16 * cnt));
