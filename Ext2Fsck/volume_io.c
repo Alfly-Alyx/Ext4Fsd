@@ -162,7 +162,12 @@ static int check_filesystem(volume *vol)
 
     /* also set for a volume that is locked, Windows shows it as RAW then */
     rc = transfer(vol, 0, vol->bounce, vol->sector, 0);
-    if (rc == ERROR_SUCCESS && memcmp(vol->bounce + 3, "-FVE-FS-", 8) == 0) {
+    if (rc != ERROR_SUCCESS) {
+        fprintf(stderr, "Can't read the start of %s (error %lu), "
+                "it will not be changed.\n", vol->name, rc);
+        return 0;
+    }
+    if (memcmp(vol->bounce + 3, "-FVE-FS-", 8) == 0) {
         fprintf(stderr, "%s is encrypted with BitLocker, "
                 "it will not be changed.\n", vol->name);
         return 0;

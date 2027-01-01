@@ -2291,6 +2291,7 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
     ULONGLONG               Offset;
     PUCHAR                  Buffer;
     PULONG                  Super;
+    BOOLEAN                 Exact = FALSE;
     NTSTATUS                Status = STATUS_SUCCESS;
 
     Buffer = Ext2AllocatePool(PagedPool, PAGE_SIZE, EXT2_SB_MAGIC);
@@ -2299,8 +2300,12 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
     }
     Super = (PULONG)Buffer;
 
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 0, 1024, Buffer, FALSE)) &&
-        (RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6) ||
+    /* what can't be read can't be ruled out */
+    Status = Ext2ReadDisk(Vcb, 0, 1024, Buffer, TRUE);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+    if ((RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6) ||
          Ext2IsRaidSuper(Super, 0) ||
          (RtlEqualMemory(Buffer, "LABELONE", 8) &&
           RtlEqualMemory(Buffer + 24, "LVM2 001", 8)) ||
@@ -2310,32 +2315,46 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
         goto errorout;
     }
 
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 4096, 512, Buffer, FALSE)) &&
-        Ext2IsRaidSuper(Super, 4096)) {
+    Status = Ext2ReadDisk(Vcb, 4096, 512, Buffer, TRUE);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+    if (Ext2IsRaidSuper(Super, 4096)) {
         Status = STATUS_UNRECOGNIZED_VOLUME;
         goto errorout;
     }
 
     /* the size from the geometry is not exact, and it is that of the whole disk
        for a GPT partition */
-    if (NT_SUCCESS(Ext2DiskIoControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO,
-                                     NULL, 0, &Length, &Size))) {
-        PartSize = Length.Length.QuadPart;
+    Status = Ext2DiskIoControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO,
+                               NULL, 0, &Length, &Size);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES) {
+        goto errorout;
     }
+    if (NT_SUCCESS(Status)) {
+        PartSize = Length.Length.QuadPart;
+        Exact = TRUE;
+    }
+    Status = STATUS_SUCCESS;
     if (PartSize < 0x20000) {
         goto errorout;
     }
 
     /* version 1.0, 8 to 12 KB before the end */
     Offset = ((ULONGLONG)PartSize - 0x2000) & ~0xfffULL;
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) &&
-        Ext2IsRaidSuper(Super, Offset)) {
+    Status = Ext2ReadDisk(Vcb, Offset, 512, Buffer, TRUE);
+    if (NT_SUCCESS(Status) && Ext2IsRaidSuper(Super, Offset)) {
         Level = Super[18];
+    } else if (!NT_SUCCESS(Status)) {
+        goto unreadable;
     } else {
         /* version 0.90, 64 to 128 KB before the end */
         Offset = ((ULONGLONG)PartSize & ~0xffffULL) - 0x10000;
-        if (!NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) ||
-            Super[0] != RAID_MAGIC || Super[1] != 0) {
+        Status = Ext2ReadDisk(Vcb, Offset, 512, Buffer, TRUE);
+        if (!NT_SUCCESS(Status)) {
+            goto unreadable;
+        }
+        if (Super[0] != RAID_MAGIC || Super[1] != 0) {
             goto errorout;
         }
         Level = Super[7];
@@ -2345,6 +2364,18 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
         SetLongFlag(Vcb->Flags, VCB_RAID_MIRROR);
     } else {
         Status = STATUS_UNRECOGNIZED_VOLUME;
+    }
+    goto errorout;
+
+unreadable:
+
+    /* the end can be damaged, and the files still be there: read-only, since it
+       could be a mirror. Without the exact size, it is maybe after the end */
+    if (Status != STATUS_INSUFFICIENT_RESOURCES) {
+        if (Exact) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+        }
+        Status = STATUS_SUCCESS;
     }
 
 errorout:
