@@ -607,8 +607,17 @@ Ext2CacheSuper(IN PEXT2_VCB Vcb)
     PVOID               Bcb = NULL, Buffer;
 
     Offset.QuadPart = SUPER_BLOCK_OFFSET;
-    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
-                   &Bcb, &Buffer)) {
+    __try {
+        if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                       &Bcb, &Buffer)) {
+            Bcb = NULL;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        /* the disk was removed. The caller is writing a block, that must not
+           stay locked. */
+        Bcb = NULL;
+    }
+    if (!Bcb) {
         return FALSE;
     }
 
@@ -1451,6 +1460,8 @@ Ext2AvailableBlocks(IN PEXT2_VCB Vcb)
     return Free - min(Free, Kept);
 }
 
+/* If the disk was removed, reading a bitmap raises an exception: the functions
+   below must release their locks, or all the others would wait forever. */
 NTSTATUS
 Ext2NewBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1491,6 +1502,7 @@ Retry:
     dwHint = 0;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    __try {
 
     /* only the pages that the memory manager writes can use all the blocks */
     if (!IrpContext || !IrpContext->Irp ||
@@ -1715,20 +1727,22 @@ NextGroup:
         Status = STATUS_SUCCESS;
     }
 
-errorout:
+errorout: ;
 
-    ExReleaseResourceLite(&Vcb->MetaBlock);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->MetaBlock);
 
-    if (SearchBuffer) {
-        Ext2FreePool(SearchBuffer, EXT2_DATA_MAGIC);
-        SearchBuffer = NULL;
+        if (SearchBuffer) {
+            Ext2FreePool(SearchBuffer, EXT2_DATA_MAGIC);
+            SearchBuffer = NULL;
+        }
+
+        if (bh)
+            fini_bh(&bh);
+
+        if (gb)
+            fini_bh(&gb);
     }
-
-    if (bh)
-        fini_bh(&bh);
-
-    if (gb)
-        fini_bh(&gb);
 
     /* The volume isn't full, some blocks are only being trimmed. Don't wait for
        too long: the caller has locks, and the device could need them to end the
@@ -1796,6 +1810,7 @@ Ext2QueryBlockBitmap(
     NTSTATUS                Status;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    __try {
 
     Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, Length);
     if (!NT_SUCCESS(Status)) {
@@ -1819,14 +1834,16 @@ Ext2QueryBlockBitmap(
                                   EXT2_FIRST_DATA_BLOCK, &Bitmap);
     }
 
-errorout:
+errorout: ;
 
-    if (bh)
-        fini_bh(&bh);
-    if (gb)
-        fini_bh(&gb);
+    } __finally {
+        if (bh)
+            fini_bh(&bh);
+        if (gb)
+            fini_bh(&gb);
 
-    ExReleaseResourceLite(&Vcb->MetaBlock);
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+    }
 
     return Status;
 }
@@ -1854,6 +1871,7 @@ Ext2ReserveBlocks(
     Index = (Block - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    __try {
 
     Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, &Length);
     if (!NT_SUCCESS(Status)) {
@@ -1923,16 +1941,18 @@ Ext2ReserveBlocks(
         Ext2TrimForget(Vcb, Block, Number);
     }
 
-errorout:
+errorout: ;
 
-    if (Buffer)
-        Ext2FreePool(Buffer, EXT2_DATA_MAGIC);
-    if (bh)
-        fini_bh(&bh);
-    if (gb)
-        fini_bh(&gb);
+    } __finally {
+        if (Buffer)
+            Ext2FreePool(Buffer, EXT2_DATA_MAGIC);
+        if (bh)
+            fini_bh(&bh);
+        if (gb)
+            fini_bh(&gb);
 
-    ExReleaseResourceLite(&Vcb->MetaBlock);
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+    }
 
     return Status;
 }
@@ -1965,6 +1985,7 @@ Ext2FreeBlock(
     NTSTATUS        Status = STATUS_UNSUCCESSFUL;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+    __try {
 
     DEBUG(DL_INF, ("Ext2FreeBlock: Block %xh - %x to be freed.\n",
                    Block, Block + Number));
@@ -2098,12 +2119,14 @@ Again:
 
     Status = STATUS_SUCCESS;
 
-errorout:
+errorout: ;
 
-    if (gb)
-        fini_bh(&gb);
+    } __finally {
+        if (gb)
+            fini_bh(&gb);
 
-    ExReleaseResourceLite(&Vcb->MetaBlock);
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+    }
 
     return Status;
 }
@@ -2135,6 +2158,7 @@ Ext2NewInode(
     *Inode = dwInode = 0XFFFFFFFF;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaInode, TRUE);
+    __try {
 
     if (GroupHint >= Vcb->sbi.s_groups_count)
         GroupHint = GroupHint % Vcb->sbi.s_groups_count;
@@ -2460,15 +2484,17 @@ repeat:
         Status = STATUS_SUCCESS;
     }
 
-errorout:
+errorout: ;
 
-    ExReleaseResourceLite(&Vcb->MetaInode);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->MetaInode);
 
-    if (bh)
-        fini_bh(&bh);
+        if (bh)
+            fini_bh(&bh);
 
-    if (gb)
-        fini_bh(&gb);
+        if (gb)
+            fini_bh(&gb);
+    }
 
     return Status;
 }
@@ -2486,6 +2512,7 @@ Ext2UpdateGroupDirStat(
     NTSTATUS                status;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaInode, TRUE);
+    __try {
 
     /* get group desc */
     gd = ext4_get_group_desc(sb, group, &gb);
@@ -2500,12 +2527,14 @@ Ext2UpdateGroupDirStat(
     Ext2UpdateVcbStat(IrpContext, Vcb);
     status = STATUS_SUCCESS;
 
-errorout:
+errorout: ;
 
-    ExReleaseResourceLite(&Vcb->MetaInode);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->MetaInode);
 
-    if (gb)
-        fini_bh(&gb);
+        if (gb)
+            fini_bh(&gb);
+    }
 
     return status;
 }
@@ -2535,6 +2564,7 @@ Ext2FreeInode(
     NTSTATUS        Status = STATUS_UNSUCCESSFUL;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaInode, TRUE);
+    __try {
 
     Group = (Inode - 1) / INODES_PER_GROUP;
     dwIno = (Inode - 1) % INODES_PER_GROUP;
@@ -2610,15 +2640,17 @@ Ext2FreeInode(
         Status = STATUS_SUCCESS;
     }
 
-errorout:
+errorout: ;
 
-    ExReleaseResourceLite(&Vcb->MetaInode);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->MetaInode);
 
-    if (bh)
-        fini_bh(&bh);
+        if (bh)
+            fini_bh(&bh);
 
-    if (gb)
-        fini_bh(&gb);
+        if (gb)
+            fini_bh(&gb);
+    }
 
     return Status;
 }
