@@ -129,5 +129,7 @@ w1 next-speed speed next
 w1 next-indirect indirect next
 o1 once119 dataloss once119 pulls
 o2 oncenext dataloss oncenext pulls
+# ext2 only: blue screen 0x18 seen at the 21st unplug with 3b75e51
+o3 oncenext2 dataloss oncenext pull
 # the critical points of LUKS: card replaced while written, then writes
 t2 next-lvm lvm next

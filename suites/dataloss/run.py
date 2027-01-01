@@ -162,7 +162,7 @@ try:
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
     if NAME == 'pull':    # only this one, many times, until Windows hangs
-        for i in range(30):
+        for i in range(60):
             disk('BSY2', 'E2', 9); scenario('unplug %d while writing BSY2' % (i + 1), busy, 'BSY2', 'W')
             if resets: break
         raise SystemExit('done')
