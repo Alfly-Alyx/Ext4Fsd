@@ -50,10 +50,10 @@ index 44230aa..9cef197 100644
      _endthread();
  }
 diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
-index 75e6a6f..a076f85 100644
+index 7b4b788..d368115 100644
 --- a/Ext4Fsd/create.c
 +++ b/Ext4Fsd/create.c
-@@ -2080,6 +2080,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
+@@ -2096,6 +2096,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
                                       &(Vcb->ShareAccess), TRUE);
  
          if (!NT_SUCCESS(Status)) {
@@ -62,7 +62,7 @@ index 75e6a6f..a076f85 100644
          }
      } else {
 diff --git a/Ext4Fsd/fsctl.c b/Ext4Fsd/fsctl.c
-index 87ed7f4..21680bb 100644
+index e48188c..aac88f9 100644
 --- a/Ext4Fsd/fsctl.c
 +++ b/Ext4Fsd/fsctl.c
 @@ -868,6 +868,9 @@ Ext2QueryExtentMappings(
@@ -92,7 +92,7 @@ index 71b91e3..64a85e6 100644
      }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index eaa7512..de72794 100644
+index 99ffefd..28d0a09 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -493,6 +493,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
@@ -103,7 +103,7 @@ index eaa7512..de72794 100644
          }
      }
  
-@@ -3295,6 +3296,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
+@@ -3300,6 +3301,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
      Ext2CryptDestroyVcb(Vcb);
  
      Ext2DropBH(Vcb);
@@ -111,7 +111,7 @@ index eaa7512..de72794 100644
  
      if (Vcb->bd.bd_bh_cache)
          kmem_cache_destroy(Vcb->bd.bd_bh_cache);
-@@ -3660,15 +3662,10 @@ Ext2QueryUnusedBH(PEXT2_VCB Vcb, PLIST_ENTRY head)
+@@ -3665,22 +3667,17 @@ Ext2QueryUnusedBH(PEXT2_VCB Vcb, PLIST_ENTRY head)
              continue;
          }
  
@@ -120,18 +120,31 @@ index eaa7512..de72794 100644
 -            (bh->b_ts_creat.QuadPart + (LONGLONG)10*1000*1000*180) > now.QuadPart) {
 -            InsertTailList(head, &bh->b_link);
 -            buffer_head_remove(&Vcb->bd, bh);
--        } else {
--            InsertHeadList(&Vcb->bd.bd_bh_free, &bh->b_link);
--            break;
--        }
 +        /* nobody uses it, whatever its age: an old one that is kept would
 +           stay at the head of the list and keep all the next ones */
 +        InsertTailList(head, &bh->b_link);
 +        buffer_head_remove(&Vcb->bd, bh);
+ 
+-            /* Unpin it with the lock: Ext2TearDownStream doesn't find this bh
+-               any more, and CcUninitializeCacheMap stops Windows (0x34) if a
+-               block is still pinned. */
+-            if (bh->b_bcb) {
+-                CcUnpinDataForThread(bh->b_bcb, (ERESOURCE_THREAD)bh | 0x3);
+-                bh->b_bcb = NULL;
+-            }
+-        } else {
+-            InsertHeadList(&Vcb->bd.bd_bh_free, &bh->b_link);
+-            break;
++        /* Unpin it with the lock: Ext2TearDownStream doesn't find this bh
++           any more, and CcUninitializeCacheMap stops Windows (0x34) if a
++           block is still pinned. */
++        if (bh->b_bcb) {
++            CcUnpinDataForThread(bh->b_bcb, (ERESOURCE_THREAD)bh | 0x3);
++            bh->b_bcb = NULL;
+         }
      }
  
-     wake = IsListEmpty(&Vcb->bd.bd_bh_free);
-@@ -3778,33 +3775,29 @@ Ext2QueryUnusedFcb(PEXT2_VCB Vcb, PLIST_ENTRY list)
+@@ -3791,33 +3788,29 @@ Ext2QueryUnusedFcb(PEXT2_VCB Vcb, PLIST_ENTRY list)
      LARGE_INTEGER   start, now;
  
      ULONG           count = 0;
@@ -173,7 +186,7 @@ index eaa7512..de72794 100644
          }
  
          Ext2UnlinkFcb(Fcb);
-@@ -3815,18 +3808,75 @@ again:
+@@ -3828,18 +3821,75 @@ again:
          }
      }
  
@@ -256,7 +269,7 @@ index eaa7512..de72794 100644
  }
  
  /* Reaper thread to release Fcb */
-@@ -3839,6 +3889,8 @@ Ext2FcbReaperThread(
+@@ -3852,6 +3902,8 @@ Ext2FcbReaperThread(
      PEXT2_VCB       Vcb = NULL;
      LIST_ENTRY      List, *Link;
      LARGE_INTEGER   Timeout;
@@ -265,7 +278,7 @@ index eaa7512..de72794 100644
  
      BOOLEAN         GlobalAcquired = FALSE;
      BOOLEAN         DidNothing = FALSE;
-@@ -3862,8 +3914,6 @@ Ext2FcbReaperThread(
+@@ -3875,8 +3927,6 @@ Ext2FcbReaperThread(
              } else if (NonWait) {
                  Timeout.QuadPart = (LONGLONG)-10*1000*100;
                  NonWait = FALSE;
@@ -274,7 +287,7 @@ index eaa7512..de72794 100644
              } else {
                  Timeout.QuadPart = (LONGLONG)-10*1000*1000*20; /* 20 seconds */
              }
-@@ -3889,7 +3939,9 @@ Ext2FcbReaperThread(
+@@ -3902,7 +3952,9 @@ Ext2FcbReaperThread(
                   Link  = Link->Flink ) {
  
                  Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
@@ -285,7 +298,7 @@ index eaa7512..de72794 100644
                  if (!IsMounted(Vcb) || IsDispending(Vcb)) {
                      Pending = TRUE;
                  }
-@@ -3920,13 +3972,19 @@ Ext2FcbReaperThread(
+@@ -3933,13 +3985,19 @@ Ext2FcbReaperThread(
  
                      Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                      Link = Link->Flink;
