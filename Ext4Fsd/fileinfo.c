@@ -1902,7 +1902,7 @@ Ext2SetLinkInfo(
                                 &(Mcb->ShortName),
                                 FALSE,
                                 NULL )) {
-            Status = STATUS_SUCCESS;
+            Status = ReplaceIfExists ? STATUS_SUCCESS : STATUS_OBJECT_NAME_COLLISION;
             goto errorout;
         }
     }
