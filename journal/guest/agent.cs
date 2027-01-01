@@ -69,6 +69,27 @@ public static class Agent {
     stop = true; th.Join(2000); return "renames=" + moves + " refused=" + refused + " names stuck=" + stuck + (first == "" ? "" : " first: " + first); }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] : "error " + Marshal.GetLastWin32Error(); } }
+  // files are made shorter, then longer, many at the same time: zeros must follow the old end, at once, after the close, and on the disk (the sums are in "manifest")
+  static string Tails(string dir, int sec, int nt, int seed) { Directory.CreateDirectory(dir); long cycles = 0, bad = 0, errors = 0; var said = new List<string>(); var man = new List<string>(); var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>();
+    for (int t = 0; t < nt; t++) { int id = t; var th = new Thread(() => { const int F = 30; var r = new Random(seed * 100 + id); var m = new byte[F][]; var s = new FileStream[F]; int k = 0; string c = "";
+      Func<int, string> name = x => dir + "\\" + id + "_" + x; Action<int> close = x => { var o = s[x]; s[x] = null; if (o != null) o.Close(); };
+      Action<int> reopen = x => { close(x); s[x] = new FileStream(name(x), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 1); };
+      while (DateTime.Now < end) { k = r.Next(F); c = ""; try {
+          if (m[k] == null) { s[k] = new FileStream(name(k), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 1); m[k] = new byte[0]; c += "new "; } else if (s[k] == null) { reopen(k); c += "open "; }
+          int n = 4096 + r.Next(30000); var b = Data(r.Next(256), n); for (int i = 0; i < n; i++) b[i] |= 1; s[k].Position = 0; s[k].Write(b, 0, n); var w = m[k]; if (w.Length < n) Array.Resize(ref w, n); Buffer.BlockCopy(b, 0, w, 0, n);
+          if (r.Next(4) == 0) { s[k].Flush(true); c += "flush "; } if (r.Next(4) == 0) { reopen(k); c += "reopen "; }
+          int cut = 1 + r.Next(w.Length - 1); s[k].SetLength(cut); Array.Resize(ref w, cut); c += "cut " + cut + " ";
+          if (r.Next(4) == 0) { Thread.Sleep(r.Next(20)); c += "wait "; } if (r.Next(6) == 0) { reopen(k); c += "reopen "; }
+          int to = cut + 3 + r.Next(r.Next(2) == 0 ? 4096 : 20000); Array.Resize(ref w, to); if (r.Next(3) > 0) { s[k].SetLength(to); c += "length " + to + " "; } else { s[k].Position = to - 3; s[k].Write(b, 0, 3); Buffer.BlockCopy(b, 0, w, to - 3, 3); c += "write until " + to + " "; }
+          m[k] = w; byte[] q = null; string phase = "open";
+          if (r.Next(2) == 0) { q = new byte[to]; s[k].Position = 0; int g = 0, x; while (g < to && (x = s[k].Read(q, g, to - g)) > 0) g += x; }
+          if ((q == null || Same(q, w)) && r.Next(2) == 0) { close(k); q = File.ReadAllBytes(name(k)); phase = "closed"; }
+          Interlocked.Increment(ref cycles);
+          if (q != null && !Same(q, w)) { Interlocked.Increment(ref bad); int a = 0, z = 0, last = 0; for (int i = 0; i < to; i++) if (i >= q.Length || q[i] != w[i]) { if (z++ == 0) a = i; last = i; } lock (said) said.Add(phase + ": " + name(k) + " " + c + "got " + q.Length + ", " + z + " bytes wrong from " + a + " to " + last); close(k); m[k] = null; }
+        } catch (Exception e) { Interlocked.Increment(ref errors); lock (said) said.Add(name(k) + " " + c + e.Message); try { close(k); } catch (Exception) { } m[k] = null; } }
+      for (k = 0; k < F; k++) if (m[k] != null) { try { close(k); } catch (Exception e) { lock (said) said.Add("close " + e.Message); } using (var h = System.Security.Cryptography.SHA256.Create()) lock (man) man.Add(id + "_" + k + " " + BitConverter.ToString(h.ComputeHash(m[k])).Replace("-", "").ToLower()); } }); th.IsBackground = true; th.Start(); ts.Add(th); }
+    int stuck = 0; foreach (var th in ts) if (!th.Join(Math.Max(1, (int)(end.AddSeconds(60) - DateTime.Now).TotalMilliseconds))) stuck++; lock (man) File.WriteAllLines(dir + "\\manifest", man.ToArray());
+    foreach (var x in said) Say("TAIL " + x); return "cycles=" + cycles + " wrong=" + bad + " errors=" + errors + " stuck threads=" + stuck + (said.Count > 0 ? " first: " + said[0] : ""); }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -80,6 +101,7 @@ public static class Agent {
       case "format": return new DriveInfo(a[1]).DriveFormat;
       case "flush": return Flush(a[1]);
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
+      case "tails": return Tails(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
       case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";

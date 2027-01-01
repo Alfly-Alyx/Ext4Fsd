@@ -71,7 +71,7 @@ def reader():
             l, b = b.split(b'\n', 1); l = l.decode(errors='replace').strip(); i = l.find('HELLO')
             if i >= 0: say(l[i:]); hello.put(l)
             if 'STALL' in l: say(l); stalled.set()
-            if 'WRONG' in l: say(l)
+            if 'WRONG' in l or 'TAIL' in l: say(l[:400])
             if 'COLLISION' in l: say(l); collisions.append(l)
             m = re.search(r'R\|(\d+)\|(.*)', l)
             if m:
@@ -261,6 +261,26 @@ def tree(serial):
         sh('umount', m)
     else: say('mount', serial, x.stderr)
     os.remove(p); return res
+def sums(serial, d):
+    """What Linux finds on the disk, compared with the sums that the program has left in the folder."""
+    p = '%s/%s.tree' % (W, serial); m = W + '/mt'; os.makedirs(m, exist_ok=True); part('%s/%s.raw' % (W, serial), p); x = sh('ntfs-3g', '-o', 'ro', p, m) if serial.startswith('NTF') else sh('mount', '-o', 'loop', p, m)
+    if x.returncode: return 'not mounted: ' + x.stderr[:200]
+    bad = []; n = 0
+    try:
+        for l in open('%s/%s/manifest' % (m, d)):
+            f, h = l.split(); b = open('%s/%s/%s' % (m, d, f), 'rb').read(); n += 1
+            if hashlib.sha256(b).hexdigest() != h: bad.append('%s (%d bytes)' % (f, len(b)))
+    except (OSError, ValueError) as e: bad.append(str(e))
+    finally: sh('umount', m); os.remove(p)
+    return '%d files, wrong: %d %s' % (n, len(bad), bad[:5])
+def tails():
+    """Files that are made shorter, then longer, on internal disks and on USB keys, also with NTFS."""
+    def once(s, l, u):
+        rec('tails %s %d' % (s, u), do('tails', l + ':\\t%d' % u, 50, 8, u, t=240)); rec('dismount %s' % s, do('dismount', l, t=120)); rec('on the disk, %s %d' % (s, u), sums(s, 't%d' % u)); s.startswith('NTF') or photo(s, 'tails%d' % u)
+    for s, _ in sata: attach(s, {'TSA4': 'P', 'TSA3': 'Q', 'NTFSA': 'N'}[s])
+    for u in range(3):
+        for s, l in (('TSA4', 'P'), ('TSA3', 'Q'), ('NTFSA', 'N')): once(s, l, u)
+    for s, m in (('TUS4', 'E4'), ('TUS3', 'E3'), ('NTFSU', 'NT')): disk(s, m, 700 + ord(s[-1])); k = plug(s, 'V'); once(s, 'V', 0); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
 def race(serial, l):
     attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
@@ -284,6 +304,7 @@ if BLOCKS: exec(open('blocks.py').read())
 else:
     usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
     sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
+    if NAME == 'tails': sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
     cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]
     mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
     for i, (s, m) in enumerate(usb + sata + cuts): disk(s, m, i + 1)
@@ -312,6 +333,7 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
+    if NAME == 'tails': scenario('tails', tails); raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
         if NAME == 'before': scenario('swaps', swap, 'iignidgmignd'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)
