@@ -10,7 +10,7 @@ curl() { case "$*" in *linkid=2195166*-o*|*-o*linkid=2195166*) local o; while [ 
 export -f curl
 clean() {
   cd "$TOP"; pkill qemu; sleep 3; pkill -9 qemu; for m in */m; do mountpoint -q "$m" && umount "$m"; done
-  dmsetup remove_all -f >/dev/null 2>&1; losetup -rnO NAME,BACK-FILE | grep -F " $B/w/" | cut -d' ' -f1 | xargs -rn1 losetup -d; rm -rf "$B/w"
+  dmsetup remove_all -f >/dev/null 2>&1; losetup --raw -nO NAME,BACK-FILE | grep -F " $B/w/" | cut -d' ' -f1 | xargs -rn1 losetup -d; rm -rf "$B/w"
 }
 n=0; : > res/summary
 while IFS='|' read -r part dir sys limit args; do
