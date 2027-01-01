@@ -2703,7 +2703,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
 
         /* verify device is writable ? */
-        if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice)) {
+        if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice, TRUE)) {
             SetFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
         }
 
