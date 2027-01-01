@@ -755,6 +755,25 @@ Ext2JournalAbort(
     SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
 }
 
+/* Put the superblock in the cache. A commit must not be left by an exception: the
+   thread that commits regularly has no handler for it. */
+static VOID
+Ext2JournalSaveSuper(IN PEXT2_VCB Vcb)
+{
+    BOOLEAN     rc;
+
+    __try {
+        rc = Ext2SaveSuper(NULL, Vcb);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        rc = FALSE;
+    }
+
+    /* the next commit is refused */
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+}
+
 /* From an empty journal to one that must be recovered after a crash */
 static NTSTATUS
 Ext2JournalActivate(IN PEXT2_VCB Vcb)
@@ -778,7 +797,7 @@ Ext2JournalActivate(IN PEXT2_VCB Vcb)
 
     SetLongFlag(Vcb->SuperBlock->s_feature_incompat,
                 EXT3_FEATURE_INCOMPAT_RECOVER);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     Journal->Head = Journal->First;
     Journal->TailBlocks = 0;
@@ -943,7 +962,7 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
 
     Journal->TailBlocks = 0;
     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     /* don't stop in the middle */
     Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
@@ -954,7 +973,7 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
     }
 
     Vcb->SuperBlock->s_state = State;
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalWriteSuper(Vcb, TRUE, FALSE, FALSE);
@@ -1173,7 +1192,7 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
     /* nothing else is modified, so the superblock needs no transaction */
     ClearLongFlag(Vcb->SuperBlock->s_feature_incompat,
                   EXT3_FEATURE_INCOMPAT_RECOVER);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     Status = Ext2JournalWriteSuper(Vcb, TRUE, FALSE, FALSE);
     if (NT_SUCCESS(Status)) {
@@ -1182,7 +1201,7 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
     if (!NT_SUCCESS(Status)) {
         SetLongFlag(Vcb->SuperBlock->s_feature_incompat,
                     EXT3_FEATURE_INCOMPAT_RECOVER);
-        Ext2SaveSuper(NULL, Vcb);
+        Ext2JournalSaveSuper(Vcb);
         return Status;
     }
 
