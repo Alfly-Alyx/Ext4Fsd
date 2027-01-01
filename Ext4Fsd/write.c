@@ -1334,16 +1334,19 @@ Ext2WriteThrough (
         if (NT_SUCCESS(Status) && IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
             Status = STATUS_VOLUME_DISMOUNTED;
         }
-        return Status;
+
+    } else {
+
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+        __try {
+            Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+        } __finally {
+            ExReleaseResourceLite(&Vcb->MainResource);
+        }
     }
 
-    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-    __try {
-        Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
-    } __finally {
-        ExReleaseResourceLite(&Vcb->MainResource);
-    }
-
+    /* The data can still be in the cache of the disk: Ext2JournalSync doesn't
+       flush it when no metadata was modified. */
     if (NT_SUCCESS(Status)) {
         Status = Ext2FlushDisk(Vcb);
     }
