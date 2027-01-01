@@ -170,6 +170,17 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                 } else {
                     Status = STATUS_VOLUME_DISMOUNTED;
                 }
+            } else if (IrpContext->MajorFunction == IRP_MJ_SET_INFORMATION &&
+                       IsFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+                       (Status == STATUS_CANT_WAIT ||
+                        Status == STATUS_VERIFY_REQUIRED)) {
+
+                /* The memory manager makes a file longer while it creates a
+                   section, and this thread has locked the file before. Another
+                   thread would wait for this lock forever, and the volume can't
+                   be verified with it: refuse the section. */
+                Status = STATUS_FILE_LOCK_CONFLICT;
+
             } else {
 
                 /* queue it again if our request is at top level */
