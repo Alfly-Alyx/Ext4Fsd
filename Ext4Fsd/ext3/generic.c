@@ -2875,6 +2875,7 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
     PEXT2_VCB vcb = sb->s_priv;
     ext4_group_t group;
     ext4_group_t offset;
+    BOOLEAN      locked = FALSE;
 
     if (bh)
         *bh = NULL;
@@ -2893,6 +2894,8 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
         group = block_group >> EXT4_DESC_PER_BLOCK_BITS(sb);
         offset = block_group & (EXT4_DESC_PER_BLOCK(sb) - 1);
 
+again:
+
         if (!sbi->s_gd) {
             if (!Ext2LoadGroup(vcb)) {
                 __leave;
@@ -2904,6 +2907,17 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
             }
         }
 
+        /* Ext2ReleaseBH drops and frees the blocks with this lock held, when the
+           volume is flushed or purged: a reference taken without it could go to
+           a freed bh. */
+        ExAcquireSharedStarveExclusive(&vcb->bd.bd_bh_lock, TRUE);
+        locked = TRUE;
+        if (!sbi->s_gd[group].bh) {
+            ExReleaseResourceLite(&vcb->bd.bd_bh_lock);
+            locked = FALSE;
+            goto again;
+        }
+
         desc = (struct ext4_group_desc *)((PCHAR)sbi->s_gd[group].gd +
                                           offset * EXT4_DESC_SIZE(sb));
         if (bh) {
@@ -2911,7 +2925,9 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
             *bh = sbi->s_gd[group].bh;
         }
     } __finally {
-        /* do cleanup */
+        if (locked) {
+            ExReleaseResourceLite(&vcb->bd.bd_bh_lock);
+        }
     }
 
     return desc;
