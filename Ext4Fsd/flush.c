@@ -429,6 +429,13 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             /* don't let the disk driver complete the irp with success if
                the cached data could not be written */
             if (NT_SUCCESS(Status) &&
+                Vcb && Irp && IrpSp && Vcb->Journal.ChangeLost &&
+                !(IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                  Vcb->LockFile == FileObject)) {
+
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+
+            } else if (NT_SUCCESS(Status) &&
                 Vcb && Irp && IrpSp && !IsVcbReadOnly(Vcb)) {
 
                 /* Flush the physical media. The irp isn't sent to the disk
