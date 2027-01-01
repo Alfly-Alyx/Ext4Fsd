@@ -1773,6 +1773,9 @@ Openit:
             if (DeleteOnClose)
                 SetLongFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
 
+            if (IsFlagOn(Options, FILE_WRITE_THROUGH))
+                SetLongFlag(Ccb->Flags, CCB_WRITE_THROUGH);
+
             /* always the directory which is read, never the link to it: an
                indexed directory was listed as empty through a symlink */
             Ccb->filp.f_dentry = Fcb->Mcb->de;

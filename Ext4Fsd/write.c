@@ -1237,6 +1237,54 @@ Ext2WriteInode (
     return Status;
 }
 
+/* A file opened for write-through: as with NTFS, its size and its blocks must be on
+   the disk too before a write succeeds. The driver can set FO_WRITE_THROUGH itself
+   for other files, so only the Ccb tells it. The caller must not hold the lock of
+   the volume or of a file. */
+static NTSTATUS
+Ext2WriteThrough (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb
+    )
+{
+    NTSTATUS    Status;
+    BOOLEAN     bJournalLocked;
+
+    if (IsVcbJournaling(Vcb)) {
+
+        /* see Ext2JournalBeginRequest: this request is finished */
+        bJournalLocked = (ExIsResourceAcquiredSharedLite(&Vcb->Journal.Lock) != 0);
+        if (bJournalLocked) {
+            Ext2JournalEnd(Vcb);
+        }
+        __try {
+            Status = Ext2JournalSync(Vcb, FALSE);
+        } __finally {
+            if (bJournalLocked) {
+                Ext2JournalBegin(Vcb, 0, TRUE);
+            }
+        }
+        /* what was modified was dropped, so nothing was committed */
+        if (NT_SUCCESS(Status) && IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+        }
+        return Status;
+    }
+
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    __try {
+        Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->MainResource);
+    }
+
+    if (NT_SUCCESS(Status)) {
+        Status = Ext2FlushDisk(Vcb);
+    }
+
+    return Status;
+}
+
 NTSTATUS
 Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -1510,6 +1558,11 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
             MainResourceAcquired = TRUE;
+
+            /* Ext2WriteThrough needs the end of the write */
+            if (Ccb != NULL && IsFlagOn(Ccb->Flags, CCB_WRITE_THROUGH)) {
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+            }
 
             //
             //  Do flushing for such cases
@@ -1930,6 +1983,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
 
                         SetFlag(FileObject->Flags, FO_FILE_MODIFIED);
                         SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+                        if (Ccb != NULL && IrpContext->IsTopLevel &&
+                            IsFlagOn(Ccb->Flags, CCB_WRITE_THROUGH) &&
+                            !IsFlagOn(IrpContext->MinorFunction, IRP_MN_MDL)) {
+                            Status = Ext2WriteThrough(IrpContext, Vcb);
+                        }
                     }
 
                     Status = Ext2CompleteIrpContext(IrpContext, Status);
@@ -1956,6 +2015,7 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
     PFILE_OBJECT    FileObject;
     PIRP            Irp;
     PIO_STACK_LOCATION IrpSp;
+    PEXT2_CCB       Ccb;
 
     __try {
 
@@ -1971,6 +2031,13 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
         CcMdlWriteComplete(FileObject, &(IrpSp->Parameters.Write.ByteOffset), Irp->MdlAddress);
         Irp->MdlAddress = NULL;
         Status = STATUS_SUCCESS;
+
+        Ccb = (PEXT2_CCB) FileObject->FsContext2;
+        if (Ccb != NULL && IrpContext->IsTopLevel &&
+            IsFlagOn(Ccb->Flags, CCB_WRITE_THROUGH)) {
+            Status = Ext2WriteThrough(IrpContext,
+                         (PEXT2_VCB)IrpContext->DeviceObject->DeviceExtension);
+        }
 
     } __finally {
 
