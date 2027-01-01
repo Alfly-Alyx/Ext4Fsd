@@ -808,6 +808,9 @@ typedef struct _EXT2_VCB {
     // Disk change count
     ULONG                       ChangeCount;
 
+    // When Ext2IsNewMedia asked the device
+    ULONGLONG                   MediaChecked;
+
     // Pointer to the VPB in the target device object
     PVPB                        Vpb;
     PVPB                        Vpb2;
@@ -1419,6 +1422,18 @@ Ext2CheckMedia (
 
 BOOLEAN
 Ext2IsSameMedia (IN PEXT2_VCB Vcb);
+
+VOID
+Ext2MarkVerify (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bVerify
+);
+
+BOOLEAN
+Ext2IsNewMedia (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bRecently
+);
 
 BOOLEAN
 Ext2VerifySameMedia (IN PEXT2_VCB Vcb);
