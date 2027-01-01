@@ -207,7 +207,7 @@ static BOOL CheckFilesystem(PEXT2_RESIZE Resize)
 /* Size is a multiple of 1024, 0 is the size of the volume */
 static BOOL ResizeFilesystem(PEXT2_RESIZE Resize, ULONGLONG Size)
 {
-    CHAR    Arguments[64], Output[RESIZE_TEXT / 2];
+    CHAR    Arguments[64], Output[RESIZE_TEXT / 2], Repair[RESIZE_TEXT / 2];
     int     i, rc;
 
     if (Size) {
@@ -233,6 +233,26 @@ static BOOL ResizeFilesystem(PEXT2_RESIZE Resize, ULONGLONG Size)
         }
         if (strstr(Output, "Please run 'e2fsck -f ") == NULL) {
             break;
+        }
+    }
+    /*
+     * It stopped in the middle, for example since there was not enough space
+     * for what it wanted to move. All files still have their blocks, but the
+     * list of the free blocks is wrong until e2fsck has been run with -y.
+     */
+    if (strstr(Output, "aborted resize operation")) {
+        Step(Resize, "Checking the filesystem...");
+        _snprintf(Arguments, sizeof(Arguments), "-f -y %c:", Resize->Letter);
+        rc = RunTool(Resize, "e2fsck.exe", Arguments, Repair, sizeof(Repair));
+        if (rc != 0 && rc != 1) {
+            return FailTool(Resize, "The size of the filesystem was not "
+                            "changed, and it has errors now. Use \"Check and "
+                            "repair\".", Repair);
+        }
+        if (strstr(Output, "No space left on device")) {
+            return Fail(Resize, "The size of the filesystem was not changed, "
+                        "there is not enough free space for it. Choose a "
+                        "bigger size.");
         }
     }
     return FailTool(Resize, "The size of the filesystem was not changed.",
