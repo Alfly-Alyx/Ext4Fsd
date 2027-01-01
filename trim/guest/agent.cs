@@ -47,6 +47,9 @@ public static class Agent {
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
+      case "bat": using (var f = new FileStream(a[1], FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { var b = new byte[65536]; f.Position = 192 << 10; f.Read(b, 0, 65536); int k = BitConverter.ToInt32(b, 8); var id = new Guid("2DC27766-F623-4200-9D64-115E9BFD4A08"); var g = new byte[16];
+          for (int i = 0; i < k; i++) { Array.Copy(b, 16 + 32 * i, g, 0, 16); if (new Guid(g) != id) continue; var n = new int[8]; int m = Math.Min(65536, BitConverter.ToInt32(b, 16 + 32 * i + 24)); f.Position = BitConverter.ToInt64(b, 16 + 32 * i + 16); f.Read(b, 0, m); int c = Math.Min(m / 8, int.Parse(a[2]));
+            for (int j = 0; j < c; j++) n[b[8 * j] & 7]++; return n[6] + " of " + c + " in use (not present " + n[0] + ", undefined " + n[1] + ", zero " + n[2] + ", unmapped " + n[3] + ", partial " + n[7] + ")"; } return "no BAT"; }
       case "image": using (var h = CreateFileW(@"\\.\PhysicalDrive" + a[1], 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) using (var d = new FileStream(h, FileAccess.ReadWrite, 65536)) using (var f = File.OpenRead(a[2])) {
           var b = new byte[65544]; int n = 0; while (f.Read(b, 0, 65544) == 65544) { d.Position = BitConverter.ToInt64(b, 0); var c = new byte[65536]; Array.Copy(b, 8, c, 0, 65536); d.Write(c, 0, 65536); n++; } d.Flush(true); return n + " pieces"; }
       case "write": return Write(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);

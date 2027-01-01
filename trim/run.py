@@ -207,32 +207,38 @@ def replay(serial, l):
     photo(serial, 'before-recovery'); k = plug(serial, l); rec('write after recovery ' + serial, do('write', l + ':\\after', 9, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after-recovery', [('after', 9, 5000)] + [(p, s, n) for _, p, s, n in marks.get(serial[1:], [])]); pull(k)
 def diskpart(*c): return ps("%s | Set-Content C:\\t\\v.txt; (diskpart /s C:\\t\\v.txt | Select -Skip 6) -join ' '" % ', '.join("'%s'" % x for x in c), 300)
 def vhdx(name, mb, l):
-    """Does the VHDX file get smaller when the space of deleted files is trimmed ? NTFS is the reference."""
+    """How many blocks of 32 MB of a VHDX file are still in use after the space of deleted files was trimmed ? NTFS is the reference.
+    The file itself only gets smaller later, so the table of its blocks is read."""
     f = 'C:\\v\\%s.vhdx' % name; ps("mkdir C:\\v -Force"); say(diskpart('create vdisk file=%s maximum=%d type=expandable' % (f, mb + 2)))
     size = lambda: int(ps("(Get-Item %s).Length" % f)) >> 20
-    def on(first=False):
+    def attach():
         say(diskpart('select vdisk file=' + f, 'attach vdisk')); time.sleep(3); d = ps("(Get-Disk | ? { $_.Location -eq '%s' }).Number" % f)
-        say(diskpart('select disk ' + d, 'attributes disk clear readonly noerr'))
-        if first and name != 'ntfs': say('image', do('image', d, 'C:\\t\\%s.bin' % name, t=300))
-        c = ['select disk ' + d, 'online disk noerr', 'attributes disk clear readonly noerr', 'rescan']
-        if first and name == 'ntfs': c += ['create partition primary']
-        say(diskpart(*c)); time.sleep(3); say(diskpart('select disk ' + d, 'select partition 1', 'remove all noerr', 'assign letter=' + l))
-        if first and name == 'ntfs': say('format', ps('Format-Volume -DriveLetter %s -FileSystem NTFS -Force | Out-String; cmd /c "format %s: /FS:NTFS /Q /Y 2>&1"' % (l, l), 200))
-        x = do('format', l)
-        if 'EXC' in x: raise Exception('no file system: ' + x)
-    def off(): say('dismount', do('dismount', l, t=90)); say(diskpart('select vdisk file=' + f, 'detach vdisk')); time.sleep(2)
+        say(diskpart('select disk ' + d, 'attributes disk clear readonly noerr')); return d
+    def detach(): say(diskpart('select vdisk file=' + f, 'detach vdisk')); time.sleep(3); return do('bat', f, (mb + 2 + 31) // 32)
+    d = attach()
+    if name != 'ntfs': say('image', do('image', d, 'C:\\t\\%s.bin' % name, t=300))
+    else: say(diskpart('select disk ' + d, 'online disk noerr', 'attributes disk clear readonly noerr', 'create partition primary'))
+    say('empty', detach())
+    def on(first):
+        d = attach(); say(diskpart('select disk ' + d, 'online disk noerr')); x = ''
+        for i in range(8):
+            time.sleep(4); o = diskpart('rescan', 'select disk ' + d, 'select partition 1', 'assign letter=' + l); x = do('format', l)
+            if first and name == 'ntfs' and 'Could not find' not in x: say('format', ps('Format-Volume -DriveLetter %s -FileSystem NTFS -Force | Out-String' % l, 200)); x = do('format', l)
+            if 'EXC' not in x: return
+            say(o)
+        raise Exception('no file system: %s / %s' % (x, ps("Get-Disk %s | fl | Out-String; Get-Partition -DiskNumber %s | fl | Out-String; Get-Volume | Out-String" % (d, d))))
     res = []
     for i, way in enumerate(('no TRIM', 'deletion', 'whole free space')):
         ps("fsutil behavior set DisableDeleteNotify %d" % (way != 'deletion')); on(i == 0); time.sleep(7); do('mkdir', l + ':\\f'); n = int(mb * .6 / 6)
-        for j in range(n): 
+        for j in range(n):
             x = do('write', l + ':\\f\\%d' % j, j, 6000000, 'close', quiet=True)
             if x != 'ok': raise Exception(x)
-        do('flush', l, quiet=True); full = size(); ps("Remove-Item %s:\\f\\*" % l); time.sleep(12); do('flush', l); time.sleep(3)
+        do('flush', l, quiet=True); ps("Remove-Item %s:\\f\\*" % l); time.sleep(12); do('flush', l); time.sleep(3)
         if way == 'whole free space':
             ps("fsutil behavior set DisableDeleteNotify 0"); time.sleep(7)
             say('TRIM', ps("Optimize-Volume -DriveLetter %s -ReTrim -Verbose 4>&1 | Out-String" % l, 200) if name == 'ntfs' else do('trim', l, 0, 1 << 40))
-        live = size(); off(); res.append('%s: full %d, emptied %d, detached %d' % (way, full, live, size()))
-    ps("fsutil behavior set DisableDeleteNotify 0"); say(diskpart('select vdisk file=' + f, 'compact vdisk')); rec('VHDX in MB, %s' % name, ' | '.join(res) + ' | compacted %d' % size())
+        say('dismount', do('dismount', l, t=90)); x = detach(); rec('VHDX %s, %s' % (name, way), '%s, file %d MB' % (x, size()))
+    ps("fsutil behavior set DisableDeleteNotify 0")
 marks = {}
 def journal(serial, l): attach(serial, l); rec('write with a damaged journal', do('write', l + ':\\forbidden', 5, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after')
 
