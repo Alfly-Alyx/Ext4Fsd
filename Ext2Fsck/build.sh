@@ -96,12 +96,20 @@ echo "$OUT/e2fsck.exe"
 OBJS="main.o extent.o resize2fs.o sim_progress.o resource_track.o"
 rm -f resize/*.o
 make -j$JOBS -C resize CFLAGS="$FLAGS" $OBJS
+# a file is changed in one step, see remap.c
+make -C resize -W "$SRC/resize/resize2fs.c" CFLAGS="$FLAGS \
+    -Dext2fs_block_iterate3=remap_block_iterate \
+    -Dext2fs_fix_extents_checksums=remap_fix_checksums \
+    -Dext2fs_close_inode_scan=remap_close_scan" resize2fs.o
+$HOST-gcc -O2 -Wall -DHAVE_CONFIG_H -I lib \
+    -I "$SRC/lib" -I "$SRC/lib/ext2fs" -I lib/ext2fs -I "$SRC/resize" \
+    -c "$TOP/remap.c" -o resize/remap.o
 $HOST-gcc -O2 -Wall -DHAVE_CONFIG_H -I lib \
     -I "$SRC/lib" -I "$SRC/lib/ext2fs" -I lib/ext2fs \
     -c "$TOP/resize.c" -o resize/resize.o
 (cd resize && $HOST-gcc -static -s -Wl,--no-insert-timestamp $WRAP \
     -Wl,--wrap=ext2fs_open_file -o "$OUT/resize2fs.exe" \
-    $OBJS resize.o ../e2fsck/volume_io.o ../e2fsck/compat.o \
+    $OBJS resize.o remap.o ../e2fsck/volume_io.o ../e2fsck/compat.o \
     ../lib/libsupport.a ../lib/libext2fs.a ../lib/libe2p.a ../lib/libblkid.a \
     ../lib/libuuid.a ../lib/libcom_err.a -lws2_32 -lpthread)
 
