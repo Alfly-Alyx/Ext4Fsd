@@ -2627,6 +2627,14 @@ static int ext3_group_sparse(ext3_group_t group)
  */
 int ext3_bg_has_super(struct super_block *sb, ext3_group_t group)
 {
+    struct ext3_super_block *es = EXT3_SB(sb)->s_es;
+
+    /* only the first group and the two groups of the superblock. Without this, groups
+       that were never used would get too many blocks marked in their new bitmap */
+    if (EXT3_HAS_COMPAT_FEATURE(sb, EXT4_FEATURE_COMPAT_SPARSE_SUPER2)) {
+        return group == 0 || group == le32_to_cpu(es->s_backup_bgs[0]) ||
+               group == le32_to_cpu(es->s_backup_bgs[1]);
+    }
     if (EXT4_HAS_RO_COMPAT_FEATURE(sb,
                                    EXT3_FEATURE_RO_COMPAT_SPARSE_SUPER) &&
             !ext3_group_sparse(group))
