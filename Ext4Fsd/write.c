@@ -996,7 +996,7 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                         if (NT_SUCCESS(Status)) {
                             Status = Ext2QueueRequest(IrpContext);
                         } else {
-                            Ext2CompleteIrpContext(IrpContext, Status);
+                            Status = Ext2CompleteIrpContext(IrpContext, Status);
                         }
                     }
 
@@ -1014,7 +1014,7 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                         }
                     }
 
-                    Ext2CompleteIrpContext(IrpContext, Status);
+                    Status = Ext2CompleteIrpContext(IrpContext, Status);
                 }
 
             } else {
@@ -1904,7 +1904,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                     }
 
-                    Ext2CompleteIrpContext(IrpContext, Status);
+                    Status = Ext2CompleteIrpContext(IrpContext, Status);
                 }
             } else {
                 Ext2FreeIrpContext(IrpContext);
@@ -1947,7 +1947,7 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
     } __finally {
 
         if (!IrpContext->ExceptionInProgress) {
-            Ext2CompleteIrpContext(IrpContext, Status);
+            Status = Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
 
@@ -2040,7 +2040,7 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
     } __finally {
 
         if (bCompleteRequest) {
-            Ext2CompleteIrpContext(IrpContext, Status);
+            Status = Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
 

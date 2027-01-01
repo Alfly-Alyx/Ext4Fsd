@@ -40,6 +40,9 @@ Ext2CompleteIrpContext (
 
     if (Irp != NULL) {
 
+        Status = Ext2PagingWriteStatus(
+                     Irp, IrpContext->MajorFunction == IRP_MJ_WRITE, Status);
+
         if (NT_ERROR(Status)) {
             Irp->IoStatus.Information = 0;
         }

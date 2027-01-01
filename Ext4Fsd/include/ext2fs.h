@@ -2937,11 +2937,19 @@ Ext2UnicodeToOEM (
 VOID
 Ext2Sleep(ULONG ms);
 
-/* Nothing is wrong with the disk, it can be tried again. MmFlushSection does it for
-   the same errors. */
+/* Nothing is wrong with the disk, it can be tried again. A flush of the cache gives
+   STATUS_FILE_LOCK_CONFLICT for a page that waits for memory. */
 #define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
                                  (Status) == STATUS_NO_MEMORY || \
-                                 (Status) == STATUS_WORKING_SET_QUOTA)
+                                 (Status) == STATUS_WORKING_SET_QUOTA || \
+                                 (Status) == STATUS_FILE_LOCK_CONFLICT)
+
+/* A page of the cache that can't be written because memory is missing must stay
+   modified. With this status, the cache manager and the memory manager write it
+   later: fastfat uses it when a page must not be written now. */
+#define Ext2PagingWriteStatus(Irp, Write, Status) \
+    (((Write) && IsFlagOn((Irp)->Flags, IRP_PAGING_IO) && IsMemoryMissing(Status)) ? \
+     STATUS_FILE_LOCK_CONFLICT : (Status))
 
 BOOLEAN
 Ext2WaitForMemory(IN OUT PULONGLONG Start);
@@ -2953,10 +2961,8 @@ PVOID
 Ext2AllocateFromList(IN PNPAGED_LOOKASIDE_LIST List);
 
 /* Is this allocation done again by Ext2AllocatePool when memory is missing? Not the
-   large ones, nor those for the requests to the disk: they are done again by the
-   caller, by the cache manager or by the memory manager. */
+   large ones, nor those for the requests to the disk that the caller does again. */
 #define Ext2IsPoolWaiting(Size, Tag) ((Size) <= 64 * 1024 && \
-                                      (Tag) != EXT2_RWC_MAGIC && \
                                       (Tag) != 'EK2E' && (Tag) != 'SJ2E')
 
 int Ext2LinuxError (NTSTATUS Status);
