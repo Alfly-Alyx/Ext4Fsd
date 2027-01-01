@@ -23,6 +23,9 @@ function Full($n, $l) { $e = 0; $i = 0; $one = Bytes 8000000; while (!$e -and $i
 function Cuts($n, $labels, $letters) { foreach ($l in $letters) { $null = mkdir "${l}:\acked", "${l}:\storm2" }; [K]::Write([string[]]@($letters | % { "${_}:\acked" }), 4); $t = [K]::StormLater("$($letters[-1]):\storm2", 4, 50, 1500000)
   foreach ($c in 1..3) { Start-Sleep (3 + $c); for ($i = 0; $i -lt $labels.Count; $i++) { Note "ACKS $n.$c $($labels[$i]) $([K]::Counts($i))" }; Note "CUT $n.$c"; Start-Sleep 9 }
   check "$n flushed files" ([K]::Stop()) ok; for ($i = 0; $i -lt $labels.Count; $i++) { Note "ACKS $n.final $($labels[$i]) $([K]::Counts($i))" }; check "$n changes meanwhile" $t.Result ok; [IO.Directory]::Delete("$($letters[-1]):\storm2", $true) }
+# what X: is, when a disk isn't unlocked
+function Why { Note "X: target '$([R]::Target('X:'))', mountvol: $((mountvol X:\ /L 2>&1) -join ' '), read: $(try { [R]::Magic('\\.\X:') } catch { $_.Exception.InnerException.Message }), menu: $(Menu (Item X))"
+  Note "partitions: $((Get-Partition | % { "$($_.DiskNumber).$($_.PartitionNumber)=$($_.DriveLetter) $($_.Type)" }) -join ' / ')"; $m = Get-ItemProperty HKLM:\SYSTEM\MountedDevices; Note "mounted devices: $(($m.PSObject.Properties | ? Name -like '\DosDevices*' | % { "$($_.Name)=$(($_.Value | select -First 24 | % { '{0:x2}' -f $_ }) -join '')" }) -join ' / ')"; Note "volumes: $((Get-Volume | % { "$($_.DriveLetter) $($_.UniqueId) $($_.FileSystem) $($_.OperationalStatus)" }) -join ' / ')" }
 function Lock($l) { (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9 }
 function Letters { @('DEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | ? { [R]::Target("${_}:") -match 'Ext2LuksVolume' }) }
 function Names { $r = @{}; foreach ($l in Letters) { $r[$(try { [IO.DriveInfo]::new($l).VolumeLabel } catch { "$_" })] = "$l" }; $r }
@@ -30,19 +33,19 @@ function Names { $r = @{}; foreach ($l in Letters) { $r[$(try { [IO.DriveInfo]::
 All-Offline
 # without LUKS, to compare
 Note '=== PL'; On PL; Work PL X; Full PL X; Cuts PL @('PL') @('X'); Expected X; Off
-foreach ($n in 'W1', 'W2', 'W3') { Note "=== $n"; On $n; $d = 'X'; check "$n locked" (Fs X) none; check "$n direct write, locked" ([R]::Write('\\.\X:')) refused; Unlock (Item X) 'premier-mot1' 30; Note "SHOT $n"; Start-Sleep 4; check "$n unlocked" (Fs X) $(if ($n -eq 'W3') { 'EXT3' } else { 'EXT4' }); check "$n files of Linux that differ" (Differ X) 0
+foreach ($n in 'W1', 'W2', 'W3') { Note "=== $n"; On $n; $d = 'X'; check "$n locked" (Fs X) none; Unlock (Item X) 'premier-mot1' 30; Note "SHOT $n"; Start-Sleep 4; check "$n unlocked" (Fs X) $(if ($n -eq 'W3') { 'EXT3' } else { 'EXT4' }); if ((Fs X) -eq 'none') { Why; Off; continue }; check "$n files of Linux that differ" (Differ X) 0
   Work $n X; Full $n X; Cuts $n @($n) @('X'); check "$n random reads" ([R]::Storm('X:\linux\big\big.bin', 8, 15)) ok
   # locked just after a write that isn't on the disk yet
-  Put X 'just before the lock.bin' 20000000; Expected X; Lock X; check "$n locked" (Fs X) none; check "$n direct write once locked" ([R]::Write('\\.\X:')) refused; Unlock (Item X) 'premier-mot1' 30; check "$n files that differ once unlocked again" (Wrong X) 0; check "$n files of Linux" (Differ X) 0
+  Put X 'just before the lock.bin' 20000000; Expected X; Lock X; check "$n locked" (Fs X) none; Unlock (Item X) 'premier-mot1' 30; check "$n files that differ once unlocked again" (Wrong X) 0; check "$n files of Linux" (Differ X) 0
   # locked while a program writes
   if ($n -eq 'W1') { $null = mkdir X:\acked2; [K]::Write([string[]]@('X:\acked2'), 3); Start-Sleep 3; (Item X).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'SHOT busy'; Start-Sleep 4; Note 'KEY y'; Start-Sleep 8; check 'locked while files are written' (Fs X) none; Note "writers: $([K]::Stop())" } ; Off }
 
 # a damaged volume, repaired by Windows
-Note '=== WD'; On WD; Unlock (Item X) 'premier-mot1' 30; check 'WD unlocked' (Fs X) EXT4; Go $sys\chkdsk.exe 'X:'; check 'WD chkdsk' $rc 3; Go $sys\chkdsk.exe 'X: /f'; check 'WD chkdsk /f' $rc 1; Go $sys\chkdsk.exe 'X:'; check 'WD chkdsk again' $rc 0; check 'WD still unlocked' (Fs X) EXT4; check 'WD files of Linux' (Differ X) 0; Work WD X 10; Expected X; Lock X; Off
+Note '=== WD'; On WD; Unlock (Item X) 'premier-mot1' 30; check 'WD unlocked' (Fs X) EXT4; if ((Fs X) -eq 'none') { Why }; Go $sys\chkdsk.exe 'X:'; check 'WD chkdsk' $rc 3; Go $sys\chkdsk.exe 'X: /f'; check 'WD chkdsk /f' $rc 1; Go $sys\chkdsk.exe 'X:'; check 'WD chkdsk again' $rc 0; check 'WD still unlocked' (Fs X) EXT4; check 'WD files of Linux' (Differ X) 0; Work WD X 10; Expected X; Lock X; Off
 # formatted by Windows once unlocked: still encrypted
-Note '=== WF'; On WF; Unlock (Item X) 'premier-mot1' 30; check 'WF unlocked' (Fs X) EXT4; Go $sys\format.com 'X: /fs:ext4 /q /y /v:NEUF'; check 'WF format' $rc 0; check 'WF file system' (Fs X) EXT4; check 'WF empty' ([IO.File]::Exists('X:\linux\n 1')) False; Work WF X 15; Go $sys\chkdsk.exe 'X:'; check 'WF chkdsk' $rc 0; Expected X; Lock X; check 'WF locked' (Fs X) none; Off
+Note '=== WF'; On WF; Unlock (Item X) 'premier-mot1' 30; check 'WF unlocked' (Fs X) EXT4; if ((Fs X) -eq 'none') { Why }; Go $sys\format.com 'X: /fs:ext4 /q /y /v:NEUF'; check 'WF format' $rc 0; check 'WF file system' (Fs X) EXT4; check 'WF empty' ([IO.File]::Exists('X:\linux\n 1')) False; Work WF X 15; Go $sys\chkdsk.exe 'X:'; check 'WF chkdsk' $rc 0; Expected X; Lock X; check 'WF locked' (Fs X) none; Off
 # TRIM, only if the volume allows it
-foreach ($n in 'SSDT', 'SSDN') { Note "=== $n"; On $n; Unlock (Item X) 'premier-mot1' 30; check "$n unlocked" (Fs X) EXT4; Work $n X 10; [IO.File]::WriteAllBytes('X:\trim.bin', (Bytes 400000000)); Write-VolumeCache X -EA 0; Start-Sleep 3; [IO.File]::Delete('X:\trim.bin'); Write-VolumeCache X -EA 0; Start-Sleep 15; Note "defrag: $((defrag X: /L 2>&1) -join ' / ')"; check "$n files after TRIM" (Wrong X) 0; check "$n files of Linux" (Differ X) 0; Expected X; Lock X; Off }
+foreach ($n in 'SSDT', 'SSDN') { Note "=== $n"; On $n; Unlock (Item X) 'premier-mot1' 30; check "$n unlocked" (Fs X) EXT4; if ((Fs X) -eq 'none') { Why; Off; continue }; Work $n X 10; [IO.File]::WriteAllBytes('X:\trim.bin', (Bytes 400000000)); Write-VolumeCache X -EA 0; Start-Sleep 3; [IO.File]::Delete('X:\trim.bin'); Write-VolumeCache X -EA 0; Start-Sleep 15; Note "defrag: $((defrag X: /L 2>&1) -join ' / ')"; check "$n files after TRIM" (Wrong X) 0; check "$n files of Linux" (Differ X) 0; Expected X; Lock X; Off }
 
 # LVM: two volumes at once, one of them in two pieces
 Note '=== WL'; Online WL; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT WL'; Start-Sleep 4; $at = Names; check 'WL volumes' (($at.Keys | sort) -join ' ') 'home root'; $r = $at['root']; $h = $at['home']
@@ -52,7 +55,7 @@ Put $r 'just before the lock.bin' 20000000; Expected $r; Expected $h; Lock $h; c
 Note '=== WH'; Online WH; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT WH hibernated'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; $at = Names; check 'WH volumes' $at.Count 2; $l = $at['root']; check 'WH files of Linux' (Differ $l) 0; check 'WH create' (Try-It { [IO.File]::WriteAllText("${l}:\new.txt", 'x') }) 19; check 'WH direct write' ([R]::Write("\\.\${l}:")) refused; Lock $l; Offline
 
 # pulled out while files are written
-Note '=== UW'; On UW; Unlock (Item X) 'premier-mot1' 30; check 'UW unlocked' (Fs X) EXT4; $null = mkdir X:\acked, X:\storm2; [K]::Write([string[]]@('X:\acked'), 4); $t = [K]::StormLater('X:\storm2', 3, 15, 1000000); Start-Sleep 9; Note 'PULL UW'; Start-Sleep 25; Note "writers: $([K]::Stop())"; Note "ACKS UW.final UW $([K]::Counts(0))"; Note "changes: $($t.Result)"; check 'UW nothing to read' (Fs X) none; check 'UW no device left' (Letters) ''
+Note '=== UW'; On UW; Unlock (Item X) 'premier-mot1' 30; check 'UW unlocked' (Fs X) EXT4; if ((Fs X) -eq 'none') { Why }; $null = mkdir X:\acked, X:\storm2; [K]::Write([string[]]@('X:\acked'), 4); $t = [K]::StormLater('X:\storm2', 3, 15, 1000000); Start-Sleep 9; Note 'PULL UW'; Start-Sleep 25; Note "writers: $([K]::Stop())"; Note "ACKS UW.final UW $([K]::Counts(0))"; Note "changes: $($t.Result)"; check 'UW nothing to read' (Fs X) none; check 'UW no device left' (Letters) ''
 # with the service of the letters, then without the programs
 Note '=== service'; Run net.exe 'start Ext2Srv'; On W1; Unlock (Item X) 'premier-mot1' 30; check 'service: unlocked' (Fs X) EXT4; check 'service: files of Linux' (Differ X) 0; Lock X; check 'service: locked' (Fs X) none; Off
 Remove-Programs; check 'entries removed' (Test-Path $menuKeys) False

@@ -32,7 +32,8 @@ Unlock (Pc) 'premier-mot1' 30; check 'unlocked before the disk goes away' (Lette
 # one volume is also on a disk that isn't there
 Online V3; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V3 skipped'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; Test-Volumes V3 @('here'); (Item $at['here']).InvokeVerb('extlukslock'); Start-Sleep 9; Offline
 Online V4; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT V4 nothing'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; check 'V4 no volume' (Letters) ''; check 'V4 still locked' (Menu (Pc)) 'Unlock with ExtFS'; Offline
-Online V5; check 'LVM without LUKS: no entry' (Menu (Pc)) ''; check 'LVM without LUKS: no volume' (Letters) ''; Offline
+Online V5; # the USB disk can't be offline: without a list, it's the only one
+$m = [M]::List((Pc)); Note "menu: $m"; check 'LVM without LUKS: no entry' ($m -match 'ExtFS > ') False; check 'LVM without LUKS: no volume' (Letters) ''; Offline
 
 # two at once, then a USB disk pulled out while it is read
 Online V1; $a = $k; Unlock (Pc) 'premier-mot1' 40; Online UV; $t = Menu (Pc)
