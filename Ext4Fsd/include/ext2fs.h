@@ -983,6 +983,7 @@ typedef struct _EXT2_VCB {
 #define VCB_WRITES_STOPPED      0x00200000  /* nor what is in the cache */
 #define VCB_MARKED_IN_USE       0x00040000  /* EXT4_VALID_FS was cleared */
 #define VCB_JOURNAL_RECOVER     0x00080000
+#define VCB_LOCK_KEPT           0x00400000  /* dismounted by the owner of the lock */
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
 #define VCB_RO_COMPAT_READ_ONLY 0x01000000
 #define VCB_READ_ONLY           0x08000000

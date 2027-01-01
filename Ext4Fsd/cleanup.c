@@ -116,7 +116,9 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 ClearFlag(Vcb->Flags, VCB_VOLUME_LOCKED);
                 Vcb->LockFile = NULL;
-                Ext2ClearVpbFlag(Vcb->Vpb, VPB_LOCKED);
+                if (!IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT)) {
+                    Ext2ClearVpbFlag(Vcb->Vpb, VPB_LOCKED);
+                }
             }
 
             if (Ccb) {
@@ -125,6 +127,15 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             IoRemoveShareAccess(FileObject, &Vcb->ShareAccess);
+
+            /* it was dismounted by this handle, others can mount it now. The
+               file object keeps the Vcb. */
+            if (IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT) &&
+                !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+                ExReleaseResourceLite(&Vcb->MainResource);
+                VcbResourceAcquired = FALSE;
+                Ext2CheckDismount(IrpContext, Vcb, TRUE);
+            }
 
             Status = STATUS_SUCCESS;
             __leave;
