@@ -1845,19 +1845,15 @@ static inline int get_default_free_blocks_flags(struct inode *inode)
 	return 0;
 }
 
-/* FIXME!! we need to try to merge to left or right after zero-out  */
+/* write zeros to the blocks of an extent */
 static int ext4_ext_zeroout(struct inode *inode, struct ext4_extent *ex)
 {
-	ext4_fsblk_t ee_pblock;
-	unsigned int ee_len;
-	int ret;
+	/* zeros on the disk aren't zeros in an encrypted file */
+	if (IsInodeEncrypted(((PEXT2_VCB)inode->i_sb->s_priv), inode))
+		return -ENOSPC;
 
-	ee_len    = ext4_ext_get_actual_len(ex);
-	ee_pblock = ext4_ext_pblock(ex);
-
-	ret = 0;
-
-	return ret;
+	return Ext2LinuxError(Ext2ZeroBlocks(inode->i_sb->s_priv,
+			ext4_ext_pblock(ex), ext4_ext_get_actual_len(ex)));
 }
 
 static int ext4_remove_blocks(void *icb, handle_t *handle, struct inode *inode,
@@ -2048,7 +2044,7 @@ static int ext4_split_extent_at(void *icb, handle_t *handle,
 	struct ext4_ext_path *path = *ppath;
 	ext4_fsblk_t newblock;
 	ext4_lblk_t ee_block;
-	struct ext4_extent *ex, newex, orig_ex, zero_ex;
+	struct ext4_extent *ex, newex, orig_ex;
 	struct ext4_extent *ex2 = NULL;
 	unsigned int ee_len, depth;
 	int err = 0;
@@ -2107,43 +2103,7 @@ static int ext4_split_extent_at(void *icb, handle_t *handle,
 		ext4_ext_mark_unwritten(ex2);
 
 	err = ext4_ext_insert_extent(icb, handle, inode, ppath, &newex, flags);
-	if (err == -ENOSPC && (EXT4_EXT_MAY_ZEROOUT & split_flag)) {
-		if (split_flag & (EXT4_EXT_DATA_VALID1|EXT4_EXT_DATA_VALID2)) {
-			if (split_flag & EXT4_EXT_DATA_VALID1) {
-				err = ext4_ext_zeroout(inode, ex2);
-				zero_ex.ee_block = ex2->ee_block;
-				zero_ex.ee_len = cpu_to_le16(
-						ext4_ext_get_actual_len(ex2));
-				ext4_ext_store_pblock(&zero_ex,
-						ext4_ext_pblock(ex2));
-			} else {
-				err = ext4_ext_zeroout(inode, ex);
-				zero_ex.ee_block = ex->ee_block;
-				zero_ex.ee_len = cpu_to_le16(
-						ext4_ext_get_actual_len(ex));
-				ext4_ext_store_pblock(&zero_ex,
-						ext4_ext_pblock(ex));
-			}
-		} else {
-			err = ext4_ext_zeroout(inode, &orig_ex);
-			zero_ex.ee_block = orig_ex.ee_block;
-			zero_ex.ee_len = cpu_to_le16(
-					ext4_ext_get_actual_len(&orig_ex));
-			ext4_ext_store_pblock(&zero_ex,
-					ext4_ext_pblock(&orig_ex));
-		}
-
-		if (err)
-			goto fix_extent_len;
-		/* update the extent length and mark as initialized */
-		ex->ee_len = cpu_to_le16(ee_len);
-		ext4_ext_try_to_merge(icb, handle, inode, path, ex);
-		err = ext4_ext_dirty(icb, handle, inode, path + path->p_depth);
-		if (err)
-			goto fix_extent_len;
-
-		goto out;
-	} else if (err)
+	if (err)
 		goto fix_extent_len;
 
 out:
@@ -2151,7 +2111,26 @@ out:
 	return err;
 
 fix_extent_len:
-	ex->ee_len = orig_ex.ee_len;
+	/* the tree can have grown before the error, so find the extent again */
+	path = ext4_find_extent(inode, ee_block, ppath, 0);
+	if (IS_ERR(path)) {
+		*ppath = NULL;
+		return PTR_ERR(path);
+	}
+	*ppath = path;
+	ex = path[ext_depth(inode)].p_ext;
+	if (ex == NULL || le32_to_cpu(ex->ee_block) != ee_block)
+		return -EIO;
+
+	/* There is no block for the tree. The data was accepted before, so it must
+	   not be lost: without a split, the whole extent becomes initialized. */
+	if (err == -ENOSPC && (EXT4_EXT_MAY_ZEROOUT & split_flag))
+		err = ext4_ext_zeroout(inode, &orig_ex);
+
+	if (err)
+		ex->ee_len = orig_ex.ee_len;
+	else
+		ex->ee_len = cpu_to_le16(ee_len);
 	ext4_ext_dirty(icb, handle, inode, path + path->p_depth);
 	return err;
 }
@@ -2329,13 +2308,15 @@ static int ext4_ext_convert_to_initialized (
 
 		/* split and initialize right part */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split,
-								   EXT4_EXT_MARK_UNWRIT1, flags);
+								   EXT4_EXT_MARK_UNWRIT1 |
+								   EXT4_EXT_MAY_ZEROOUT, flags);
 
 	} else if (le32_to_cpu(ex->ee_block) == split) {
 
 		/* split and initialize left part */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
-								   EXT4_EXT_MARK_UNWRIT2, flags);
+								   EXT4_EXT_MARK_UNWRIT2 |
+								   EXT4_EXT_MAY_ZEROOUT, flags);
 		if (0 == err) {
 			/* merge it with the previous extent, otherwise a file written
 			   from the start to the end gets one extent for each write */
@@ -2361,7 +2342,8 @@ static int ext4_ext_convert_to_initialized (
 		   must not be merged again, and the path leads to the last one. */
 		err = ext4_split_extent_at(icb, handle, inode, ppath, split + blocks,
 								   EXT4_EXT_MARK_UNWRIT1 |
-								   EXT4_EXT_MARK_UNWRIT2,
+								   EXT4_EXT_MARK_UNWRIT2 |
+								   EXT4_EXT_MAY_ZEROOUT,
 								   flags | EXT4_GET_BLOCKS_PRE_IO);
 		if (0 == err) {
 			path = ext4_find_extent(inode, split, ppath, 0);
@@ -2370,8 +2352,14 @@ static int ext4_ext_convert_to_initialized (
 				return PTR_ERR(path);
 			}
 			*ppath = path;
+
+			/* nothing to do if it was filled with zeros instead */
+			if (!ext4_ext_is_unwritten(path[ext_depth(inode)].p_ext))
+				return 0;
+
 			err = ext4_split_extent_at(icb, handle, inode, ppath, split,
-									   EXT4_EXT_MARK_UNWRIT1, flags);
+									   EXT4_EXT_MARK_UNWRIT1 |
+									   EXT4_EXT_MAY_ZEROOUT, flags);
 		}
 	}
 

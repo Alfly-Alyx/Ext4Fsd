@@ -158,6 +158,17 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
+        /* The volume was dismounted while this handle was open, and another Vcb
+           can use the disk: nothing may be changed with the old metadata. Nor
+           while resize2fs has locked the volume, which allows open directories. */
+        if (!IsMounted(Vcb) ||
+            (IsDirectory(Fcb) && FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED))) {
+            ClearFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
+            SetFlag(Ccb->Flags, CCB_LAST_WRITE_UPDATED);
+            ClearLongFlag(Fcb->Flags, FCB_DELETE_PENDING | FCB_ALLOC_IN_CREATE |
+                                      FCB_ALLOC_IN_SETINFO);
+        }
+
         if (IsDirectory(Fcb)) {
             if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE) && !Ccb->SymLink)  {
                 SetLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
@@ -317,7 +328,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                    ext3 volume, and e2fsck would make the file longer. */
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE) ||
                     Fcb->Header.AllocationSize.QuadPart >=
-                    Fcb->Mcb->Inode.i_size + BLOCK_SIZE) {
+                    (LONGLONG)Fcb->Mcb->Inode.i_size + (LONGLONG)BLOCK_SIZE) {
 
                     LARGE_INTEGER Size;
 
