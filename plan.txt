@@ -112,3 +112,8 @@ q1 all-repair-limited repair all limited
 t1 next-lvm lvm next
 t1 next-raid raid next
 t1 next-bitlocker bitlocker next
+q2 all-repair-limited repair all limited
+q2 all-automount automount all
+q2 all-format format all
+q2 all-raid raid all
+q2 all-fskey fskey all

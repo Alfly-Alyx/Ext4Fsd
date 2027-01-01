@@ -30,18 +30,18 @@ function Fmt($n, $what, $label) { $p = Start-Process C:\t\VolFormat.exe $what -P
   [void][UI]::PostMessageW($m, 0x111, [IntPtr]2, [IntPtr]0); if (!$p.WaitForExit(10000)) { Note "VolFormat is still open"; Stop-Process $p -EA 0 } }
 function Letter($label, $sec) { $t = Get-Date; do { foreach ($d in [IO.DriveInfo]::GetDrives()) { try { if ($d.IsReady -and $d.VolumeLabel -eq $label) { Note "   $label = $($d.Name) $($d.DriveFormat) after $([int]((Get-Date) - $t).TotalSeconds) s"; return $d.Name.Substring(0, 1) } } catch { } }; Start-Sleep -Milliseconds 500 } while (((Get-Date) - $t).TotalSeconds -lt $sec); '' }
 function Disk($s) { foreach ($i in 1..60) { $d = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $s }; if ($d) { return $d.Number }; Start-Sleep 1 }; -1 }
-function Type($s) { $q = Get-Partition -DiskNumber (Disk $s) -PartitionNumber 1; if ($q.GptType) { $q.GptType } else { $q.MbrType } }
+function PartType($s) { $q = Get-Partition -DiskNumber (Disk $s) -PartitionNumber 1; if ($q.GptType) { $q.GptType } else { $q.MbrType } }
 $linux = '{0fc63daf-8483-4772-8e79-3d69d8477de4}'
-foreach ($c in @('UMBR', 'OLDMBR', 131), @('UGPT', 'OLDGPT', $linux), @('UNEW', '', $linux)) { $n, $old, $type = $c; $d = Disk $n; Note "=== $n disk $d"; check "$n type before" (Type $n) $type
+foreach ($c in @('UMBR', 'OLDMBR', 131), @('UGPT', 'OLDGPT', $linux), @('UNEW', '', $linux)) { $n, $old, $type = $c; $d = Disk $n; Note "=== $n disk $d"; check "$n type before" (PartType $n) $type
   if ($old) { $l = Letter $old 60; check "$n letter before" ([bool]$l) True; $what = "${l}:" }
   if (!$old -or !$l) { $what = [UI]::Device("Harddisk${d}Partition1") }
-  Note "$n is $what"; Fmt $n $what "N$n"; check "$n type after the format" (Type $n) $type
+  Note "$n is $what"; Fmt $n $what "N$n"; check "$n type after the format" (PartType $n) $type
   # before this change nothing announces the new file system of a partition without a letter
   $l1 = Letter "N$n" 20; if ($old) { check "$n keeps its letter" $l1 $l } else { Note "$n letter right after the format, before it is replugged : '$l1'" }
   if ($l1) { $h = [IO.File]::Create("${l1}:\kept.txt"); $h.Write([byte[]](65, 66, 67), 0, 3); $h.Flush($true); $h.Close() }
   foreach ($i in 1, 2) { Note "PULL $n"; Start-Sleep 8; if ($l1) { check "$n letter gone, $i" ("${l1}:\" -in [IO.Directory]::GetLogicalDrives()) False }
     Note "MON drive_add 0 if=none,id=r$n$i,format=raw,file=/mnt/w/$n.raw,cache=writeback"; Note "MON device_add usb-storage,bus=xhci.0,id=$n,drive=r$n$i,serial=$n,removable=on"; Start-Sleep 5
-    $l2 = Letter "N$n" 60; check "$n letter after replug $i" ([bool]$l2) True; check "$n type after replug $i" (Type $n) $type
+    $l2 = Letter "N$n" 60; check "$n letter after replug $i" ([bool]$l2) True; check "$n type after replug $i" (PartType $n) $type
     if ($l1) { check "$n same letter, $i" $l2 $l1; check "$n file, $i" $(try { [IO.File]::ReadAllText("${l2}:\kept.txt") } catch { "$_" }) ABC }
     elseif ($l2) { $h = [IO.File]::Create("${l2}:\kept.txt"); $h.Write([byte[]](65, 66, 67), 0, 3); $h.Flush($true); $h.Close() }; if ($l2) { $l1 = $l2 } }
   Note "PULL $n"; Start-Sleep 6 }
