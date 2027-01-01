@@ -1614,6 +1614,12 @@ Ext2IsVolumeOpen(IN PFILE_OBJECT FileObject)
 {
     PEXT2_FCBVCB    Xcb = (PEXT2_FCBVCB)FileObject->FsContext;
 
+    /* it can also be opened again from one of it's handles */
+    if (Xcb == NULL && FileObject->RelatedFileObject != NULL &&
+        FileObject->FileName.Length == 0) {
+        Xcb = (PEXT2_FCBVCB)FileObject->RelatedFileObject->FsContext;
+    }
+
     return ((FileObject->FileName.Length == 0 &&
              FileObject->RelatedFileObject == NULL) ||
             (Xcb && Xcb->Identifier.Type == EXT2VCB));

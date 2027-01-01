@@ -1040,8 +1040,20 @@ Ext2CreateFile(
 
         if (FileName.Length == 0) {
 
+            if (OpenTargetDirectory) {
+                Status = STATUS_OBJECT_NAME_INVALID;
+                __leave;
+            }
+
             if (ParentMcb) {
+                PEXT2_CCB Related = (PEXT2_CCB)IrpSp->FileObject->RelatedFileObject->FsContext2;
                 Mcb = ParentMcb;
+                /* the same file is opened again: by the name it was opened with,
+                   if it has several ones, or another one would be deleted */
+                if (Related && Related->SymLink && IsMcbHardLink(Related->SymLink) &&
+                    !IsFileDeleted(Related->SymLink)) {
+                    Mcb = Related->SymLink;
+                }
                 Ext2ReferMcb(Mcb);
                 Status = STATUS_SUCCESS;
                 goto McbExisting;
@@ -1517,8 +1529,7 @@ Openit:
                created in a read-only directory. */
             if (NT_SUCCESS(Status) && !bCreated && !OpenTargetDirectory) {
                 if (!IsMcbDirectory(Mcb) && IsMcbReadonly(Ext2InodeMcb(Mcb)) &&
-                    (BooleanFlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA |
-                                   FILE_DELETE_CHILD) ||
+                    (BooleanFlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA) ||
                      CreateDisposition == FILE_SUPERSEDE ||
                      CreateDisposition == FILE_OVERWRITE ||
                      CreateDisposition == FILE_OVERWRITE_IF)) {
@@ -2216,6 +2227,17 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
                 Status = STATUS_VOLUME_DISMOUNTED;
             }
             __leave;
+        }
+
+        /* the object it is opened from can be the volume itself, which isn't a
+           directory */
+        if (IrpSp->FileObject->RelatedFileObject) {
+            Xcb = (PEXT2_FCBVCB) (IrpSp->FileObject->RelatedFileObject->FsContext);
+            if (Xcb && Xcb->Identifier.Type == EXT2VCB &&
+                IrpSp->FileObject->FileName.Length != 0) {
+                Status = STATUS_OBJECT_PATH_NOT_FOUND;
+                __leave;
+            }
         }
 
         if (Ext2IsVolumeOpen(IrpSp->FileObject)) {
