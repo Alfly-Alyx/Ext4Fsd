@@ -17,6 +17,7 @@ grep -m1 'model name' /proc/cpuinfo
 # hv_ options: 7 of 12 starts, never without one of both (0 of 6), and never on Intel (0 of 36). It writes to the disk after
 # 90 s if it runs: if the disk is still empty later, start again.
 # So the suites don't use the hv_ options either: Windows also stayed at its logo when a suite started it again.
+# But Windows 11 without them sometimes stops by itself, without any driver of ours (0x3B, rdpmc refused): see the end.
 HV=hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time; C=("host,pmu=off -smp 4" "host,pmu=off,$HV -smp 1" "host,pmu=off -smp 4" "host,pmu=off,$HV -smp 1")
 case $OS in win10*) EMPTY=21;; *) EMPTY=60;; esac
 for try in ${!C[@]}; do SAME=0; rm -f $RAW $D/serial; truncate -s 40G $RAW
@@ -33,6 +34,9 @@ AGAIN=; for t in $(seq 1 360); do sleep 10; kill -0 $Q 2>/dev/null || break
 [ $AGAIN ] && [ $try -lt $((${#C[@]}-1)) ] && { kill -9 $Q; wait $Q 2>/dev/null; continue; }; break; done; echo "installed with -cpu ${C[$try]}, try $((try+1))"
 if kill -0 $Q 2>/dev/null; then echo 'the installation is not finished'; img end; kill -9 $Q; fi
 echo "installation of $OS: $((t*10)) s"; tr -d '\r' < $D/serial; du -h $RAW; grep -q 'BASE READY' $D/serial; R=$?; rm -rf $D
+# Windows 11 that doesn't see a hypervisor sometimes reads a performance counter that the machine doesn't have, blue screen 0x3B
+# (2 of about 90 starts on AMD, never with the hv_ options): the suites use them, without hv_time.
+case $OS in win11*) sed -i 's/host,pmu=off\b\(,hv_[a-z0-9_=]*\)*/host,pmu=off,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff/' $H/../dump.sh $(grep -rl 'host,pmu=off' $H/../suites);; esac
 # no suite may start from a Windows that crashed by itself
 L=$(losetup -rfP --show $RAW); udevadm settle; sleep 2; M=$(mktemp -d); mount -t ntfs-3g -o ro /dev/$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1) $M
 C=$(ls $M/Windows/MEMORY.DMP $M/Windows/Minidump/*.dmp 2>/dev/null); umount $M; losetup -d $L; [ "$C" ] && { echo "WINDOWS CRASHED during its own installation: $C"; exit 3; }; exit $R
