@@ -158,8 +158,24 @@ index 0820da2..eb5c7f6 100644
                  __leave;
              }
  
+diff --git a/Ext4Fsd/linux.c b/Ext4Fsd/linux.c
+index 349cb7a..3420838 100644
+--- a/Ext4Fsd/linux.c
++++ b/Ext4Fsd/linux.c
+@@ -709,6 +709,11 @@ again:
+         ExReleaseResourceLite(&bdev->bd_bh_lock);
+ 
+     } __finally {
++
++        /* the block could not be read: nobody else knows this bh yet */
++        if (AbnormalTermination()) {
++            free_buffer_head(bh);
++        }
+         ExReleaseResourceLite(&Vcb->BhPinLock);
+     }
+ 
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index 1c280cc..a30d4ee 100644
+index 1c280cc..44db6a6 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -477,6 +477,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
@@ -198,10 +214,61 @@ index 1c280cc..a30d4ee 100644
      }
  
      wake = IsListEmpty(&Vcb->bd.bd_bh_free);
-@@ -3748,6 +3745,34 @@ again:
-     return 0;
- }
+@@ -3697,33 +3694,29 @@ Ext2QueryUnusedFcb(PEXT2_VCB Vcb, PLIST_ENTRY list)
+     LARGE_INTEGER   start, now;
  
+     ULONG           count = 0;
+-    ULONG           tries = 0;
+-    BOOLEAN         wake = FALSE;
+-    BOOLEAN         retry = TRUE;
++    ULONG           left = 0;
+ 
+     KeQuerySystemTime(&start);
+ 
+     ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
+ 
+-again:
+-
+-    KeQuerySystemTime(&now);
+-    while (!IsListEmpty(&Vcb->FcbList)) {
++    left = min(Vcb->FcbCount, (ULONG)Ext2Global->MaxDepth * 16);
++    now = start;
++    while (left-- > 0 && !IsListEmpty(&Vcb->FcbList)) {
+ 
+         next = RemoveHeadList(&Vcb->FcbList);
+         Fcb = CONTAINING_RECORD(next, EXT2_FCB, Next);
+ 
++        /* one that can't be freed must not keep the next ones */
+         if (Fcb->ReferenceCount > 0) {
+             InsertTailList(&Vcb->FcbList, &Fcb->Next);
+-            break;
++            continue;
+         }
+ 
+-        retry = FALSE;
+-
+         if (IsMounted(Vcb) && !IsDispending(Vcb) &&
+             now.QuadPart < Fcb->TsDrop.QuadPart + 10*1000*1000*120) {
+-            InsertHeadList(&Vcb->FcbList, &Fcb->Next);
+-            break;
++            InsertTailList(&Vcb->FcbList, &Fcb->Next);
++            continue;
+         }
+ 
+         Ext2UnlinkFcb(Fcb);
+@@ -3734,18 +3727,38 @@ again:
+         }
+     }
+ 
+-    if (start.QuadPart + 10*1000*1000 > now.QuadPart) {
+-        retry = FALSE;
+-    }
++    ExReleaseResourceLite(&Vcb->FcbLock);
++
++    /* are there probably others ? */
++    return count >= (ULONG)Ext2Global->MaxDepth;
++}
++
 +/* The device was removed. The cache manager keeps a file whose last data could not
 +   be written, or whose cleanup was interrupted by an error, and this file keeps the
 +   Vcb: throw this data away, nobody can write it any more. */
@@ -214,7 +281,10 @@ index 1c280cc..a30d4ee 100644
 +    ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
 +
 +    for (Next = Vcb->FcbList.Flink; Next != &Vcb->FcbList; Next = Next->Flink) {
-+
+ 
+-    if (retry) {
+-        if (++tries < (Vcb->FcbCount >> 4) )
+-            goto again;
 +        Fcb = CONTAINING_RECORD(Next, EXT2_FCB, Next);
 +        if (Fcb->OpenHandleCount != 0 || Fcb->ReferenceCount == 0 ||
 +            Fcb->SectionObject.DataSectionObject == NULL) {
@@ -225,15 +295,35 @@ index 1c280cc..a30d4ee 100644
 +            CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, TRUE);
 +            ExReleaseResourceLite(&Fcb->MainResource);
 +        }
-+    }
-+
-+    ExReleaseResourceLite(&Vcb->FcbLock);
-+}
-+
+     }
+ 
+     ExReleaseResourceLite(&Vcb->FcbLock);
+-
+-    return 0;
+ }
+ 
  /* Reaper thread to release Fcb */
- VOID
- Ext2FcbReaperThread(
-@@ -3839,9 +3864,13 @@ Ext2FcbReaperThread(
+@@ -3781,8 +3794,6 @@ Ext2FcbReaperThread(
+             } else if (NonWait) {
+                 Timeout.QuadPart = (LONGLONG)-10*1000*100;
+                 NonWait = FALSE;
+-            } else if (DidNothing) {
+-                Timeout.QuadPart = Timeout.QuadPart * 2;
+             } else {
+                 Timeout.QuadPart = (LONGLONG)-10*1000*1000*20; /* 20 seconds */
+             }
+@@ -3808,7 +3819,9 @@ Ext2FcbReaperThread(
+                  Link  = Link->Flink ) {
+ 
+                 Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
+-                NonWait = Ext2QueryUnusedFcb(Vcb, &List);
++                if (Ext2QueryUnusedFcb(Vcb, &List)) {
++                    NonWait = TRUE;
++                }
+                 if (!IsMounted(Vcb) || IsDispending(Vcb)) {
+                     Pending = TRUE;
+                 }
+@@ -3839,9 +3852,13 @@ Ext2FcbReaperThread(
  
                      Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                      Link = Link->Flink;

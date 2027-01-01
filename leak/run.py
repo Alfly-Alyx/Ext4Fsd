@@ -19,7 +19,7 @@ def disk(serial, kind, size, sig, damage=None):
     if kind == 'luks':
         open(W + '/key', 'wb').write(bytes.fromhex(KEY)); r = sh('cryptsetup', 'luksFormat', '-q', '--type', 'luks2', '--sector-size', '512', '--cipher', 'aes-xts-plain64', '--key-size', '512', '--pbkdf', 'pbkdf2', '--pbkdf-force-iterations', '1000', '--master-key-file', W + '/key', p, input='x'); assert not r.returncode, r.stderr
         r = sh('cryptsetup', 'open', '--key-file', '-', p, 'lk', input='x'); assert not r.returncode, r.stderr; dev = '/dev/mapper/lk'
-    c = ['mkntfs', '-F', '-Q', '-q', '-p', '2048', '-H', '255', '-S', '63', p] if kind == 'ntfs' else ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-O', '^metadata_csum_seed,^orphan_file', dev]
+    c = ['mkntfs', '-F', '-Q', '-q', '-p', '2048', '-H', '255', '-S', '63', p] if kind == 'ntfs' else ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-O', '^metadata_csum_seed,^orphan_file'] + (['-U', '11' * 4 + '-2222-3333-4444-555555555555', '-d', W + '/own'] if serial == 'OWNR' else []) + [dev]
     r = sh(*c); assert r.returncode == 0, r.stderr
     if kind == 'luks': os.sync(); sh('cryptsetup', 'close', 'lk')
     if damage:
@@ -137,6 +137,8 @@ def compare(name, n, s):
         c = [x[1].get(t, 0) for x in s]
         if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((1 << 41, 'counter %s %d %d %d' % (t, *c)))
     tot = [sum(v[1] + v[3] for v in x[0].values()) // 1024 for x in s]
+    last = sorted(((sum(s[2][0].get(t, zero)[1::2]) - sum(s[1][0].get(t, zero)[1::2])) // 1024, t) for t in set(s[1][0]) | set(s[2][0]))[-4:]
+    say('largest changes of the last batch, KiB:', last, 'IoFc:', [x[0].get('IoFc', zero) for x in s])
     rec(name, ('GROWS ' + '; '.join(x[1] for x in sorted(bad, reverse=True)[:14]) if bad else 'nothing grows') + ' | whole pool, KiB: %d %d %d | device objects: %d %d %d | driver: %s' % (*tot, *[x[0].get('Devi', zero)[0] + x[0].get('Devi', zero)[2] for x in s], ' '.join('%s=%d' % x for x in s[2][1].items() if x[1])))
 def measure(name, n, cycle, letter=None, first=None, settle=12):
     """cycle(k) repeats the operation k times. The volume is dismounted before each measure, so that its cache does not count."""
@@ -197,7 +199,7 @@ def kept(serial, l):
     rec('kept while mounted ' + serial, ' | '.join(o)); time.sleep(240); rec('kept, 4 minutes idle', w(counters()))
 def held(serial, l):
     """Refused opens, volume still mounted: a file that stays referenced is never freed before the dismount, an unused one is after a while."""
-    for op, n in (('absent', 1500), ('denied', 500)):
+    for op, n in (('absent', 1500), ('owned', 500)) if serial == 'OWNR' else (('absent', 1500),):
         do('dismount', l, t=300, quiet=True); a = counters(); say(do('repeat', op, l, n, t=900, quiet=True)); v = [a, counters()]
         for i in range(3): time.sleep(60); v.append(counters())
         rec('refused opens while mounted, %s x %d: before, after, then each minute' % (op, n), ' | '.join(' '.join('%s=%d' % (k, x[k]) for k in ('Fcb', 'Ccb', 'Mcb', 'McbName', 'NameEntries', 'DirEntry')) for x in v))
@@ -222,24 +224,27 @@ def service():
     program('disks plugged and removed', 8, cycle, 'Ext2Srv')
 def manager(): ps(DIR + 'Start-Process $d\\Ext2Mgr.exe'); time.sleep(20); screen('manager'); program('window refreshed', 60, repeat('refresh', '-'), 'Ext2Mgr'); screen('manager-end')
 
-SIZES = dict(EXT4=('ext4', 700, None, 'R'), NTFS=('ntfs', 700, None, 'N'), LUKS=('luks', 200, None, 'K'), DFEAT=('ext4', 300, unknown_feature, 'F'), DGRP=('ext4', 300, bad_groups, 'G'), DROOT=('ext4', 300, no_root, 'H'), DJNL=('ext4', 300, bad_journal, 'J'), WERR=('ext4', 300, None, 'W'), USB=('ext4', 150, None, 'U'), USBN=('ntfs', 150, None, 'V'), USBD=('ext4', 150, None, 'X'), USBG=('ext4', 150, bad_groups, 'Y'), USBL=('luks', 150, None, 'Z'))
+SIZES = dict(EXT4=('ext4', 700, None, 'R'), NTFS=('ntfs', 700, None, 'N'), LUKS=('luks', 200, None, 'K'), DFEAT=('ext4', 300, unknown_feature, 'F'), DGRP=('ext4', 300, bad_groups, 'G'), DROOT=('ext4', 300, no_root, 'H'), DJNL=('ext4', 300, bad_journal, 'J'), WERR=('ext4', 300, None, 'W'), WERN=('ntfs', 300, None, 'P'), OWNR=('ext4', 200, None, 'Q'), USB=('ext4', 150, None, 'U'), USBN=('ntfs', 150, None, 'V'), USBD=('ext4', 150, None, 'X'), USBG=('ext4', 150, bad_groups, 'Y'), USBL=('luks', 150, None, 'Z'))
+os.makedirs(W + '/own/owned') # files of root, read only for the user that is set for this volume in go.ps1
+for i in range(2000): open(W + '/own/owned/f%d' % i, 'w').write('x')
 for i, (x, v) in enumerate(SIZES.items()): disk(x, v[0], v[1], i + 1, v[2])
-dm('WERR', W + '/WERR.raw', [(0, 300 * MB)]); shutil.copyfile(W + '/USBD.raw', W + '/USBD.raw.new'); dm('USBD', W + '/USBD.raw', [(0, 150 * MB)])
+dm('WERR', W + '/WERR.raw', [(0, 300 * MB)]); dm('WERN', W + '/WERN.raw', [(0, 300 * MB)]); shutil.copyfile(W + '/USBD.raw', W + '/USBD.raw.new'); dm('USBD', W + '/USBD.raw', [(0, 150 * MB)])
 FIXED = [x for x in SIZES if not x.startswith('USB')]
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1', '-device', 'qemu-xhci,id=xhci',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 def back(x): return '/dev/mapper/' + x if x in TABLE else '%s/%s.raw' % (W, x)
-for i, x in enumerate(FIXED): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s,cache=%s,werror=report,rerror=report' % (i, back(x), 'none' if x == 'WERR' else 'unsafe'), '-device', 'ide-hd,bus=ahci%d.%d,drive=s%d,serial=%s' % (i // 6, i % 6, i, x)]
+for i, x in enumerate(FIXED): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s,cache=%s,werror=report,rerror=report' % (i, back(x), 'none' if x in TABLE else 'unsafe'), '-device', 'ide-hd,bus=ahci%d.%d,drive=s%d,serial=%s' % (i // 6, i % 6, i, x)]
 q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
 ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(target=reader, daemon=True).start()
-N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, io=100, query=150)
+N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, slash=300, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'OWNR', 'Q'), ('refused NTFS', refused, 'WERN', 'P')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
+PART += 1; TESTS.insert(4, ('owned OWNR', simple, 'owned', 'OWNR', 'Q', 400))
 if ONLY == ['part1']: TESTS, ONLY = TESTS[:PART], []
 if ONLY == ['part2']: TESTS, ONLY = TESTS[PART:], []
 code = 0
@@ -251,7 +256,7 @@ try:
             if i in (18, 38, 58): say('no answer, started again'); mon('system_reset') # the first session sometimes stays at the welcome screen
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping'); snap('start')
-    for x in ('EXT4', 'NTFS'): attach(x, SIZES[x][3])
+    for x in ('EXT4', 'NTFS', 'OWNR'): attach(x, SIZES[x][3])
     for t in TESTS:
         if ONLY and not any(o in t[0] for o in ONLY): continue
         if time.time() - T0 > 85 * 60: rec(t[0], 'NOT DONE, no time left'); continue
