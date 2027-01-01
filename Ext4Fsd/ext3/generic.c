@@ -1218,6 +1218,26 @@ errorout:
     return Status;
 }
 
+/* CcPinRead raises an exception if the disk can't be read or if memory is missing */
+static BOOLEAN
+Ext2PinBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN PLARGE_INTEGER       Offset,
+    OUT PBCB               *Bcb,
+    OUT PVOID              *Buffer
+)
+{
+    BOOLEAN     rc;
+
+    __try {
+        rc = CcPinRead(Vcb->Volume, Offset, Vcb->BlockSize, PIN_WAIT, Bcb, Buffer);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        rc = FALSE;
+    }
+
+    return rc;
+}
+
 NTSTATUS
 Ext2FreeBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1300,16 +1320,11 @@ Again:
         }
 
         /* read and initialize bitmap */
-        if (!CcPinRead( Vcb->Volume,
-                        &Offset,
-                        Vcb->BlockSize,
-                        PIN_WAIT,
-                        &BitmapBcb,
-                        &BitmapCache ) ) {
+        if (!Ext2PinBitmap(Vcb, &Offset, &BitmapBcb, &BitmapCache) ) {
 
             DEBUG(DL_ERR, ("Ext2FreeBlock: failed to PinLock bitmap block %xh.\n",
                            bitmap_blk));
-            Status = STATUS_CANT_WAIT;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
             DbgBreak();
             goto errorout;
         }
