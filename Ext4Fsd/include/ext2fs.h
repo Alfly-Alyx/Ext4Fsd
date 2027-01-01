@@ -2744,7 +2744,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
 NTSTATUS
 Ext2PurgeFile (IN PEXT2_FCB Fcb,
-               IN BOOLEAN  FlushBeforePurge);
+               IN BOOLEAN  FlushBeforePurge,
+               IN OUT PULONG PurgeTries );
 
 BOOLEAN
 Ext2IsHandleCountZero(IN PEXT2_VCB Vcb);
