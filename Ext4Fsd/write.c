@@ -342,6 +342,22 @@ Ext2ZeroDiskRange (
     return Status;
 }
 
+/* A file was made shorter: zero the rest of its last block on the disk. The page
+   in the cache is zeroed too, but maybe written much later. The caller owns both
+   resources of the file. */
+VOID
+Ext2ZeroBlockEnd (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset
+    )
+{
+    Ext2ZeroDiskRange(IrpContext, Vcb, Mcb, Offset,
+                      CEILING_ALIGNED(ULONGLONG, (ULONGLONG)Offset,
+                                      (ULONGLONG)BLOCK_SIZE), TRUE);
+}
+
 /* Zero the block with the end of the valid data after it, on the disk, before
    the file is made longer. It can have old data of a file that was made shorter
    while it was not in the cache. If a program then writes another page of a
@@ -456,6 +472,28 @@ Ext2IsRangeMapped (
     return TRUE;
 }
 
+/* Are the blocks of this part of a file allocated, or kept free for it ? */
+BOOLEAN
+Ext2IsRangeReady (
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_MCB        Mcb,
+    IN LONGLONG         Offset,
+    IN ULONG            Length
+    )
+{
+    LONGLONG    Start = (LONGLONG)Mcb->PromisedStart << BLOCK_BITS;
+    LONGLONG    End = (LONGLONG)Mcb->PromisedEnd << BLOCK_BITS;
+
+    if (End > Start && Offset + Length > Start && Offset + Length <= End) {
+        if (Offset >= Start) {
+            return TRUE;
+        }
+        Length = (ULONG)(Start - Offset);
+    }
+
+    return Ext2IsRangeMapped(Vcb, Mcb, Offset, Length);
+}
+
 /* Allocate the blocks of the holes of a file before data is written there to the
    cache: later the volume could be full, and the data would be lost. The caller
    holds the main resource and the paging io resource exclusive. */
@@ -487,6 +525,14 @@ Ext2FillHoles (
     /* zeros on the disk would not be zeros in the file */
     if (IsInodeEncrypted(Vcb, &Mcb->Inode)) {
         return STATUS_SUCCESS;
+    }
+
+    /* the blocks after that will be allocated when the data is written */
+    if (Mcb->PromisedEnd > Mcb->PromisedStart) {
+        End = min(End, (LONGLONG)Mcb->PromisedStart << BLOCK_BITS);
+        if (End <= Start) {
+            return STATUS_SUCCESS;
+        }
     }
 
     Size = (ULONG)(End - Start);
@@ -621,7 +667,7 @@ Ext2ZeroData (
     if (0 == (  End->LowPart & (BLOCK_SIZE -1)) &&
         0 == (Start->LowPart & (BLOCK_SIZE -1))) {
 
-        if (INODE_HAS_EXTENT(Fcb->Inode)) {
+        if (INODE_HAS_EXTENT(Fcb->Inode) || Ext2CanPromise(Vcb, Fcb->Mcb)) {
             return TRUE;
         } else {
 #if !EXT2_PRE_ALLOCATION_SUPPORT
@@ -1772,8 +1818,9 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     }
                 }
 
-                /* tell Ext2ExpandFile to allocate unwritten extent or NULL blocks
-                   for indirect files, otherwise we might get gabage data in holes */
+                /* tell Ext2ExpandFile to allocate unwritten extents, or only
+                   to promise blocks to indirect files, otherwise we might get
+                   garbage data in holes */
                 IrpContext->MajorFunction += IRP_MJ_MAXIMUM_FUNCTION;
                 Status = Ext2ExpandFile(IrpContext, Vcb, Fcb->Mcb, &AllocationSize);
                 IrpContext->MajorFunction -= IRP_MJ_MAXIMUM_FUNCTION;
@@ -1828,7 +1875,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                file longer since it was opened. */
             if (!Nocache &&
                 ByteOffset.QuadPart < Fcb->Header.ValidDataLength.QuadPart &&
-                !Ext2IsRangeMapped(Vcb, Fcb->Mcb, ByteOffset.QuadPart, Length)) {
+                !Ext2IsRangeReady(Vcb, Fcb->Mcb, ByteOffset.QuadPart, Length)) {
 
                 SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
                 ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);

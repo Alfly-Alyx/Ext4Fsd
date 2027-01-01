@@ -2417,6 +2417,7 @@ Ext2SupersedeOrOverWriteFile(
 {
     LARGE_INTEGER   CurrentTime;
     LARGE_INTEGER   Size;
+    LARGE_INTEGER   Zero;
 
     /* the link itself was opened, there is no data to overwrite */
     if (IsInodeSymLink(Fcb->Inode)) {
@@ -2442,10 +2443,17 @@ Ext2SupersedeOrOverWriteFile(
                                     (ULONGLONG)AllocationSize->QuadPart,
                                     (ULONGLONG)BLOCK_SIZE);
 
-    if ((loff_t)Size.QuadPart > Fcb->Inode->i_size) {
-        Ext2ExpandFile(IrpContext, Vcb, Fcb->Mcb, &Size);
-    } else {
-        Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
+    /* don't use the blocks of the old data again: after a power cut, the file
+       could have it back */
+    Zero.QuadPart = 0;
+    ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+    __try {
+        Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Zero);
+        if (Size.QuadPart > 0) {
+            Ext2ExpandFile(IrpContext, Vcb, Fcb->Mcb, &Size);
+        }
+    } __finally {
+        ExReleaseResourceLite(&Fcb->PagingIoResource);
     }
 
     Fcb->Header.AllocationSize = Size;

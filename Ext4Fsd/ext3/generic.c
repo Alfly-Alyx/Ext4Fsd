@@ -1536,7 +1536,8 @@ Ext2UpdateVcbStat(
 /* Free blocks, without those kept for the data that programs already wrote to
    the cache. When it's written to the disk, the extent tree of the file can need
    one more block, and the program can't get an error any more. Linux keeps the
-   same number of blocks. Files without extents get all their blocks before. */
+   same number of blocks. What was promised to the files without extents is kept
+   too, see Ext2PromiseBlocks. */
 ULONGLONG
 Ext2AvailableBlocks(IN PEXT2_VCB Vcb)
 {
@@ -1547,6 +1548,8 @@ Ext2AvailableBlocks(IN PEXT2_VCB Vcb)
                  EXT4_FEATURE_INCOMPAT_EXTENTS)) {
         Kept = min(ext3_blocks_count(SUPER_BLOCK) / 50, 4096);
     }
+
+    Kept += (ULONG)Vcb->Promised;
 
     return Free - min(Free, Kept);
 }
@@ -1592,11 +1595,22 @@ Retry:
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
 
-    /* only the pages that the memory manager writes can use all the blocks */
-    if (!IrpContext || !IrpContext->Irp ||
-        !IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+    /* only the pages that the memory manager writes can use all the blocks, but
+       not those that were promised to other files */
+    if (!IrpContext || !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED)) {
 
         ULONGLONG   Available = Ext2AvailableBlocks(Vcb);
+
+        if (IrpContext && IrpContext->Irp &&
+            IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+            Available = ext3_free_blocks_count(SUPER_BLOCK);
+            Available -= min(Available, (ULONG)Vcb->Promised);
+        }
+
+        /* those freed since the last commit can't keep the promise */
+        if (IsVcbJournaling(Vcb)) {
+            Available -= min(Available, Vcb->Journal.FreedBlocks);
+        }
 
         if (Available == 0) {
             goto errorout;
@@ -1965,6 +1979,9 @@ Ext2ReserveBlocks(
         IsFlagOn(SUPER_BLOCK->s_feature_incompat,
                  EXT4_FEATURE_INCOMPAT_EXTENTS)) {
         Kept = min(TOTAL_BLOCKS / 50, 4096);
+    }
+    if (IrpContext->Irp->RequestorMode != KernelMode) {
+        Kept += (ULONG)Vcb->Promised;
     }
     if (ext3_free_blocks_count(SUPER_BLOCK) < Kept + Number) {
         Status = STATUS_DISK_FULL;

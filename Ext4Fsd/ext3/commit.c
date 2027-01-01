@@ -1556,7 +1556,8 @@ Ext2JournalIsFull(
 
     if (Journal->FreedBlocks) {
         Free = ext3_free_blocks_count(SUPER_BLOCK);
-        if (Free < Journal->FreedBlocks + Blocks + EXT2_JOURNAL_MIN_FREE) {
+        if (Free < Journal->FreedBlocks + (ULONG)Vcb->Promised + Blocks +
+                   EXT2_JOURNAL_MIN_FREE) {
             return TRUE;
         }
     }

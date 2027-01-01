@@ -216,6 +216,10 @@ Ext2UnlinkFcb(IN PEXT2_FCB Fcb)
         (Mcb->Identifier.Size == sizeof(EXT2_MCB))) {
 
         ASSERT (Mcb->Fcb == Fcb);
+
+        /* nothing is in the cache any more */
+        Ext2ForgetPromise(Vcb, Mcb, 0);
+
         if (IsMcbSpecialFile(Mcb) ||
             IsFileDeleted(Mcb)) {
 
@@ -2697,6 +2701,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         ExInitializeResourceLite(&Vcb->MetaInode);
         ExInitializeResourceLite(&Vcb->MetaBlock);
         ExInitializeResourceLite(&Vcb->BhPinLock);
+        ExInitializeResourceLite(&Vcb->PromiseLock);
         ExInitializeResourceLite(&Vcb->McbLock);
         ExInitializeResourceLite(&Vcb->FcbLock);
         ExInitializeResourceLite(&Vcb->sbi.s_gd_lock);
@@ -3233,6 +3238,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
                 ExDeleteResourceLite(&Vcb->MetaInode);
                 ExDeleteResourceLite(&Vcb->MetaBlock);
                 ExDeleteResourceLite(&Vcb->BhPinLock);
+                ExDeleteResourceLite(&Vcb->PromiseLock);
                 ExDeleteResourceLite(&Vcb->sbi.s_gd_lock);
                 ExDeleteResourceLite(&Vcb->MainResource);
                 ExDeleteResourceLite(&Vcb->PagingIoResource);
@@ -3326,6 +3332,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
     ExDeleteResourceLite(&Vcb->MetaInode);
     ExDeleteResourceLite(&Vcb->MetaBlock);
     ExDeleteResourceLite(&Vcb->BhPinLock);
+    ExDeleteResourceLite(&Vcb->PromiseLock);
     ExDeleteResourceLite(&Vcb->sbi.s_gd_lock);
     ExDeleteResourceLite(&Vcb->PagingIoResource);
     ExDeleteResourceLite(&Vcb->MainResource);

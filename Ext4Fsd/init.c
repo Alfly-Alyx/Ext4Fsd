@@ -418,6 +418,7 @@ Ext2EresourceAlignmentChecking()
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, BhPinLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, Journal.Lock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, Journal.StashLock) & 7) == 0);
+    CL_ASSERT((FIELD_OFFSET(EXT2_VCB, PromiseLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, McbLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, FcbLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, bd.bd_bh_lock) & 7) == 0);
