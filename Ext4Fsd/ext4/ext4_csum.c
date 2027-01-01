@@ -12,6 +12,9 @@
 #include "ext2fs.h"
 #include "linux\ext4.h"
 #include "linux\ext4_xattr.h"
+#ifdef _M_X64
+#include <intrin.h>
+#endif
 
 /* GLOBALS ***************************************************************/
 
@@ -153,6 +156,30 @@ static const __u32 crc32c_table[256] = {
 
 __u32 crc32c(__u32 crc, const __u8 *data, unsigned int length)
 {
+#ifdef _M_X64
+	/* the processor computes the same crc, except the first ones */
+	static int has_crc32 = -1;
+
+	if (has_crc32 < 0) {
+		int info[4];
+		__cpuid(info, 1);
+		has_crc32 = (info[2] >> 20) & 1;	/* SSE4.2 */
+	}
+
+	if (has_crc32) {
+		while (length >= sizeof(__u64)) {
+			crc = (__u32)_mm_crc32_u64(crc,
+					*(const __u64 UNALIGNED *)data);
+			data += sizeof(__u64);
+			length -= sizeof(__u64);
+		}
+		while (length--)
+			crc = _mm_crc32_u8(crc, *data++);
+
+		return crc;
+	}
+#endif
+
 	while (length--)
 		crc = crc32c_table[(crc ^ *data++) & 0xFFL] ^ (crc >> 8);
 

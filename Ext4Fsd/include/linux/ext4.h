@@ -1447,6 +1447,9 @@ struct ext4_sb_info {
     __u32 s_hash_seed[4];
     int s_def_hash_version;
     __le32	s_csum_seed;	/* crc32c(uuid) if csum_seed set */
+
+    __s64 s_free_blocks;	/* sums of the counts of all the groups */
+    __s64 s_free_inodes;
 };
 
 static inline struct ext4_sb_info *EXT4_SB(struct super_block *sb)

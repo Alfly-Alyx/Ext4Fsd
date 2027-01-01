@@ -149,6 +149,9 @@ Ext2RecoverJournal(
         Ext2RefreshSuper(IrpContext, Vcb);
         Ext2RefreshGroup(IrpContext, Vcb);
 
+        /* the replayed group descriptors can have other counts */
+        ext4_sum_free_counts(&Vcb->sb);
+
         /* clear recover flag in sb */
         if (rc == 0) {
             ClearLongFlag(
