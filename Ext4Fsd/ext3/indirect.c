@@ -284,14 +284,16 @@ Ext2GetBlock(
             if (bAlloc) {
 
                 /* we need allocate new block and zero all data in case
-                   it's an in-direct block. Index stores the new block no. */
+                   it's an in-direct block. Index stores the new block no.
+                   It's a data block when Layer is 1: zeros that the cache of
+                   the volume writes later would replace the data. */
                 ULONG   Count = 1;
                 Status = Ext2ExpandLast(
                              IrpContext,
                              Vcb,
                              Mcb,
                              Base,
-                             Layer,
+                             Layer - 1,
                              NULL,
                              Hint,
                              &pData[Slot],
@@ -1046,6 +1048,33 @@ Ext2ExpandIndirectLocked(
     return Status;
 }
 
+/* Do Extents and MetaExts have all the blocks of the file? Ext2InitializeZone
+   stops at the end of the file, but there can be blocks after it. */
+static BOOLEAN
+Ext2AreAllBlocksKnown(
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_MCB         Mcb
+    )
+{
+    PLARGE_MCB  Zones[2];
+    ULONGLONG   Blocks = Mcb->Inode.i_file_acl ? 1 : 0;
+    LONGLONG    Vba;
+    LONGLONG    Lba;
+    LONGLONG    Length;
+    int         i, j;
+
+    Zones[0] = &Mcb->Extents;
+    Zones[1] = &Mcb->MetaExts;
+    for (i = 0; i < 2; i++) {
+        for (j = 0; FsRtlGetNextLargeMcbEntry(Zones[i], j, &Vba, &Lba, &Length); j++) {
+            if (-1 != Lba && Vba != 0 && Length > 0)
+                Blocks += Length;
+        }
+    }
+
+    return (Blocks << (BLOCK_BITS - 9)) == (ULONGLONG)Mcb->Inode.i_blocks;
+}
+
 NTSTATUS
 Ext2TruncateIndirectFast(
     PEXT2_IRP_CONTEXT IrpContext,
@@ -1070,6 +1099,12 @@ Ext2TruncateIndirectFast(
     }
 
     ASSERT (IsZoneInited(Mcb));
+
+    /* the caller then looks for the blocks in the index blocks */
+    if (!Ext2AreAllBlocksKnown(Vcb, Mcb)) {
+        Status = STATUS_UNSUCCESSFUL;
+        goto errorout;
+    }
 
     /* delete all data blocks here */
     if (FsRtlNumberOfRunsInLargeMcb(&Mcb->Extents) != 0) {
