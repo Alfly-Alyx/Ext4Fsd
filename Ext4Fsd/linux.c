@@ -603,8 +603,22 @@ errorout:
     return 0;
 }
 
-struct buffer_head *
-get_block_bh_pin(
+/* CcPinRead raises an exception if the disk can't be read or if memory is missing.
+   The functions that use MetaBlock and MetaInode would not release them, and every
+   other request would wait for ever. They get no buffer instead, which they expect. */
+static LONG
+Ext2PinFilter(IN PEXT2_VCB Vcb)
+{
+    if (ExIsResourceAcquiredExclusiveLite(&Vcb->MetaBlock) ||
+        ExIsResourceAcquiredExclusiveLite(&Vcb->MetaInode)) {
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static struct buffer_head *
+read_block_bh_pin(
     struct block_device *   bdev,
     sector_t                block,
     unsigned long           size,
@@ -714,6 +728,25 @@ again:
 
     /* we get it */
 errorout:
+
+    return bh;
+}
+
+struct buffer_head *
+get_block_bh_pin(
+    struct block_device *   bdev,
+    sector_t                block,
+    unsigned long           size,
+    int                     zero
+)
+{
+    struct buffer_head *bh;
+
+    __try {
+        bh = read_block_bh_pin(bdev, block, size, zero);
+    } __except (Ext2PinFilter((PEXT2_VCB)bdev->bd_priv)) {
+        bh = NULL;
+    }
 
     return bh;
 }
