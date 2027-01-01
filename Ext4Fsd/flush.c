@@ -120,6 +120,205 @@ Ext2ReportLostWrite (
     Ext2FreePool(Name.Buffer, EXT2_FNAME_MAGIC);
 }
 
+/* [Start, End) was written, or the disk has refused it */
+static VOID
+Ext2RefusedUpdate (
+    IN PEXT2_REFUSED        Refused,
+    IN LONGLONG             Start,
+    IN LONGLONG             End,
+    IN BOOLEAN              Written
+)
+{
+    ULONG   i = 0, Near = 0;
+
+    while (i < Refused->Count) {
+
+        LONGLONG    s = Refused->Range[i].Start;
+        LONGLONG    e = Refused->Range[i].End;
+
+        if (!Written && Start <= e && End >= s) {
+
+            /* merge them */
+            Start = min(Start, s);
+            End = max(End, e);
+
+        } else if (Written && Start <= s && End >= e) {
+
+            /* nothing of it is left */
+
+        } else {
+
+            if (Written && Start < e && End > s) {
+                if (Start <= s) {
+                    Refused->Range[i].Start = End;
+                } else if (End >= e) {
+                    Refused->Range[i].End = Start;
+                } else if (Refused->Count < EXT2_REFUSED_MAX) {
+                    Refused->Range[i].End = Start;
+                    Refused->Range[Refused->Count].Start = End;
+                    Refused->Range[Refused->Count].End = e;
+                    Refused->Count++;
+                }
+            }
+            i++;
+            continue;
+        }
+
+        Refused->Count--;
+        Refused->Range[i] = Refused->Range[Refused->Count];
+    }
+
+    if (Written) {
+        return;
+    }
+
+    if (Refused->Count < EXT2_REFUSED_MAX) {
+        Refused->Range[Refused->Count].Start = Start;
+        Refused->Range[Refused->Count].End = End;
+        Refused->Count++;
+        return;
+    }
+
+    /* no place: extend the nearest one */
+#define REFUSED_GAP(i) (Start > Refused->Range[i].End ?     \
+                        Start - Refused->Range[i].End :     \
+                        Refused->Range[i].Start - End)
+    for (i = 1; i < Refused->Count; i++) {
+        if (REFUSED_GAP(i) < REFUSED_GAP(Near)) {
+            Near = i;
+        }
+    }
+#undef REFUSED_GAP
+    Refused->Range[Near].Start = min(Start, Refused->Range[Near].Start);
+    Refused->Range[Near].End = max(End, Refused->Range[Near].End);
+}
+
+/*
+ * A write to the disk ends with Status. After the disk has refused a page, the
+ * cache manager can forget that it must be written, and the next flush succeeds:
+ * so remember it. Called for every irp before it is completed, maybe by a
+ * completion routine.
+ */
+VOID
+Ext2NoteWrite (
+    IN PIRP                 Irp,
+    IN NTSTATUS             Status
+)
+{
+    PIO_STACK_LOCATION      IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PEXT2_FCBVCB            Xcb;
+    LONGLONG                Start;
+    KIRQL                   Irql;
+
+    if (IrpSp->MajorFunction != IRP_MJ_WRITE || IrpSp->FileObject == NULL ||
+        !IsFlagOn(Irp->Flags, IRP_PAGING_IO | IRP_NOCACHE)) {
+        return;
+    }
+
+    Xcb = (PEXT2_FCBVCB) IrpSp->FileObject->FsContext;
+    Start = IrpSp->Parameters.Write.ByteOffset.QuadPart;
+
+    if (Xcb == NULL || Start < 0 || IrpSp->Parameters.Write.Length == 0) {
+        return;
+    }
+
+    if (NT_SUCCESS(Status)) {
+
+        if (Xcb->Refused.Count == 0) {
+            return;
+        }
+
+    } else if (!IsFlagOn(Irp->Flags, IRP_PAGING_IO) || IsMemoryMissing(Status) ||
+               Status == STATUS_FILE_LOCK_CONFLICT || Status == STATUS_TOO_LATE) {
+
+        /* the program is told, the page stays modified, or the volume is gone */
+        return;
+    }
+
+    KeAcquireSpinLock(&Xcb->Refused.Lock, &Irql);
+    Ext2RefusedUpdate(&Xcb->Refused, Start,
+                      Start + IrpSp->Parameters.Write.Length,
+                      NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status)) {
+        Xcb->Refused.Status = Status;
+        Xcb->Refused.Time = KeQueryInterruptTime();
+    }
+    KeReleaseSpinLock(&Xcb->Refused.Lock, Irql);
+}
+
+/*
+ * The cache of Fcb, or of the volume without Fcb, was flushed with Status. Returns
+ * an error if something in this range was refused and not written since. If nobody
+ * has tried again for some time, it was forgotten: the data is lost. This is
+ * reported, and it's not an obstacle any more for the next flush.
+ */
+NTSTATUS
+Ext2CheckRefused (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN LONGLONG             Offset,
+    IN LONGLONG             Length,
+    IN NTSTATUS             Status
+)
+{
+    PEXT2_REFUSED           Refused = Fcb ? &Fcb->Refused : &Vcb->Refused;
+    BOOLEAN                 Lost = FALSE;
+    KIRQL                   Irql;
+    ULONG                   i;
+
+    if (!NT_SUCCESS(Status) || Refused->Count == 0) {
+        return Status;
+    }
+
+    KeAcquireSpinLock(&Refused->Lock, &Irql);
+
+    /* the file was truncated */
+    if (Fcb) {
+        Ext2RefusedUpdate(Refused, CEILING_ALIGNED(LONGLONG,
+                              Fcb->Header.FileSize.QuadPart, (LONGLONG)PAGE_SIZE),
+                          MAXLONGLONG, TRUE);
+    }
+
+    for (i = 0; i < Refused->Count; i++) {
+        if (Offset < Refused->Range[i].End &&
+            Refused->Range[i].Start < Offset + Length) {
+            Status = Refused->Status;
+            break;
+        }
+    }
+
+    if (!NT_SUCCESS(Status) &&
+        ((Fcb && Fcb->SectionObject.DataSectionObject == NULL) ||
+         KeQueryInterruptTime() - Refused->Time > EXT2_REFUSED_TIME)) {
+        Refused->Count = 0;
+        Lost = TRUE;
+    }
+
+    KeReleaseSpinLock(&Refused->Lock, Irql);
+
+    if (Lost) {
+        Ext2ReportLostWrite(Vcb, Fcb, Status);
+    }
+
+    return Status;
+}
+
+/* CcFlushCache, but it does not succeed if the disk has refused something */
+VOID
+Ext2FlushCache (
+    IN PEXT2_FCB            Fcb,
+    IN PLARGE_INTEGER       Offset,
+    IN ULONG                Length,
+    OUT PIO_STATUS_BLOCK    IoStatus
+)
+{
+    CcFlushCache(&Fcb->SectionObject, Offset, Length, IoStatus);
+    IoStatus->Status = Ext2CheckRefused(Fcb->Vcb, Fcb,
+                                        Offset ? Offset->QuadPart : 0,
+                                        Offset ? Length : MAXLONGLONG,
+                                        IoStatus->Status);
+}
+
 NTSTATUS
 Ext2FlushVolume (
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -178,7 +377,7 @@ Ext2FlushFile (
         DEBUG(DL_INF, ( "Ext2FlushFile: Flushing File Inode=%xh %S ...\n",
                         Fcb->Inode->i_ino, Fcb->Mcb->ShortName.Buffer));
 
-        CcFlushCache(&(Fcb->SectionObject), NULL, 0, &IoStatus);
+        Ext2FlushCache(Fcb, NULL, 0, &IoStatus);
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
     } __finally {

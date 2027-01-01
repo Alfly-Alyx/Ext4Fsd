@@ -2969,6 +2969,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             ExReleaseResourceLite(&Vcb->PagingIoResource);
 
             CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+            IoStatus.Status = Ext2CheckRefused(Vcb, NULL, 0, MAXLONGLONG,
+                                               IoStatus.Status);
 
             /* keep what could not be written */
             if (!NT_SUCCESS(IoStatus.Status)) {
@@ -3030,7 +3032,7 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                         &Fcb->Mcb->FullName));
         ExAcquireSharedStarveExclusive(&Fcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
-        CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+        Ext2FlushCache(Fcb, NULL, 0, &IoStatus);
 
         /* the data would be lost, but it can still be written later */
         if (!NT_SUCCESS(IoStatus.Status) &&

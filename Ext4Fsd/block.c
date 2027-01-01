@@ -214,6 +214,8 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
             pContext->MasterIrp->IoStatus.Information = 0;
         }
 
+        Ext2NoteWrite(pContext->MasterIrp, pContext->MasterIrp->IoStatus.Status);
+
         /* release the locked resource acquired by the caller */
         if (pContext->Resource) {
             ExReleaseResourceForThread(pContext->Resource, pContext->ThreadId);

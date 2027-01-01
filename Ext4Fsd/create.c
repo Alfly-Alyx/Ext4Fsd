@@ -1542,7 +1542,7 @@ Openit:
 
                                 if (!IsVcbReadOnly(Vcb)) {
 
-                                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
+                                    Ext2FlushCache(Fcb, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
                                     /* the last cached handle is closed: nobody

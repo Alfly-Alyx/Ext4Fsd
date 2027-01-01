@@ -533,6 +533,7 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
         rc = Ext2FlushRange(Vcb, s, o);
         if (NT_SUCCESS(Status))
             Status = rc;
+        Status = Ext2CheckRefused(Vcb, NULL, 0, MAXLONGLONG, Status);
 
         /* blocks in use were skipped, or the write failed: try again later */
         if (bSkipped || !NT_SUCCESS(Status)) {
