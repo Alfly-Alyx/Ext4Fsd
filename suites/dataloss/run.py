@@ -166,6 +166,11 @@ try:
             disk('BSY2', 'E2', 9); scenario('unplug %d while writing BSY2' % (i + 1), busy, 'BSY2', 'W')
             if resets: break
         raise SystemExit('done')
+    if NAME == 'pulls':    # the three file systems, many times, until Windows hangs or crashes
+        for i in range(42):
+            s, m, l = (('BSY3', 'E3', 'V'), ('BSY4', 'E4', 'U'), ('BSY2', 'E2', 'W'))[i % 3]; disk(s, m, 7 + i % 3); scenario('unplug %d while writing %s' % (i + 1, s), busy, s, l)
+            if resets: raise SystemExit('Windows stopped')
+        raise SystemExit('done')
     for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
     for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
     scenario('damaged journal', journal, 'JBAD', 'J')

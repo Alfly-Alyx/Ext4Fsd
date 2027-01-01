@@ -32,6 +32,9 @@ foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' -and (!$e
   # slow: 300 ms between the end of Ext2MountVolume and the completion of the request
   if ('slow' -in $what) { $f = "$pwd\Ext4Fsd\fsctl.c"; $t = [IO.File]::ReadAllText($f); $i = $t.IndexOf('Ext2MountVolume (IN PEXT2_IRP_CONTEXT'); $i = $t.IndexOf("Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)`r`n{", $i); if ($i -lt 0) { throw 'slow' }
     $k = $t.IndexOf('if (!IrpContext->ExceptionInProgress) {', $i); $t = $t.Insert($k, 'if (NT_SUCCESS(Status)) { LARGE_INTEGER Tick; Tick.QuadPart = -3000000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); } '); [IO.File]::WriteAllText($f, $t); git diff | Out-Host }
+  # once: once.c stops Windows when the driver completes a request a second time
+  if ('once' -in $what) { $f = "$pwd\Ext4Fsd\include\ext2fs.h"; $t = [IO.File]::ReadAllText($f); $a = "#define Ext2CompleteRequest(Irp, bPrint, PriorityBoost) \`r`n        IoCompleteRequest(Irp, PriorityBoost)"; if (!$t.Contains($a)) { throw 'once' }
+    [IO.File]::WriteAllText($f, $t.Replace($a, "VOID Ext2CompleteOnce (IN PIRP Irp, IN CCHAR Boost);`r`n#define Ext2CompleteRequest(Irp, bPrint, PriorityBoost) Ext2CompleteOnce(Irp, (CCHAR)(PriorityBoost))")); [IO.File]::AppendAllText("$pwd\Ext4Fsd\except.c", [IO.File]::ReadAllText("$top\once.c")) }
   if ('sys' -in $what -or 'setup' -in $what) { Build Ext4Fsd\Ext4Fsd x64
     $s = (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1).FullName; Copy-Item $s $out; Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | select -First 1 | Copy-Item -Destination $out
     $null = Set-AuthenticodeSignature "$out\Ext2Fsd.sys" -Certificate $c -HashAlgorithm SHA256; if (!(Get-AuthenticodeSignature "$out\Ext2Fsd.sys").SignerCertificate) { throw 'signature' } }
