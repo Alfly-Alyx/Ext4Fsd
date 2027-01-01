@@ -2764,6 +2764,41 @@ Ext2StopWrites (IN PEXT2_VCB Vcb)
     Ext2PurgeVolume(Vcb, FALSE);
 }
 
+/* Without an offset and a length, CcPurgeCacheSection waits as long as a page of the
+   file is locked in memory, for example while the file is sent to the network: the
+   volume would stay locked forever. With them it returns FALSE. Try again during one
+   second for the whole volume, then let these pages be. */
+static VOID
+Ext2PurgeSection (
+    IN PSECTION_OBJECT_POINTERS Section,
+    IN LONGLONG                 Size,
+    IN OUT PULONG               Tries )
+{
+    LARGE_INTEGER   Offset;
+    ULONG           Length;
+
+    Offset.QuadPart = 0;
+    do {
+        Length = 1024 * 1024 * 1024;
+        if (Size - Offset.QuadPart < (LONGLONG)Length) {
+            Length = (ULONG)CEILING_ALIGNED(ULONGLONG,
+                        (ULONGLONG)max(Size - Offset.QuadPart, 1),
+                        (ULONGLONG)PAGE_SIZE);
+        }
+        while (Section->DataSectionObject != NULL &&
+               !CcPurgeCacheSection(Section, &Offset, Length, FALSE)) {
+            if (*Tries >= 100) {
+                DEBUG(DL_ERR, ( "Ext2PurgeSection: pages still in use at %I64xh.\n",
+                                Offset.QuadPart));
+                break;
+            }
+            (*Tries)++;
+            Ext2Sleep(10);
+        }
+        Offset.QuadPart += Length;
+    } while (Offset.QuadPart < Size);
+}
+
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge )
@@ -2775,6 +2810,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
     ULONG           Tries = 0;
+    ULONG           PurgeTries = 0;
 
     __try {
 
@@ -2813,7 +2849,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-                Ext2PurgeFile(Fcb, FlushBeforePurge);
+                Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
@@ -2870,7 +2906,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
         }
 
         if (Vcb->SectionObject.DataSectionObject) {
-            CcPurgeCacheSection(&Vcb->SectionObject, NULL, 0, FALSE);
+            Ext2PurgeSection(&Vcb->SectionObject,
+                             max(Vcb->Header.AllocationSize.QuadPart,
+                                 Vcb->PartitionInformation.PartitionLength.QuadPart),
+                             &PurgeTries);
         }
 
         DEBUG(DL_INF, ( "Ext2PurgeVolume: Volume flushed and purged.\n"));
@@ -2896,7 +2935,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
 NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
-                IN BOOLEAN  FlushBeforePurge )
+                IN BOOLEAN  FlushBeforePurge,
+                IN OUT PULONG PurgeTries )
 {
     IO_STATUS_BLOCK    IoStatus = {0};
 
@@ -2934,7 +2974,9 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
     if (Fcb->SectionObject.DataSectionObject) {
         DEBUG(DL_INF, ( "Ext2PurgeFile: CcPurgeCacheSection on %wZ.\n",
                         &Fcb->Mcb->FullName));
-        CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);
+        Ext2PurgeSection(&Fcb->SectionObject,
+                         max(Fcb->Header.AllocationSize.QuadPart,
+                             Fcb->Header.FileSize.QuadPart), PurgeTries);
     }
 
     return STATUS_SUCCESS;
