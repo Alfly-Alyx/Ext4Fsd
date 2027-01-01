@@ -91,7 +91,7 @@ def photo(serial, tag, skip=(), leaks=False):
     r = sh('e2fsck', '-fn', p); t = r.stdout
     if r.returncode: open('%s/%s.%s.fsck' % (OUT, serial, tag), 'w').write(t); say(t[-1500:])
     if r.returncode and leaks: r2 = sh('e2fsck', '-fy', p); say('repair', r2.returncode)
-    with Mounted(p) as m: bad = compare(m, WANT[serial], skip); fr = frags(m); say('BitLocker file', len(PLACE[serial]), 'parts,', 'SAME PLACE' if place(m) == PLACE[serial] else 'MOVED %s %s' % (PLACE[serial], place(m)))
+    with Mounted(p) as m: bad = compare(m, WANT[serial], skip); 'big/churn.bin' in bad and serial in KB and rec('wrong file ' + serial, explain(m, serial)); fr = frags(m); say('BitLocker file', len(PLACE[serial]), 'parts,', 'SAME PLACE' if place(m) == PLACE[serial] else 'MOVED %s %s' % (PLACE[serial], place(m)))
     os.remove(p); rec('photo %s %s' % (serial, tag), 'e2fsck=%d%s files=%d different=%d %s | fragments %s' % (r.returncode, ' (journal replayed)' if j else '', len(WANT[serial]), len(bad), bad[:5], ' '.join('%s=%d' % (k.split('/')[1].split('.')[0], v) for k, v in fr.items())))
     return r.returncode, bad, fr
 def rec(what, value): say('##', what, ':', value); results.append((what, value))
@@ -217,7 +217,37 @@ $h = [Security.Cryptography.SHA256]::Create(); 'size ' + $n + ' sha=' + [BitConv
     verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
 def grow(serial, l):
     """Files are made shorter, then longer, while Windows writes them: no old data may appear."""
-    attach(serial, l); rec('grow ' + serial, do('grow', l, 180, t=400)); verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
+    attach(serial, l); sec = 2700 if NAME == 'long' else 180; rec('grow ' + serial, do('grow', l, sec, t=sec + 300)); verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
+KB = {}
+def kb_of(q):
+    r = []
+    for i in range(0, len(q), 1024):
+        h = 1; b = q[i:i + 1024]
+        for c in b: h = (h * 31 + c) % 65521
+        r.append('%04x' % ((h or 1) if any(b) else 0))
+    return r
+def explain(m, serial):
+    """Which blocks of the file are wrong on the disk, and what is there?"""
+    f = m + '/big/churn.bin'; q = open(f, 'rb').read(); size, want = KB[serial]; got = kb_of(q); bad = [i for i in range(max(len(got), len(want))) if i >= len(got) or i >= len(want) or got[i] != want[i]]
+    say('WRONG FILE size on the disk', len(q), 'for Windows', size, 'wrong KB', len(bad)); runs = []
+    for i in bad:
+        if runs and runs[-1][1] == i - 1: runs[-1][1] = i
+        else: runs.append([i, i])
+    for a, b in runs[:25]: say('  KB %d-%d' % (a, b), 'zero for Windows', sum(x == '0000' for x in want[a:b + 1]), 'zero on the disk', sum(x == '0000' for x in got[a:b + 1]), 'start', q[a * 1024:a * 1024 + 48].hex(), 'end', q[b * 1024 + 976:b * 1024 + 1024].hex())
+    say(sh('filefrag', '-v', f).stdout[:3500]); return 'size %d/%d, %d KB wrong: %s' % (len(q), size, len(bad), runs[:12])
+def again(serial, l):
+    """One file is moved, written, made longer and shorter, then the volume is dismounted, many times: is the file on the disk the one Windows has read?"""
+    end = time.time() + 4200; n = found = 0
+    while time.time() < end and found < 4:
+        n += 1; attach(serial, l); ps("Remove-Item %s:\\other\\kept*.bin, %s:\\other\\gone*.bin -Force -ErrorAction SilentlyContinue" % (l, l)); [WANT[serial].pop(k) for k in list(WANT[serial]) if '/kept' in k]
+        w = [start('churn', l + ':\\big\\churn.bin', 50, 100 * int(sys.argv[1][-1]) + n), start('load', l + ':', 50, 4, 1), start('shuffle', l, l + ':\\', 50, 3, 1)]; time.sleep(5)
+        for i in range(2): out(EXE + ' %s:' % l)
+        r = wait(w[0], 400, 'churn'); wait(w[1], 400, 'load'); wait(w[2], 400, 'shuffle'); m = re.search(r'wrong=(\d+).*sha=(\w+)', r)
+        if not m or m[1] != '0': rec('churn %s %d' % (serial, n), r); found += 1
+        if m: WANT[serial]['big/churn.bin'] = m[2]
+        if n % 2: w = [start('vanish', l, 20, n), start('load', l + ':', 20, 2, 0)]; out(EXE + ' %s:' % l); x = wait(w[0], 400, 'vanish'); wait(w[1], 400, 'load'); WANT[serial].update(('other/kept%s.bin' % a, b) for a, b in re.findall(r'kept(\d+)=(\w+)', x)); 'wrong=0' in x or rec('vanish %s %d' % (serial, n), x)
+        z, k = do('kb', l + ':\\big\\churn.bin', quiet=True).split(':'); KB[serial] = int(z), re.findall('....', k); verify(serial, l); do('dismount', l, t=120); c, bad, _ = photo(serial, 'round%d' % n); found += bool(c or bad)
+    rec('ROUNDS ' + serial, 'rounds=%d with an error=%d' % (n, found)); damage(serial, l)
 def diag(serial, l):
     attach(serial, l); do('tail', l + ':\\other'); do('churn', l + ':\\big\\churn.bin', 45, 1, t=400)
     for k in range(2):
@@ -268,7 +298,7 @@ keys = [('USB4', 128, 'ext4', 4096, 'metadata_csum'), ('USB3', 128, 'ext3', 1024
 cuts = [('CUT4', 48, 'ext4', 4096, 'metadata_csum,64bit'), ('CUTK', 48, 'ext4', 1024, 'metadata_csum'), ('CUT3', 48, 'ext3', 1024, ''), ('CUT2', 48, 'ext2', 1024, ''), ('CUTN', 48, 'ext4', 4096, '^has_journal')]
 freeds = [('FR31', 48, 'ext3', 1024, ''), ('FR21', 48, 'ext2', 1024, ''), ('FR24', 128, 'ext2', 4096, ''), ('FR41', 48, 'ext4', 1024, '')]
 diags = [('DG%s' % c, 256, 'ext4', 4096, 'metadata_csum') for c in 'ABCDEF']
-NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'grow': ([('GR24', 128, 'ext2', 4096, ''), ('GR31', 128, 'ext3', 1024, ''), ('GR44', 128, 'ext4', 4096, 'metadata_csum')], []), 'freed': (freeds, []), 'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
+NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'long': ([('GR24', 128, 'ext2', 4096, '')], []), 'again': ([('BSYN', 200, 'ext4', 1024, '^has_journal')], []), 'grow': ([('GR24', 128, 'ext2', 4096, ''), ('GR31', 128, 'ext3', 1024, ''), ('GR44', 128, 'ext4', 4096, 'metadata_csum')], []), 'freed': (freeds, []), 'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
 for i, x in enumerate(sata + cuts): make(*x, i + 1)
 for x in cuts: shutil.copy('%s/%s.raw' % (W, x[0]), '%s/%s.start' % (W, x[0]))
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci',
@@ -305,7 +335,9 @@ try:
             if resets: break
     if NAME == 'busy':
         for x, l in zip(sata, L): scenario('busy ' + x[0], busy, x[0], l)
-    if NAME == 'grow':
+    if NAME == 'again':
+        for x, l in zip(sata, L): scenario('again ' + x[0], again, x[0], l)
+    if NAME in ('grow', 'long'):
         for x, l in zip(sata, L): scenario('grow ' + x[0], grow, x[0], l)
     if NAME == 'freed':
         for x, l in zip(sata, L): scenario('freed ' + x[0], freed, x[0], l)

@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { ref: test/next, fetch-depth: 0 }
+        with: { ref: f9442d15d8d86f077f6275889c06c155a71ba1e6, fetch-depth: 0 }
       - uses: actions/checkout@v4
         with: { path: ci }
       - shell: powershell
@@ -54,8 +54,8 @@ jobs:
   vm:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { n: [ grow0, grow1, grow2, busy ] } }
+    timeout-minutes: 110
+    strategy: { fail-fast: false, matrix: { n: [ again0, again1, again3, again4, long0, long1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

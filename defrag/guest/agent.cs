@@ -122,6 +122,8 @@ public static class Agent {
             lock (all) { rounds++; if (o > 0) old++; if (w > 0) lost++; if (at >= 0 && where.Length < 900) where += " [file " + id + " round " + k + " cut at " + z + " of " + size + ": " + o + " old bytes, " + w + " lost, first at " + at + "]"; }
             s.Position = 0; s.Write(b, 0, size); if (r.Next(8) == 0) Thread.Sleep(r.Next(1200)); } } } } catch (Exception e) { lock (all) { errors++; where += " [" + e.Message + "]"; } } }); th.IsBackground = true; all.Add(th); }
     foreach (var x in all) x.Start(); int stuck = 0; foreach (var x in all) if (!x.Join((sec + 120) * 1000)) stuck++; return "rounds=" + rounds + " old data=" + old + " lost data=" + lost + " errors=" + errors + " stuck=" + stuck + where; }
+  // one value for each KB of a file, 0000 if it has only zeros
+  static string Kb(string f) { var q = File.ReadAllBytes(f); var t = new StringBuilder(); t.Append(q.Length).Append(':'); for (int i = 0; i < q.Length; i += 1024) { uint h = 1; bool z = true; for (int k = i; k < i + 1024 && k < q.Length; k++) { h = (h * 31 + q[k]) % 65521; if (q[k] != 0) z = false; } t.Append((z ? 0 : h == 0 ? 1 : h).ToString("x4")); } return t.ToString(); }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -140,6 +142,7 @@ public static class Agent {
       case "churn": return Churn(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "vanish": return Vanish(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "grow": return Grow(a[1], int.Parse(a[2]));
+      case "kb": return Kb(a[1]);
       case "small": return Small(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
       case "ps": return Ps(a[1]);
