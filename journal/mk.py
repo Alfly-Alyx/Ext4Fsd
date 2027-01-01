@@ -19,6 +19,8 @@ if 'SPLIT' in os.environ:
                 except OSError: pass
                 try: os.fsync(f.fileno())
                 except OSError: pass
+        for i in range(1, 6):
+            with open(m + '/hole%d' % i, 'wb') as f: f.truncate(1 << 20)
         for i in range(1, 5): reserve('s%d' % i, 6 << 20)
         reserve('comb', 10 << 20); fill('fill'); c = os.open(m + '/comb', os.O_RDWR)
         os.truncate(m + '/fill', os.path.getsize(m + '/fill') - 200 * K); os.sync() # for the extents of comb

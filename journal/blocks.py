@@ -3,11 +3,11 @@
 import collections, random, nbd
 usb = []; EXT3 = ['-O', '^extents,^64bit,^metadata_csum']
 sata = [('FRN4', ['-O', '^has_journal']), ('FRJ4', []), ('FRN3', ['-O', '^extents,^64bit,^metadata_csum,^has_journal']), ('FRJ3', EXT3)]
-cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3), ('LAT4', []), ('LAT3', EXT3), ('SPL4', [])]
+cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3), ('LAT4', []), ('LAT3', EXT3), ('SPL4', []), ('HOL3', EXT3)]
 ONLY = open('blocks-only').read().split() # the disks to use, all of them if the file is empty
 sata, cuts = [[x for x in y if not ONLY or x[0] in ONLY] for y in (sata, cuts)]
 def full_disk(serial, sig, opts):
-    b = bytearray(lzma.open('disks/E4.raw.xz').read()); b[440:444] = struct.pack('<I', 0x5E570000 + sig); r = sh('env', 'PIECE=%d' % (5 if serial.startswith('LAT') else 1), *(['SPLIT=1'] if serial.startswith('SPL') else []), 'python3', 'mk.py', W + '/new', *opts); print(serial, r.stdout[:1500], r.stderr); assert r.returncode == 0
+    b = bytearray(lzma.open('disks/E4.raw.xz').read()); b[440:444] = struct.pack('<I', 0x5E570000 + sig); r = sh('env', 'PIECE=%d' % (5 if serial.startswith('LAT') else 1), *(['SPLIT=1'] if serial[:3] in ('SPL', 'HOL') else []), 'python3', 'mk.py', W + '/new', *opts); print(serial, r.stdout[:1500], r.stderr); assert r.returncode == 0
     b[1 << 20:49 << 20] = open(W + '/new', 'rb').read(); open('%s/%s.raw' % (W, serial), 'wb').write(b)
 for i, (s, o) in enumerate(sata + cuts): full_disk(s, i + 1, o)
 lossy = {}
@@ -111,6 +111,11 @@ def split(serial, l):
     attach(serial, l); files = [('s%d' % i, (5 if i == 5 else 6) << 20, 1000 * i) for i in range(1, 6)]
     r = [do('scatter', '%s:\\%s' % (l, f), n, s, quiet=True)[:70] for f, n, s in files]; t = [do('sync', '%s:\\%s' % (l, f), -1, quiet=True, t=120)[:70] for f, _, _ in files]
     rec('split ' + serial, 'accepted: %s; flushed: %s' % (r, t)); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, [], (), files)
+def holes(serial, l):
+    """Blocks of 1 KiB: one block in a hole of five files, then no space for the other blocks of the same pages."""
+    attach(serial, l); files = ['hole%d' % i for i in range(1, 6)]; r = [do('patch', '%s:\\%s' % (l, f), 5 * 1024, 300 + i, 1024, quiet=True)[:70] for i, f in enumerate(files)]; a = do('fill', l + ':\\a', quiet=True)
+    t = [do('sync', '%s:\\%s' % (l, f), -1, quiet=True, t=120)[:70] for f in files]; rec('holes ' + serial, 'accepted: %s; filled: %s; flushed: %s' % (r, a, t))
+    rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, [], [(f, 5 * 1024, 300 + i, 1024) for i, f in enumerate(files) if r[i] == 'ok'])
 def refused(serial, l):
     """The disk loses what was not flushed and refuses everything until a program gets an error (Windows does the requests again
     for some seconds first), then works again. What was flushed must stay, also after a power cut."""
@@ -135,6 +140,6 @@ def blocks():
     # Windows gives the first letters to the disks by itself
     for (s, _), l in zip(sata, 'PQRS'): scenario('attributes ' + s, attributes, s, l)
     for s, l in zip(lossy, 'VU'): scenario('refused ' + s, refused, s, l)
-    todo = dict(CUT4=('cut', cutfreed, 'Z'), CUT3=('cut', cutfreed, 'O'), APP4=('grow', grow, 'X'), APP3=('grow', grow, 'W'), FUL4=('full', full, 'T'), FUL3=('full', full, 'Y'), LAT4=('late', late, 'R'), LAT3=('late', late, 'S'), SPL4=('split', split, 'U'))
+    todo = dict(CUT4=('cut', cutfreed, 'Z'), CUT3=('cut', cutfreed, 'O'), APP4=('grow', grow, 'X'), APP3=('grow', grow, 'W'), FUL4=('full', full, 'T'), FUL3=('full', full, 'Y'), LAT4=('late', late, 'R'), LAT3=('late', late, 'S'), SPL4=('split', split, 'U'), HOL3=('holes', holes, 'N'))
     for s, _ in cuts[::-1]: n, f, l = todo[s]; scenario(n + ' ' + s, f, s, l)
     for (s, _), l in zip(sata, 'PQRS'): scenario('freed ' + s, freed, s, l)
