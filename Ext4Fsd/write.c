@@ -1871,6 +1871,17 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
+            /* CcZeroData writes from a sector, not from a block. If the block was
+               never written, only its end would be zero, and its start would
+               become valid with the old data of the disk. */
+            if (PagingIo && !IsDirectory(Fcb)) {
+                Status = Ext2ZeroNewBlocks(IrpContext, Vcb, Fcb->Mcb,
+                                           ByteOffset.QuadPart, ReturnedLength);
+                if (!NT_SUCCESS(Status)) {
+                    __leave;
+                }
+            }
+
             Irp->IoStatus.Status = STATUS_SUCCESS;
             Irp->IoStatus.Information = ReturnedLength;
 
