@@ -3133,6 +3133,13 @@ Ext2IsRangeMapped (
     IN ULONG            Length
     );
 
+NTSTATUS
+Ext2ZeroLastBlock (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_FCB         Fcb
+);
+
 VOID
 Ext2FlushMappedData (
     IN PEXT2_FCB         Fcb,

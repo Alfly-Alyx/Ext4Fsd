@@ -929,6 +929,14 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             NewSize.QuadPart = CEILING_ALIGNED(ULONGLONG,
                                                EndOfFile.QuadPart, BLOCK_SIZE);
 
+            /* on the disk before the journal has the new size */
+            if (EndOfFile.QuadPart > Fcb->Header.FileSize.QuadPart) {
+                Status = Ext2ZeroLastBlock(IrpContext, Vcb, Fcb);
+                if (!NT_SUCCESS(Status)) {
+                    __leave;
+                }
+            }
+
             if (NewSize.QuadPart > OldSize.QuadPart) {
 
                 Fcb->Header.AllocationSize = NewSize;
