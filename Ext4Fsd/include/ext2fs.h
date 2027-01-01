@@ -3127,8 +3127,8 @@ Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject);
 NTSTATUS
 Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-PEXT2_LUKS_DEVICE
-Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice);
+NTSTATUS
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice, PEXT2_LUKS_DEVICE *Out);
 
 VOID
 Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks);
