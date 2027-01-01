@@ -156,7 +156,7 @@ def folder(serial, l):
 def cut(serial, l):
     """Files are flushed one by one, then a load. cuts.py examines the log of the disk writes later."""
     attach(serial, l); do('mkdir', l + ':\\d')
-    for i in range(1, 25): r = do('write', l + ':\\d\\k%d' % i, 200 + i, 3777 * i, 'keep', quiet=True); r.startswith('EXCEPTION') and say(i, r) or mark(serial, 'd/k%d' % i, 200 + i, 3777 * i)
+    for i in range(1, 25): r = do('write', l + ':\\d\\k%d' % i, 200 + i, 3777 * i, 'keep', quiet=True); say(i, r) if r.startswith('EXCEPTION') else mark(serial, 'd/k%d' % i, 200 + i, 3777 * i)
     rec('small files ' + serial, do('small', l + ':\\small', 300, t=300))
     n = start('load', l + ':', 60, 6, 1); time.sleep(20); shutil.copy('%s/%s.raw' % (W, serial), '%s/R%s.raw' % (W, serial)); time.sleep(3); photo(serial, 'during-load'); rec('load ' + serial, wait(n, 200, 'load'))
     for i in range(1, 25): do('close', l + ':\\d\\k%d' % i, quiet=True)
