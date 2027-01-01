@@ -221,6 +221,15 @@ $s = $w.ElapsedMilliseconds; $l = @(); do { $t = $w.ElapsedMilliseconds; $e = [V
 if ($r -le 3) { "round $r, ms: $(($l | select -First 12) -join ' ')" } }
 "rounds $r, flushes $n, errors $bad $last" """, 800)
     rec('flushes while files are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
+def t_release():
+    # Ext2ReleaseFcb of a folder, when a file in it was opened, while the thread of the driver frees the unused Fcbs. The
+    # driver of this test waits 50 ms before it takes FcbLock there
+    attach('EXT4', 'Q')
+    r = ps("""1..200 | % { [IO.Directory]::CreateDirectory("Q:\\d\\$_") | Out-Null; [IO.File]::WriteAllText("Q:\\d\\$_\\a.txt", "$_") }
+$n = 0; $bad = 0; $w = [Diagnostics.Stopwatch]::StartNew()
+while ($w.Elapsed.TotalSeconds -lt 600) { foreach ($i in 1..200) { $n++; try { if ([IO.File]::ReadAllText("Q:\\d\\$i\\a.txt") -ne "$i") { $bad++ } } catch { $bad++; $last = "$_" } } }
+"files opened $n, errors $bad $last" """, 1000)
+    rec('files opened while folders are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
 def t_slow():
     attach('EXT4L', 'R'); attach('EXT3', 'P'); do('list', 'R:\\'); do('list', 'P:\\')
     for i, (d, l) in enumerate((('s2', 'R'), ('s0', 'P'))):

@@ -3,7 +3,7 @@
 set -x; mkdir -p out; chmod a+rw /dev/kvm; export DEBIAN_FRONTEND=noninteractive
 apt-get update >/dev/null; apt-get install -y qemu-system-x86 qemu-utils ntfs-3g imagemagick ovmf unzip tesseract-ocr >/dev/null || exit 1
 W=/mnt/w; mkdir -p $W
-case $2 in inode|slow|mediav) touch guest/verifier;; esac
+case $2 in inode|slow|mediav|release) touch guest/verifier;; esac
 if [ $2 = btrfs ]; then
   curl -sSL --retry 3 -o $W/b.zip https://github.com/maharmstone/btrfs/releases/download/v1.9/btrfs-1.9.zip; mkdir $W/b; unzip -q $W/b.zip -d $W/b; find $W/b -name '*.sys'
   cp $(find $W/b -ipath '*amd64*' -name btrfs.sys | head -1) guest/ || exit 1

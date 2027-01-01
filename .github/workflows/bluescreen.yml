@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: flushfix, ref: 9675bae94b29075133baf60de78c52a8945375c1 } ] } }
+    strategy: { matrix: { include: [ { n: relold, ref: 9675bae94b29075133baf60de78c52a8945375c1 }, { n: relnew, ref: next/114-blue-screens } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -28,6 +28,9 @@ jobs:
                            @('memory.c', '(LONGLONG)-10*1000*1000*20;', '(LONGLONG)-10*1000*1000;'), @('memory.c', 'Timeout.QuadPart = Timeout.QuadPart * 2;', 'Timeout.QuadPart = (LONGLONG)-10*1000*1000;'),
                            @('memory.c', 'Fcb->TsDrop.QuadPart + 10*1000*1000*120', 'Fcb->TsDrop.QuadPart + 10*1000*1000*2')) {
               $f = "$pwd\Ext4Fsd\$($e[0])"; $t = [IO.File]::ReadAllText($f); "$($e[1]) : $(($t -split [regex]::Escape($e[1])).Count - 1)"; [IO.File]::WriteAllText($f, $t.Replace($e[1], $e[2])) }
+            # the test "release": 50 ms where Ext2ReleaseFcb is about to wait for FcbLock
+            if ('${{ matrix.n }}' -like 'rel*') { $f = "$pwd\Ext4Fsd\memory.c"; $t = [IO.File]::ReadAllText($f); $i = $t.IndexOf('Ext2ReleaseFcb (IN PEXT2_FCB Fcb)'); if ($i -lt 0) { exit 1 }; $i = $t.IndexOf('ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);', $i)
+              [IO.File]::WriteAllText($f, $t.Insert($i, '{ LARGE_INTEGER Tick; Tick.QuadPart = -500000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); } ')) }
             git diff; if ((git diff --numstat | % { [int]($_ -split '\s+')[0] } | measure -Sum).Sum -lt 4) { exit 1 }
             msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m
             if ($LASTEXITCODE) { exit 1 }
@@ -56,7 +59,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: flushfix, t: flush }
+          - { n: relold, t: release }
+          - { n: relnew, t: release }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
