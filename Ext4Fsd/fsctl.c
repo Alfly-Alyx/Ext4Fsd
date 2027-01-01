@@ -2795,7 +2795,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             /* it could be changed again before the flag was cleared */
             if (!NT_SUCCESS(Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount)) ||
                     ChangeCount != Vcb->ChangeCount) {
-                SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+                Ext2MarkVerify(Vcb, TRUE);
             }
 
             if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject)) {
