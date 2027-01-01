@@ -31,6 +31,9 @@ function Letters { @('DEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | ? { [R]::Target("
 function Names { $r = @{}; foreach ($l in Letters) { $r[$(try { [IO.DriveInfo]::new($l).VolumeLabel } catch { "$_" })] = "$l" }; $r }
 
 All-Offline
+# control: a letter given to a partition of type Linux that stays locked, then taken away, as On and Off of driver.ps1 do. Does it stay on the disk that is offline?
+Note '=== control'; Online WL; try { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter Y -EA Stop } catch { Note "control: $_" }; Start-Sleep 2; Note "control: Y: '$([R]::Target('Y:'))', $((Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter)"
+mountvol Y: /D; Note "control: once taken away '$([R]::Target('Y:'))'"; Offline; Note "control: once offline '$([R]::Target('Y:'))'"
 # without LUKS, to compare
 Note '=== PL'; On PL; Work PL X; Full PL X; Cuts PL @('PL') @('X'); Expected X; Off
 foreach ($n in 'W1', 'W2', 'W3') { Note "=== $n"; On $n; $d = 'X'; check "$n locked" (Fs X) none; Unlock (Item X) 'premier-mot1' 30; Note "SHOT $n"; Start-Sleep 4; check "$n unlocked" (Fs X) $(if ($n -eq 'W3') { 'EXT3' } else { 'EXT4' }); if ((Fs X) -eq 'none') { Why; Off; continue }; check "$n files of Linux that differ" (Differ X) 0

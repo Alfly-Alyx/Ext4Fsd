@@ -127,3 +127,5 @@ w1 next-speed speed next
 w1 next-indirect indirect next
 o1 once119 dataloss once119 pulls
 o2 oncenext dataloss oncenext pulls
+# the critical points of LUKS: card replaced while written, then writes
+t2 next-lvm lvm next

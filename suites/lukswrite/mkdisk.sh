@@ -6,6 +6,7 @@ part() { local n=$1 t=$2 i; truncate -s $3 $D/$n.raw; if [ $t = 7 ]; then echo '
 # the header must be the same at the end: its size and its sha256
 info() { local o=$(cryptsetup luksDump $P | grep -iE 'payload offset|^[[:space:]]*offset:' | head -1 | grep -oE '[0-9]+'); [ $o -lt 65536 ] && o=$((o*512)); echo "$1 $o $(head -c $o $P | sha256sum | cut -d' ' -f1)" >> INFO.txt; }
 fill() { e2label $1 $2; mount $1 m || exit 1; cp -r src/. m/ || exit 1; umount m; }
+# Partitions of type NTFS: with the one of Linux, the letter given by Set-Partition can stay on the disk once it is offline (go.ps1, control)
 # name, partition type, size, mkfs, then options of luksFormat
 mk() { local n=$1 fs=$4; part $1 $2 $3; shift 4; cryptsetup luksFormat -q --key-file k1 "$@" $P || exit 1
   if [ $n = SSDT ]; then cryptsetup open --key-file k1 --allow-discards --persistent $P t || exit 1; else cryptsetup open --key-file k1 $P t || exit 1; fi
@@ -13,13 +14,13 @@ mk() { local n=$1 fs=$4; part $1 $2 $3; shift 4; cryptsetup luksFormat -q --key-
   cryptsetup close t || exit 1; info $n; losetup -d $L; }
 PB="--pbkdf pbkdf2"
 mk W1 7 400M ext4 --type luks2 --sector-size 512 $PB
-mk W2 gpt 400M ext4 --type luks2 --sector-size 4096 --pbkdf-memory 262144
+mk W2 7 400M ext4 --type luks2 --sector-size 4096 --pbkdf-memory 262144
 mk W3 7 400M ext3 --type luks1
-mk WF gpt 300M ext4 --type luks2 --sector-size 4096 $PB
+mk WF 7 300M ext4 --type luks2 --sector-size 4096 $PB
 mk WD 7 300M ext4 --type luks2 --sector-size 512 $PB
-mk UW gpt 400M ext4 --type luks2 --sector-size 4096 $PB
-mk SSDT gpt 700M ext4 --type luks2 $PB
-mk SSDN gpt 700M ext4 --type luks2 $PB
+mk UW 7 400M ext4 --type luks2 --sector-size 4096 $PB
+mk SSDT 7 700M ext4 --type luks2 $PB
+mk SSDN 7 700M ext4 --type luks2 $PB
 # the same work without LUKS, to compare
 part PL 7 400M; mkfs.ext4 -q $P; fill $P PL; echo 'PL 0 -' >> INFO.txt; losetup -d $L
 # LVM: root is in two pieces, around home
