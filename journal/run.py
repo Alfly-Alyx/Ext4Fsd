@@ -281,6 +281,10 @@ def tails():
     for u in range(3):
         for s, l in (('TSA4', 'P'), ('TSA3', 'Q'), ('NTFSA', 'N')): once(s, l, u)
     for s, m in (('TUS4', 'E4'), ('TUS3', 'E3'), ('NTFSU', 'NT')): disk(s, m, 700 + ord(s[-1])); k = plug(s, 'V'); once(s, 'V', 0); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
+def maps():
+    """Files that are made longer by a program which maps them."""
+    for s, l in (('NTFSA', 'N'), ('TSA4', 'P'), ('TSA3', 'Q')):
+        attach(s, l); rec('maps ' + s, do('maps', l + ':\\maps', 12, t=90)); rec('dismount ' + s, do('dismount', l, t=120)); rec('on the disk, maps ' + s, sums(s, 'maps')); s.startswith('NTF') or photo(s, 'maps')
 def race(serial, l):
     attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
@@ -304,7 +308,7 @@ if BLOCKS: exec(open('blocks.py').read())
 else:
     usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
     sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
-    if NAME == 'tails': sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
+    if NAME in ('tails', 'mapold'): sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
     cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]
     mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
     for i, (s, m) in enumerate(usb + sata + cuts): disk(s, m, i + 1)
@@ -333,7 +337,8 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
-    if NAME == 'tails': scenario('tails', tails); raise SystemExit('end of the short run')
+    if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
+    if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
         if NAME == 'before': scenario('swaps', swap, 'iignidgmignd'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)

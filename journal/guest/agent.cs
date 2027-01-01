@@ -90,6 +90,20 @@ public static class Agent {
       for (k = 0; k < F; k++) if (m[k] != null) { try { close(k); } catch (Exception e) { lock (said) said.Add("close " + e.Message); } using (var h = System.Security.Cryptography.SHA256.Create()) lock (man) man.Add(id + "_" + k + " " + BitConverter.ToString(h.ComputeHash(m[k])).Replace("-", "").ToLower()); } }); th.IsBackground = true; th.Start(); ts.Add(th); }
     int stuck = 0; foreach (var th in ts) if (!th.Join(Math.Max(1, (int)(end.AddSeconds(60) - DateTime.Now).TotalMilliseconds))) stuck++; lock (man) File.WriteAllLines(dir + "\\manifest", man.ToArray());
     foreach (var x in said) Say("TAIL " + x); return "cycles=" + cycles + " wrong=" + bad + " errors=" + errors + " stuck threads=" + stuck + (said.Count > 0 ? " first: " + said[0] : ""); }
+  // files made longer by CreateFileMapping: the driver gets the new size while Windows creates the section
+  static string Maps(string dir, int rounds) { Directory.CreateDirectory(dir); int bad = 0, errors = 0, done = 0; string first = ""; var man = new List<string>(); var names = new[] { "empty", "written", "size only", "written without the cache", "written, same handle", "size only, same handle", "shortened", "shortened, same handle" };
+    for (int i = 0; i < rounds; i++) for (int k = 0; k < names.Length; k++) { string f = dir + "\\" + k + "_" + i, what = names[k] + " " + i; if (i == 0) Say("MAP " + what); try {
+          int n = k == 3 ? 4096 * (1 + i % 5) : 5001 + 777 * i, cut = n, cap = n + 1 + (i % 3 == 0 ? 100 : i % 3 == 1 ? 5000 : 300000); var b = Data(i, n); for (int j = 0; j < n; j++) b[j] |= 1; var w = new byte[cap];
+          FileStream s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 1, k == 3 ? (FileOptions)0x20000000 | FileOptions.WriteThrough : FileOptions.None);
+          if (k == 3) { IntPtr m = Marshal.AllocHGlobal(n + 4096), al = new IntPtr((m.ToInt64() + 4095) & ~4095L); Marshal.Copy(b, 0, al, n); int x; bool ok = WriteFile(s.SafeFileHandle, al, n, out x, IntPtr.Zero); int e = Marshal.GetLastWin32Error(); Marshal.FreeHGlobal(m); if (!ok) throw new Exception("write error " + e); }
+          else if (k == 2 || k == 5) s.SetLength(n); else if (k != 0) s.Write(b, 0, n);
+          if (k >= 6) { cut = n - 1 - i % 3000; s.SetLength(cut); } if (k == 1 || k == 3 || k == 4 || k >= 6) Buffer.BlockCopy(b, 0, w, 0, cut);
+          if (k != 4 && k != 5 && k != 7) { s.Close(); s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 1); }
+          using (var mm = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(s, null, cap, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.ReadWrite, null, HandleInheritability.None, false)) using (var v = mm.CreateViewAccessor(0, cap)) { var q = new byte[cap]; v.ReadArray(0, q, 0, cap); if (!Same(q, w)) { bad++; first += " mapped: " + what; } v.Write(cap - 1, (byte)7); w[cap - 1] = 7; }
+          s.Close(); if (!Same(File.ReadAllBytes(f), w)) { bad++; first += " read: " + what; } done++;
+          using (var h = System.Security.Cryptography.SHA256.Create()) man.Add(k + "_" + i + " " + BitConverter.ToString(h.ComputeHash(w)).Replace("-", "").ToLower());
+        } catch (Exception e) { errors++; first += " " + what + ": " + e.Message; } }
+    File.WriteAllLines(dir + "\\manifest", man.ToArray()); return "files=" + done + " wrong=" + bad + " errors=" + errors + (first.Length > 600 ? first.Substring(0, 600) : first); }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -102,6 +116,7 @@ public static class Agent {
       case "flush": return Flush(a[1]);
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "tails": return Tails(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
+      case "maps": return Maps(a[1], int.Parse(a[2]));
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
       case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";
