@@ -769,6 +769,11 @@ Ext2TruncateBlock(
 
                 if (*Extra || Ext2IsBlockEmpty(pData, BLOCK_SIZE/4)) {
 
+                    /* Ext2TruncateBlock clears it. If this block stays in
+                       MetaExts, it's freed again when the file is deleted,
+                       even if another file uses it since. */
+                    ULONG   Index = BlockArray[SizeArray - i - 1];
+
                     Ext2TruncateBlock(
                                  IrpContext,
                                  Vcb,
@@ -781,10 +786,10 @@ Ext2TruncateBlock(
                                  NULL
                              );
 
-                    if (!Ext2RemoveMcbMetaExts(Vcb, Mcb, BlockArray[SizeArray - i - 1], 1)) {
+                    if (!Ext2RemoveMcbMetaExts(Vcb, Mcb, Index, 1)) {
                         DbgBreak();
                         Ext2Sleep(500);
-                        Ext2RemoveMcbMetaExts(Vcb, Mcb, BlockArray[SizeArray - i - 1], 1);
+                        Ext2RemoveMcbMetaExts(Vcb, Mcb, Index, 1);
                     }
                 }
 

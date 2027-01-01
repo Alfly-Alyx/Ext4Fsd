@@ -158,6 +158,17 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             __leave;
         }
 
+        /* The volume was dismounted while this handle was open, and another Vcb
+           can use the disk: nothing may be changed with the old metadata. Nor
+           while resize2fs has locked the volume, which allows open directories. */
+        if (!IsMounted(Vcb) ||
+            (IsDirectory(Fcb) && FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED))) {
+            ClearFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
+            SetFlag(Ccb->Flags, CCB_LAST_WRITE_UPDATED);
+            ClearLongFlag(Fcb->Flags, FCB_DELETE_PENDING | FCB_ALLOC_IN_CREATE |
+                                      FCB_ALLOC_IN_SETINFO);
+        }
+
         if (IsDirectory(Fcb)) {
             if (IsFlagOn(Ccb->Flags, CCB_DELETE_ON_CLOSE) && !Ccb->SymLink)  {
                 SetLongFlag(Fcb->Flags, FCB_DELETE_PENDING);
@@ -266,6 +277,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             if (Fcb->OpenHandleCount == 0 && FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE |
+                                                                FCB_ALLOC_IN_WRITE |
                                                                 FCB_ALLOC_IN_SETINFO) ){
 
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_SETINFO)) {
@@ -311,7 +323,12 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     }
                 }
 
-                if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE)) {
+                /* the blocks after the end of the file were allocated in advance,
+                   they are freed as NTFS does. Nothing marks them in an ext2 or
+                   ext3 volume, and e2fsck would make the file longer. */
+                if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE) ||
+                    Fcb->Header.AllocationSize.QuadPart >=
+                    (LONGLONG)Fcb->Mcb->Inode.i_size + (LONGLONG)BLOCK_SIZE) {
 
                     LARGE_INTEGER Size;
 
@@ -325,7 +342,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                         Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
                         Fcb->Header.AllocationSize = Size;
-                        Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size;
+                        Fcb->Header.FileSize.QuadPart = Fcb->Mcb->Inode.i_size;
                         if (Fcb->Header.ValidDataLength.QuadPart > Fcb->Header.FileSize.QuadPart)
                             Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
                         if (CcIsFileCached(FileObject)) {

@@ -148,6 +148,50 @@ Ext2DoExtentExpand(
 }
 
 
+/* Allocate unwritten blocks in the holes from Start to End */
+NTSTATUS
+Ext2FillExtentHoles(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Start,
+    IN ULONG                End
+)
+{
+    struct buffer_head bh;
+    BOOLEAN            bChanged = FALSE;
+    int                rc = 0;
+
+    if (get_ext4_header(&Mcb->Inode)->eh_magic != EXT4_EXT_MAGIC) {
+        ext4_ext_tree_init(IrpContext, NULL, &Mcb->Inode);
+    }
+
+    while (Start < End) {
+
+        /* gives the number of blocks, also if they were never written */
+        memset(&bh, 0, sizeof(bh));
+        rc = ext4_ext_get_blocks(IrpContext, NULL, &Mcb->Inode, Start,
+                                 End - Start, &bh, 0, 0);
+        if (rc == 0) {
+            memset(&bh, 0, sizeof(bh));
+            rc = ext4_ext_get_blocks(IrpContext, NULL, &Mcb->Inode, Start,
+                                     End - Start, &bh, 1,
+                                     EXT4_GET_BLOCKS_IO_CREATE_EXT);
+            bChanged = TRUE;
+        }
+        if (rc <= 0) {
+            break;
+        }
+        Start += rc;
+    }
+
+    if (bChanged) {
+        Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
+    }
+
+    return (Start < End) ? Ext2WinntError(rc ? rc : -ENOSPC) : STATUS_SUCCESS;
+}
+
 NTSTATUS
 Ext2ExpandExtent(
     PEXT2_IRP_CONTEXT IrpContext,

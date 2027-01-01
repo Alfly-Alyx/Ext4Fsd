@@ -162,7 +162,7 @@ Ext2QueryVolumeInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             FsSizeInfo->TotalAllocationUnits.QuadPart =
                 ext3_blocks_count(SUPER_BLOCK);
             FsSizeInfo->AvailableAllocationUnits.QuadPart =
-                ext3_free_blocks_count(SUPER_BLOCK);
+                Ext2AvailableBlocks(Vcb);
             FsSizeInfo->SectorsPerAllocationUnit =
                 Vcb->BlockSize / Vcb->DiskGeometry.BytesPerSector;
             FsSizeInfo->BytesPerSector =
@@ -264,9 +264,7 @@ Ext2QueryVolumeInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 ext3_blocks_count(SUPER_BLOCK);
 
             PFFFSI->CallerAvailableAllocationUnits.QuadPart =
-                ext3_free_blocks_count(SUPER_BLOCK);
-
-                /* - Vcb->SuperBlock->s_r_blocks_count; */
+                Ext2AvailableBlocks(Vcb);
             PFFFSI->ActualAvailableAllocationUnits.QuadPart =
                 ext3_free_blocks_count(SUPER_BLOCK);
 
