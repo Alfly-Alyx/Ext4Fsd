@@ -969,6 +969,24 @@ Ext2UpdateVcbStat(
     Ext2SaveSuper(IrpContext, Vcb);
 }
 
+/* Free blocks, without those kept for the data that programs already wrote to
+   the cache. When it's written to the disk, the extent tree of the file can need
+   one more block, and the program can't get an error any more. Linux keeps the
+   same number of blocks. Files without extents get all their blocks before. */
+ULONGLONG
+Ext2AvailableBlocks(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG   Free = ext3_free_blocks_count(SUPER_BLOCK);
+    ULONGLONG   Kept = 0;
+
+    if (IsFlagOn(SUPER_BLOCK->s_feature_incompat,
+                 EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+        Kept = min(ext3_blocks_count(SUPER_BLOCK) / 50, 4096);
+    }
+
+    return Free - min(Free, Kept);
+}
+
 NTSTATUS
 Ext2NewBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -998,6 +1016,20 @@ Ext2NewBlock(
     *Block = 0;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    /* only the pages that the memory manager writes can use all the blocks */
+    if (!IrpContext || !IrpContext->Irp ||
+        !IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+
+        ULONGLONG   Available = Ext2AvailableBlocks(Vcb);
+
+        if (Available == 0) {
+            goto errorout;
+        }
+        if (*Number > Available) {
+            *Number = (ULONG)Available;
+        }
+    }
 
     /* validate the hint group and hint block */
     if (GroupHint >= Vcb->sbi.s_groups_count) {

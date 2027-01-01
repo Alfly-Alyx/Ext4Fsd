@@ -228,7 +228,9 @@ Ext2FastIoWrite (
 
         if (IsWritingToEof(*FileOffset) ||
             Fcb->Header.ValidDataLength.QuadPart < FileOffset->QuadPart + Length ||
-            Fcb->Header.FileSize.QuadPart < FileOffset->QuadPart + Length ) {
+            Fcb->Header.FileSize.QuadPart < FileOffset->QuadPart + Length ||
+            !Ext2IsRangeMapped(Fcb->Vcb, Fcb->Mcb, FileOffset->QuadPart, Length)) {
+            /* in a hole, blocks must be allocated first */
             Status = FALSE;
             __leave;
         }

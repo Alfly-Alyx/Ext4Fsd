@@ -363,6 +363,118 @@ Ext2ZeroNewBlocks (
     return Status;
 }
 
+/* Are all the blocks of this part of a file known to be allocated and written ? */
+BOOLEAN
+Ext2IsRangeMapped (
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_MCB        Mcb,
+    IN LONGLONG         Offset,
+    IN ULONG            Length
+    )
+{
+    ULONG       Start = (ULONG)(Offset >> BLOCK_BITS);
+    ULONG       End = (ULONG)((Offset + Length + BLOCK_SIZE - 1) >> BLOCK_BITS);
+    ULONG       Mapped;
+    ULONGLONG   Block;
+
+    while (Start < End) {
+        Block = Mapped = 0;
+        if (!IsZoneInited(Mcb) ||
+            !Ext2LookupBlockExtent(Vcb, Mcb, Start, &Block, &Mapped) ||
+            Block == 0 || Mapped == 0) {
+            return FALSE;
+        }
+        Start += min(Mapped, End - Start);
+    }
+
+    return TRUE;
+}
+
+/* Allocate the blocks of the holes of a file before data is written there to the
+   cache: later the volume could be full, and the data would be lost. The caller
+   holds the main resource and the paging io resource exclusive. */
+static NTSTATUS
+Ext2FillHoles (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN LONGLONG             Offset,
+    IN ULONG                Length
+    )
+{
+    PEXT2_EXTENT    Chain, Extent, Next, New;
+    LONGLONG        Start, End;
+    ULONG           Size, Hole, Last, Done, Part;
+    PVOID           Zeros;
+    NTSTATUS        Status, ZeroStatus;
+
+    Start = Offset - (Offset & (BLOCK_SIZE - 1));
+    End = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)(Offset + Length),
+                          (ULONGLONG)BLOCK_SIZE);
+
+    if (INODE_HAS_EXTENT(&Mcb->Inode)) {
+        return Ext2FillExtentHoles(IrpContext, Vcb, Mcb,
+                                   (ULONG)(Start >> BLOCK_BITS),
+                                   (ULONG)(End >> BLOCK_BITS));
+    }
+
+    Size = (ULONG)(End - Start);
+    Status = Ext2BuildExtents(IrpContext, Vcb, Mcb, (ULONGLONG)Start, Size,
+                              FALSE, &Chain);
+    if (!NT_SUCCESS(Status)) {
+        if (Chain) {
+            Ext2DestroyExtentChain(Chain);
+        }
+        return Status;
+    }
+
+    Zeros = Ext2AllocatePool(NonPagedPool, EXT2_ZERO_SIZE, EXT2_DATA_MAGIC);
+    if (!Zeros) {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    } else {
+        RtlZeroMemory(Zeros, EXT2_ZERO_SIZE);
+    }
+
+    /* the holes are between the extents of the chain. Nothing marks new blocks
+       as unwritten here, so they get zeros. */
+    for (Next = Chain, Hole = 0; Hole < Size && NT_SUCCESS(Status);
+         Next = Next ? Next->Next : NULL) {
+
+        Last = Next ? Next->Offset : Size;
+        if (Last > Hole) {
+            Status = Ext2BuildExtents(IrpContext, Vcb, Mcb,
+                                      (ULONGLONG)(Start + Hole), Last - Hole,
+                                      TRUE, &New);
+            ZeroStatus = STATUS_SUCCESS;
+            for (Extent = New; Extent && NT_SUCCESS(ZeroStatus);
+                 Extent = Extent->Next) {
+                for (Done = 0; Done < Extent->Length && NT_SUCCESS(ZeroStatus);
+                     Done += Part) {
+                    Part = min(Extent->Length - Done, EXT2_ZERO_SIZE);
+                    ZeroStatus = Ext2ZeroDisk(Vcb, IRP_MJ_WRITE, Zeros,
+                                              Extent->Lba + Done, Part);
+                }
+            }
+            if (New) {
+                Ext2DestroyExtentChain(New);
+            }
+            if (NT_SUCCESS(Status)) {
+                Status = ZeroStatus;
+            }
+        }
+        Hole = Next ? Next->Offset + Next->Length : Size;
+    }
+
+    if (Zeros) {
+        Ext2FreePool(Zeros, EXT2_DATA_MAGIC);
+    }
+    if (Chain) {
+        Ext2DestroyExtentChain(Chain);
+    }
+
+    return Status;
+}
+
 /* A program that has mapped the file can have written after ValidDataLength.
    Write these pages, which moves ValidDataLength after them, before anything
    from there to Offset is zeroed. The caller owns the main resource. */
@@ -1385,6 +1497,26 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 DEBUG(DL_IO, ("Ext2WriteFile: expanding %wZ to FS: %I64xh FA: %I64xh\n",
                               &Fcb->Mcb->ShortName, Fcb->Header.FileSize.QuadPart,
                               Fcb->Header.AllocationSize.QuadPart));
+            }
+
+            /* What follows ValidDataLength has its blocks: this driver made the
+               file longer since it was opened. */
+            if (!Nocache &&
+                ByteOffset.QuadPart < Fcb->Header.ValidDataLength.QuadPart &&
+                !Ext2IsRangeMapped(Vcb, Fcb->Mcb, ByteOffset.QuadPart, Length)) {
+
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+                ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+                PagingIoResourceAcquired = TRUE;
+
+                Status = Ext2FillHoles(IrpContext, Vcb, Fcb->Mcb,
+                                       ByteOffset.QuadPart, Length);
+                ExReleaseResourceLite(&Fcb->PagingIoResource);
+                PagingIoResourceAcquired = FALSE;
+
+                if (!NT_SUCCESS(Status)) {
+                    __leave;
+                }
             }
 
             ReturnedLength = Length;
