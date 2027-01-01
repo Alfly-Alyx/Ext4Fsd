@@ -227,7 +227,12 @@ def kept(serial, l, kind):
     n = attach(serial, l); fs = []; size = 4 * MB; wrong = []; dev = ps("(Get-CimInstance Win32_DiskDrive | ? Index -eq %s).PNPDeviceID" % n, 200); events(serial + ' before')
     for i, how in enumerate(('lock', 'lock', 'lock', 'lock', 'alone', 'alone', 'direct', 'direct', 'nobuf', 'remove')):
         f = 'k%d_%s' % (i, how); arm(serial); r = do('keep', how, l, '%s:\\%s' % (l, f), 30 + i, size, dev, t=300); a = photo(serial, f, 30 + i, size); arm(serial, 0); fs.append((f, 30 + i, size)); rec('%s, refused writes %s' % (f, serial), r + '; ' + a)
-        q = do('ask', how, l, '%s:\\%s' % (l, f), dev, t=300); b = photo(serial, f, 30 + i, size); rec('%s, accepted again %s' % (f, serial), q + '; ' + b + ('; file ' + do('read', '%s:\\%s' % (l, f), 30 + i, size, t=300) if how != 'remove' else ''))
+        t1 = time.time()
+        while True: # the driver remembers what was refused, until Windows writes it again
+            q = do('ask', how, l, '%s:\\%s' % (l, f), dev, t=300)
+            if time.time() - t1 > 90 or not re.search('ERROR|error|refused', q): break
+            time.sleep(3)
+        q += ' after %d s' % (time.time() - t1); b = photo(serial, f, 30 + i, size); rec('%s, accepted again %s' % (f, serial), q + '; ' + b + ('; file ' + do('read', '%s:\\%s' % (l, f), 30 + i, size, t=300) if how != 'remove' else ''))
         for x, y in ((r.split(': ', 1)[-1], a), (q, b)):
             if how != 'nobuf' and not re.search('ERROR|error|refused', x) and y.startswith('NOT'): wrong.append(f)
     rec('accepted before the file was on the disk ' + serial, ' '.join(wrong) or 'never'); time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
