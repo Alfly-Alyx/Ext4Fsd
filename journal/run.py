@@ -285,6 +285,23 @@ def maps():
     """Files that are made longer by a program which maps them."""
     for s, l in (('NTFSA', 'N'), ('TSA4', 'P'), ('TSA3', 'Q')):
         attach(s, l); rec('maps ' + s, do('maps', l + ':\\maps', 12, t=90)); rec('dismount ' + s, do('dismount', l, t=120)); rec('on the disk, maps ' + s, sums(s, 'maps')); s.startswith('NTF') or photo(s, 'maps')
+def keycut(serial, l):
+    """Files are closed one after the other on a USB key. cuts.py cuts the power between a close and the commit, and during the commit."""
+    k = 'c' + serial; mon('device_add usb-storage,bus=xhci.0,id=%s,drive=w%s,serial=%s,removable=on' % (k, serial, serial)); plugged.add(k); attach(serial, l); do('mkdir', l + ':\\d'); bad = []
+    def files(a, b):
+        for i in range(a, b):
+            r = do('write', l + ':\\d\\c%d' % i, 300 + i, 1 + 2777 * i % 90001, 'close', quiet=True); bad.append((i, r)) if r.startswith('EXCEPTION') else mark(serial, 'd/c%d' % i, 300 + i, 1 + 2777 * i % 90001)
+            if i % 3 == 0: do('write', l + ':\\d\\x%d' % i, i, 30000, 'close', quiet=True) # deleted later: its blocks are used again
+            if i % 3 == 2: do('delete', l + ':\\d\\x%d' % (i - 2), quiet=True)
+            if i % 12 == 6: time.sleep(1.3)
+            if i % 12 == 11: time.sleep(7) # the commit
+    files(0, 42); shutil.copy('%s/%s.raw' % (W, serial), '%s/R%s.raw' % (W, serial)); old = [(p, s, n) for _, p, s, n in marks.get(serial, [])]
+    rec('small files ' + serial, do('small', l + ':\\small', 300, t=300)) # more than the journal can keep
+    for i in range(0, 300, 20): mark(serial, 'small/p%d' % i, 7, 2000)
+    files(42, 84); rec('closed files ' + serial, '%d, refused %s' % (len(marks.get(serial, [])), bad[:3]))
+    n = start('load', l + ':', 10, 4, 1); files(84, 90); rec('load ' + serial, wait(n, 150, 'load')); rec('dismount ' + serial, do('dismount', l, t=120))
+    photo(serial, 'dismounted', [(p, s, n) for _, p, s, n in marks.get(serial, [])]); pull(k); wait_gone(l)
+    photo('R' + serial, 'before-recovery', old); k = plug('R' + serial, l); rec('write after recovery ' + serial, do('write', l + ':\\after', 9, 5000, 'close')); rec('dismount R' + serial, do('dismount', l, t=90)); photo('R' + serial, 'after-recovery', [('after', 9, 5000)] + old); pull(k); wait_gone(l)
 def race(serial, l):
     attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
@@ -309,15 +326,17 @@ else:
     usb = [('KEY4', 'E4'), ('KEY3', 'E3'), ('KEY2', 'E2'), ('RND4', 'E4'), ('RND3', 'E3'), ('RND2', 'E2'), ('BSY4', 'E4'), ('BSY3', 'E3'), ('BSY2', 'E2'), ('DIR4', 'E4'), ('DIR3', 'E3'), ('DIR2', 'E2')]
     sata = [('FIX4', 'E4'), ('FIX3', 'E3'), ('LOAD4', 'E4'), ('LOAD3', 'E3'), ('JBAD', 'JB')]
     if NAME in ('tails', 'mapold'): sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
-    cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]
+    cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]; keys = [('CUK4', 'E4'), ('CUK3', 'E3')] if NAME == 'tails' else []
+    if keys: cuts = []
     mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
-    for i, (s, m) in enumerate(usb + sata + cuts): disk(s, m, i + 1)
-    for s, o in mkfs.items():
+    for i, (s, m) in enumerate(usb + sata + cuts + keys): disk(s, m, i + 1)
+    for s, o in () if keys else mkfs.items():
         p = W + '/new'; open(p, 'wb').truncate(48 << 20); x = sh('mkfs.ext4', '-q', '-F', *o, p); assert x.returncode == 0, x.stderr
         os.makedirs(W + '/mp', exist_ok=True); x = sh('mount', '-o', 'loop', p, W + '/mp'); assert x.returncode == 0, x.stderr; os.mkdir(W + '/mp/linux'); sh('umount', W + '/mp')
         say(s, sh('dumpe2fs', '-h', p).stdout.replace('\n', '; ')); 
         with open('%s/%s.raw' % (W, s), 'r+b') as g: g.seek(1 << 20); g.write(open(p, 'rb').read())
-for s, _ in cuts: shutil.copy('%s/%s.raw' % (W, s), '%s/%s.start' % (W, s))
+if BLOCKS: keys = []
+for s, _ in cuts + keys: shutil.copy('%s/%s.raw' % (W, s), '%s/%s.start' % (W, s))
 c = ['/usr/bin/qemu-key' if os.path.exists('/usr/bin/qemu-key') else 'qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci', '-device', 'usb-ehci,id=ehci',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
@@ -326,7 +345,8 @@ c += ['-msg', 'timestamp=on']
 c += ['-device', 'ich9-ahci,id=ahci2', '-device', 'ich9-ahci,id=ahci3']
 for i, (s, m) in enumerate(cuts): c += ['-blockdev', 'driver=file,node-name=f%d,filename=%s/%s.raw' % (i, W, s), '-blockdev', 'driver=raw,node-name=r%d,file=f%d' % (i, i), '-blockdev', 'driver=file,node-name=l%d,filename=%s/%s.log' % (i, W, s),
       '-blockdev', 'driver=blklogwrites,node-name=w%d,file=r%d,log=l%d,log-sector-size=512' % (i, i, i), '-device', 'ide-hd,bus=ahci%d.%d,drive=w%d,serial=%s' % (*((2, i) if i < 6 else (3, i - 4)), i, s)] # 6 ports each
-for s, _ in cuts: open('%s/%s.log' % (W, s), 'wb').close()
+for s, _ in keys: c += ['-blockdev', 'driver=file,node-name=f%s,filename=%s/%s.raw' % (s, W, s), '-blockdev', 'driver=raw,node-name=r%s,file=f%s' % (s, s), '-blockdev', 'driver=file,node-name=l%s,filename=%s/%s.log' % (s, W, s), '-blockdev', 'driver=blklogwrites,node-name=w%s,file=r%s,log=l%s,log-sector-size=512' % (s, s, s)]
+for s, _ in cuts + keys: open('%s/%s.log' % (W, s), 'wb').close()
 for i, s in enumerate(lossy if BLOCKS else {}): c += ['-blockdev', 'driver=nbd,node-name=n%d,server.type=inet,server.host=127.0.0.1,server.port=%d,cache.direct=on' % (i, lossy[s].port), '-device', 'ide-hd,bus=ahci3.%d,drive=n%d,serial=%s,write-cache=on' % (i, i, s)]
 q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
 ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(target=reader, daemon=True).start()
@@ -338,7 +358,7 @@ try:
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
-    if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); raise SystemExit('end of the short run')
+    if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); [scenario('cut ' + s, keycut, s, l) for (s, _), l in zip(keys, 'KL')]; raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
         if NAME == 'before': scenario('swaps', swap, 'iignidgmigndqq'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)

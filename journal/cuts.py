@@ -35,13 +35,14 @@ def test(p, name, files, mount):
     for q in (p, p + '.x'): os.path.exists(q) and os.remove(q)
     return r
 marks = json.load(open(W + '/marks.json')) if os.path.exists(W + '/marks.json') else {}
-for disk in [d for d in ('HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('%s/%s.start' % (W, d))] if os.path.exists('blocks-only') else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
+for disk in [d for d in ('HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('%s/%s.start' % (W, d))] if os.path.exists('blocks-only') else ('CUK4', 'CUK3') if NAME == 'tails' else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
     try:
         log = '%s/%s.log' % (W, disk); info = [(i, n, fl) for i, _, n, fl, _ in entries(log)]
         if not info: print('##', NAME, disk, 'no writes'); continue
         rnd = random.Random(disk); flushes = [i for i, _, fl in info if fl & 1]; points = {i for i, n, _ in info}
         want = set(rnd.sample(sorted(points), min(CUTS // 2, len(points)))) | {max(0, i + rnd.choice((-3, -2, -1, 0, 1, 2, 3))) for i in rnd.sample(flushes, min(CUTS // 2, len(flushes)))}
         want |= {m[0] + 1 for m in marks.get(disk, [])}
+        if disk[:3] == 'CUK': want |= {m[0] + k for m in marks.get(disk, []) for k in range(0, 24, 3) if m[0] + k in points} # until the next close, and the commit
         loss = [i for i, _, fl in info if fl & 256]; want |= {i + k for i in loss for k in (0, 1, 2, 4, 8, 16, 40) if i + k in points}
         supers = [i for i, off, n, fl, _ in entries(log) if n and not fl & 4 and off <= PART + 1024 and off + n >= PART + 2048]; tear = set(rnd.sample(supers, min(40, len(supers)))); torn = []
         base = bytearray(open('%s/%s.start' % (W, disk), 'rb').read()[PART:PART + SIZE]); pend = []; res = []; jobs = collections.deque(); k = 0
@@ -71,7 +72,7 @@ for disk in [d for d in ('HOL3', 'SPL4', 'LAT4', 'LAT3', 'FUL4', 'FUL3', 'CUT4',
                                 if z < .45: put(img, o, x)
                                 elif z < .6: put(img, o, x[:512 * rnd.randint(0, len(x) // 512)])
                         k += 1; p = '%s/%s.%d' % (S, disk, k); open(p, 'wb').write(img)
-                        old = [m[1:] for m in marks.get(disk, []) if m[0] < i]; files = [m for m in old if m[2] >= 0][-24 if os.path.exists('blocks-only') else -6:] + [m for m in old if m[2] < 0][-4:]
+                        old = [m[1:] for m in marks.get(disk, []) if m[0] < i]; files = [m for m in old if m[2] >= 0][-24 if os.path.exists('blocks-only') or disk[:3] == 'CUK' else -6:] + [m for m in old if m[2] < 0][-4:]
                         while len(jobs) >= 12: res.append(jobs.popleft().result())
                         jobs.append(ex.submit(test, p, '%s entry %d %s' % (disk, i, how), files, k % 3 == 0))
             res += [j.result() for j in jobs]

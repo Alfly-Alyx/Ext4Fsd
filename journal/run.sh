@@ -20,7 +20,7 @@ mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* sys/Ext2Fsd.sys sys/test.cer m/t/; mkdir -p m/Windows/Panther; cp guest/unattend.xml m/Windows/Panther/; [ -d m/Windows/System32/Sysprep ] && cp guest/unattend.xml m/Windows/System32/Sysprep/
 umount m; losetup -d $L; sync
 fdisk -l $W/win.raw | grep -q "type: gpt" && cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd
-set +x; timeout -k 60 ${LIMIT:-80}m python3 -u run.py $1; R=$?; pkill qemu; sleep 3; [ -f stall-only ] || [ $1 = tails ] || [ $1 = mapold ] || python3 -u cuts.py $1
+set +x; timeout -k 60 ${LIMIT:-80}m python3 -u run.py $1; R=$?; pkill qemu; sleep 3; [ -f stall-only ] || [ $1 = mapold ] || python3 -u cuts.py $1
 L=$(losetup -rfP --show $W/win.raw); ntfs-3g -o ro ${L}p${P##*p} m
 ls -lh m/Windows/MEMORY.DMP && mkdir -p dump && zstd -q -T0 m/Windows/MEMORY.DMP -o dump/MEMORY.DMP.zst; ls -lh dump
 umount m; losetup -d $L; exit $R
