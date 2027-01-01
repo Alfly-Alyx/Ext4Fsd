@@ -2303,6 +2303,7 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
     BOOLEAN                 bVerify = FALSE;
     ULONG                   ChangeCount = 0;
     ULONG                   dwBytes;
+    ULONGLONG               Now;
 
     PIRP                    Irp;
     PEXTENDED_IO_STACK_LOCATION      IrpSp;
@@ -2319,8 +2320,15 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
 
         bVerify = IsFlagOn(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
+        /* One request to the device for each file which is opened takes more
+           time than to open it. Once a second is enough, and a changed media is
+           also reported by the first request which reads or writes it. */
+        Now = KeQueryInterruptTime();
+
         if ( (IsFlagOn(Vcb->Flags, VCB_REMOVABLE_MEDIA) ||
-                IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK)) && !bVerify ) {
+                IsFlagOn(Vcb->Flags, VCB_FLOPPY_DISK)) && !bVerify &&
+             (IrpContext->MajorFunction != IRP_MJ_CREATE ||
+              Now - Vcb->VerifyTime >= 10 * 1000 * 1000) ) {
 
             dwBytes = sizeof(ULONG);
             Status = Ext2DiskIoControl(
@@ -2350,6 +2358,7 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
                 if (!NT_SUCCESS(Status)) {
                     Ext2NormalizeAndRaiseStatus(IrpContext, Status);
                 }
+                Vcb->VerifyTime = Now;
             }
         }
 

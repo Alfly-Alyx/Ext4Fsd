@@ -675,6 +675,7 @@ typedef struct _EXT2_VCB {
 
     // Disk change count
     ULONG                       ChangeCount;
+    ULONGLONG                   VerifyTime;     /* last check of the media */
 
     // Pointer to the VPB in the target device object
     PVPB                        Vpb;
