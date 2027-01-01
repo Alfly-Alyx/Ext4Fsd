@@ -208,7 +208,7 @@ $a = [IO.Directory]::GetFiles('V:\a').Count; $b = [IO.Directory]::GetFiles('V:\b
 foreach($f in [IO.Directory]::GetFiles('V:\a') + [IO.Directory]::GetFiles('V:\b')) { if ([IO.File]::ReadAllText($f) -notmatch '^text \d+$') { $w++ } }
 "filled with $n files ($m); files in a: $a of 45, in b: $b of 10, wrong: $w, folder: $([IO.Directory]::GetDirectories('V:\b') -join ','); errors: $($e.Count) $(($e | select -First 4) -join ' / ')" """, 300))
     rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'after'); os.remove('/dev/shm/d/%s.raw' % s)
-def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused'; if ($b) { (0..9 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
+def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused','file write'; if ($b) { (0..10 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
 def memory(n):
     """A driver where memory is missing from time to time (faults.h). Once the dismount is accepted, everything must be on the disk."""
     for i in range(1, n + 1):
@@ -225,7 +225,7 @@ def memory(n):
             if r.count('ok') == 2: break
             refused.append(r); time.sleep(2)
         rec('memory %d' % i, '%d files of 12 accepted, dismount %s after %.0f s, refused before: %s' % (len(files), r, time.time() - t, refused)); photo(s, 'dismounted', files); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
-    rec('faults', faults())
+    rec('faults', faults()); rec('lost writes in the System log', ps(r'''$e = Get-WinEvent -FilterHashtable @{LogName='System'; Id=26,50,140,141} -EA SilentlyContinue; "$(@($e).Count) $(($e | select -First 5 | % { "$($_.ProviderName) $($_.Id) $($_.Message)" }) -join ' / ')"'''))
 def swap(n):
     """Another disk in the same reader during a load, in even rounds while a request has no answer. What was waiting must not reach the new disk."""
     for i in range(1, n + 1):

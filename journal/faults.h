@@ -1,6 +1,6 @@
 /* Only for the tests, never in the driver: memory is missing for 3 seconds out of 20, and every fifth time for 15 seconds. */
 #pragma once
-__declspec(selectany) volatile LONG Ext2Faults[10];
+__declspec(selectany) volatile LONG Ext2Faults[11];
 __declspec(selectany) volatile LONG Ext2FaultSeed;
 static __inline BOOLEAN Ext2Fault(int Kind, ULONG Percent)
 {
