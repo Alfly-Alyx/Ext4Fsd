@@ -1773,6 +1773,20 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 }
             }
 
+            if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
+
+                /* let this irp wait, since it has to be synchronous */
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+
+                rc = Ext2ZeroData(IrpContext, Vcb, FileObject,
+                                  &Fcb->Header.ValidDataLength, &ByteOffset);
+                if (!rc) {
+                    Status = STATUS_PENDING;
+                    DbgBreak();
+                    __leave;
+                }
+            }
+
             if (FlagOn(IrpContext->MinorFunction, IRP_MN_MDL)) {
 
                 CcPrepareMdlWrite(
@@ -1793,36 +1807,25 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     __leave;
                 }
 
-                if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
-
-                    /* let this irp wait, since it has to be synchronous */
-                    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-
-                    rc = Ext2ZeroData(IrpContext, Vcb, FileObject,
-                                      &Fcb->Header.ValidDataLength, &ByteOffset);
-                    if (!rc) {
-                        Status = STATUS_PENDING;
-                        DbgBreak();
-                        __leave;
-                    }
-                }
-
                 CcCopyWrite(FileObject, &ByteOffset, Length, TRUE, Buffer);
 
-                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ) {
+                Status = STATUS_SUCCESS;
+            }
 
-                    if (Fcb->Header.FileSize.QuadPart < ByteOffset.QuadPart + Length) {
-                        Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
-                    } else {
-                        if (Fcb->Header.ValidDataLength.QuadPart < ByteOffset.QuadPart + Length)
-                            Fcb->Header.ValidDataLength.QuadPart = ByteOffset.QuadPart + Length;
-                    }
+            /* also for an MDL, that is filled later: otherwise its data would be
+               read as zeros, and never become a part of the file */
+            if (NT_SUCCESS(Status) &&
+                ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ) {
 
-                    CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
-                    FileSizesChanged = TRUE;
+                if (Fcb->Header.FileSize.QuadPart < ByteOffset.QuadPart + Length) {
+                    Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
+                } else {
+                    if (Fcb->Header.ValidDataLength.QuadPart < ByteOffset.QuadPart + Length)
+                        Fcb->Header.ValidDataLength.QuadPart = ByteOffset.QuadPart + Length;
                 }
 
-                Status = STATUS_SUCCESS;
+                CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
+                FileSizesChanged = TRUE;
             }
 
             if (NT_SUCCESS(Status)) {
