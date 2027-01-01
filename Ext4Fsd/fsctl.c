@@ -399,8 +399,24 @@ Ext2InvalidateVolumes ( IN PEXT2_IRP_CONTEXT IrpContext )
                 DEBUG(DL_DBG, ( "Ext2InvalidateVolumes: Got Vcb=%xh Vcb->Vpb=%xh "
                                 "Blink = %p &Vcb->Next = %p\n",
                                 Vcb, Vcb->Vpb, ListEntry->Blink, &Vcb->Next));
-                /* dismount the volume */
-                Ext2CheckDismount(IrpContext, Vcb, FALSE);
+
+                if (IsMounted(Vcb) &&
+                    !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+                    !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+                    /* The disk could be used by another volume now: as FAT does,
+                       drop what is still in the cache and dismount the volume,
+                       even if there are open files. */
+                    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                    SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+                    ExReleaseResourceLite(&Vcb->MainResource);
+
+                    Ext2PurgeVolume(Vcb, FALSE);
+                    Ext2CheckDismount(IrpContext, Vcb, TRUE);
+
+                } else {
+                    Ext2CheckDismount(IrpContext, Vcb, FALSE);
+                }
             }
         }
 
