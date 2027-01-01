@@ -219,22 +219,30 @@ static BOOL IsRaid1(const UCHAR *p, ULONGLONG Offset)
  * an ext volume, but if only one of the disks is repaired they get different.
  * Linux doesn't use such volumes either.
  */
-static BOOL IsMember(HANDLE Volume, PUCHAR Buffer)
+static BOOL IsMember(HANDLE Volume, PUCHAR Buffer, BOOL *Unknown)
 {
     GET_LENGTH_INFORMATION  Length;
     ULONGLONG               Offset;
     PUCHAR                  p;
     DWORD                   Bytes;
 
+    *Unknown = TRUE;
     p = ReadVolume(Volume, Buffer, 0, 1024);
-    if (p != NULL && (memcmp(p, "LUKS\xba\xbe", 6) == 0 || IsRaid1(p, 0) ||
-                      (memcmp(p, "LABELONE", 8) == 0 &&
-                       memcmp(p + 24, "LVM2 001", 8) == 0) ||
-                      (memcmp(p + 512, "LABELONE", 8) == 0 &&
-                       memcmp(p + 512 + 24, "LVM2 001", 8) == 0))) {
+    if (p == NULL) {
+        return FALSE;
+    }
+    if (memcmp(p, "LUKS\xba\xbe", 6) == 0 || IsRaid1(p, 0) ||
+        (memcmp(p, "LABELONE", 8) == 0 && memcmp(p + 24, "LVM2 001", 8) == 0) ||
+        (memcmp(p + 512, "LABELONE", 8) == 0 &&
+         memcmp(p + 512 + 24, "LVM2 001", 8) == 0)) {
         return TRUE;
     }
-    if (IsRaid1(ReadVolume(Volume, Buffer, 4096, 512), 4096)) {
+    p = ReadVolume(Volume, Buffer, 4096, 512);
+    if (p == NULL) {
+        return FALSE;
+    }
+    *Unknown = FALSE;
+    if (IsRaid1(p, 4096)) {
         return TRUE;
     }
 
@@ -279,19 +287,25 @@ static BOOL IsPartitionTooSmall(HANDLE Volume, PUCHAR Buffer)
 
 const char *ExtRepairProblem(HANDLE Volume)
 {
+    static const char   CantRead[] =
+                            "The start of this volume can't be read, so it is not known "
+                            "what it contains.\r\nNothing was changed.";
     const char  *Problem = NULL;
     PUCHAR      Buffer;
+    BOOL        Unknown;
 
     Buffer = (PUCHAR)VirtualAlloc(NULL, CHUNK + ALIGNMENT, MEM_COMMIT,
                                   PAGE_READWRITE);
     if (Buffer == NULL) {
-        return NULL;
+        return CantRead;
     }
 
-    if (IsMember(Volume, Buffer)) {
+    if (IsMember(Volume, Buffer, &Unknown)) {
         Problem = "This volume belongs to a Linux RAID, to LVM, or it is "
                   "encrypted. A repair could\r\ndestroy it, so nothing was "
                   "changed. Use Linux to check it.";
+    } else if (Unknown) {
+        Problem = CantRead;
     } else if (IsPartitionTooSmall(Volume, Buffer)) {
         Problem = "The partition is smaller than the filesystem on it, so files "
                   "can be missing.\r\nNothing was changed. Give the partition "
