@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: before, ref: 3f0f8052e0f741aeaf94ebc0a9784fd26801d370 }, { n: after, ref: 1bd413ce9c96288015c58d8f9b53a7c2d6004489 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: before, ref: 3f0f8052e0f741aeaf94ebc0a9784fd26801d370 }, { n: after, ref: 5bb12f1c4801239fefc0b58645eeaa62048faccb } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
