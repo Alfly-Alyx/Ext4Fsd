@@ -604,7 +604,7 @@ static BOOLEAN
 Ext2CacheSuper(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
-    PVOID               Bcb = NULL, Buffer;
+    PVOID               Bcb = NULL, Buffer = NULL;
 
     Offset.QuadPart = SUPER_BLOCK_OFFSET;
     __try {
