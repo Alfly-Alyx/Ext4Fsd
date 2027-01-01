@@ -3731,6 +3731,13 @@ Ext2ZeroCache (
     IN BOOLEAN Wait,
     OUT PBOOLEAN Done );
 
+NTSTATUS
+Ext2ZeroBlocks (
+    IN PEXT2_VCB        Vcb,
+    IN ULONGLONG        Block,
+    IN ULONG            Number
+    );
+
 BOOLEAN
 Ext2IsRangeMapped (
     IN PEXT2_VCB        Vcb,
