@@ -27,6 +27,7 @@ crypt   feature/encryption                  sys key
 resize  feature/resize                      setup
 # the complete version, and the same with what is still being tested
 all     test/all-prs                        setup key
-next    test/next                           setup key defrag
+# next is a commit of test/next that verif.sh accepted, never the branch: it can change before the machine starts
+next    3b75e51                             setup key defrag
 # driver of the suite resize, never to be merged: it writes the requests of Windows to the debug port
 study   test/resize-study                   setup

@@ -120,3 +120,7 @@ q2 all-format format all
 q2 all-raid raid all
 q2 all-fskey fskey all
 t3 next-lukswrite lukswrite next
+w1 next-dataloss dataloss next
+w1 next-journal journal next
+w1 next-speed speed next
+w1 next-indirect indirect next
