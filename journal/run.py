@@ -313,6 +313,7 @@ try:
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
     if os.path.exists('stall-only'): 
+        if NAME == 'before': scenario('swaps', swap, 'iignidgmignd'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)
         scenario('swaps', swap, 'iignidgmignd')
         for g in range(20):

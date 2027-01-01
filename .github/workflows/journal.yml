@@ -5,14 +5,14 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf }, { n: memold, ref: eac3901aba2cc86bf3db6eefea66310f840396dc }, { n: memory, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf }, { n: shortage, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf }, { n: before, ref: 8a24463e9179c3efeb94d4e39d39c4082f39ae24 }, { n: memold, ref: eac3901aba2cc86bf3db6eefea66310f840396dc }, { n: memory, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf }, { n: shortage, ref: 9f8b540cb53f903e79c9d0dd314c50f47d7ebfdf } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
       - uses: actions/checkout@v4
-        if: matrix.n != 'after'
+        if: contains(fromJSON('["memold","memory","shortage"]'), matrix.n)
         with: { path: ci }
-      - if: matrix.n != 'after'
+      - if: contains(fromJSON('["memold","memory","shortage"]'), matrix.n)
         run: python ci/journal/faults.py . ${{ matrix.n }}
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
@@ -32,12 +32,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ after, resets, memold, memory, shortage ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ after, resets, before, memold, memory, shortage ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ matrix.n == 'resets' && 'after' || matrix.n }}", path: journal/sys }
-      - if: matrix.n != 'after' && matrix.n != 'resets'
+      - if: contains(fromJSON('["memold","memory","shortage"]'), matrix.n)
         run: rm journal/stall-only
       - if: matrix.n == 'after'
         run: rm journal/stall-only; echo REF4 APP3 FUL3 LAT3 HOL3 CUT3 > journal/blocks-only
