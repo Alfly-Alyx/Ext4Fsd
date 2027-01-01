@@ -1074,11 +1074,8 @@ Ext2JournalWriteOversized(
     __le16              State = Vcb->SuperBlock->s_state;
     NTSTATUS            Status;
 
-    /* the last transactions must not be replayed over what follows */
-    Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
-    if (NT_SUCCESS(Status)) {
-        Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
-    }
+    /* the last transactions in the log are still valid after this */
+    Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalFlush(Vcb);
     }
@@ -1086,7 +1083,19 @@ Ext2JournalWriteOversized(
         return Status;
     }
 
+    /* but they must not be replayed over what follows */
+    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
+    Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+
     *Started = TRUE;
+    Status = Ext2JournalFlush(Vcb);
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+
     Journal->TailBlocks = 0;
     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
     Ext2JournalSaveSuper(Vcb);
@@ -1218,12 +1227,9 @@ Ext2JournalCommitAll(
     if (Journal->PendingBlocks + Needed + 1 > Size) {
         BOOLEAN Started = FALSE;
 
-        /* It can be tried again if nothing was written. But if the log had
-           transactions that are still needed, its start could be lost: what is
-           added to it later would never be replayed. */
+        /* it can be tried again if the log still has its transactions */
         Status = Ext2JournalWriteOversized(Vcb, &Started);
-        if (!NT_SUCCESS(Status) &&
-            (Started || Journal->WriteFailed || Journal->PendingBlocks)) {
+        if (!NT_SUCCESS(Status) && (Started || Journal->WriteFailed)) {
             Ext2JournalAbort(Vcb, Status);
         }
         return Status;
