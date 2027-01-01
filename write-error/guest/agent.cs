@@ -42,6 +42,17 @@ public static class Agent {
   static string Inval(string l, string dev, int n) { int w, r; kept = CreateRaw(l + ":\\kept", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); if (kept == new IntPtr(-1)) return "open ERROR " + Marshal.GetLastWin32Error();
     using (var v = Vol(l)) using (var d = CreateFileW(dev, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (d.IsInvalid) return "driver ERROR " + Marshal.GetLastWin32Error();
       string o = "write " + E(WriteRaw(kept, Buf(61, n), n, out w, IntPtr.Zero)); return o + ", invalidate " + E(DeviceIoControl(d, 0x90054, BitConverter.GetBytes(v.DangerousGetHandle().ToInt64()), 8, null, 0, out r, IntPtr.Zero)); } }
+  // forced dismount while the cache, a noncached handle and a mapped view of three files are written all the time, which goes on afterwards
+  static volatile bool hotEnd; static List<Thread> hot; static long[] hotOk, hotBad; static string[] hotErr;
+  static string Hot(string l, int n) { hotEnd = false; hot = new List<Thread>(); hotOk = new long[3]; hotBad = new long[3]; hotErr = new string[3]; var ready = new CountdownEvent(3);
+    for (int k = 0; k < 3; k++) { int id = k; var t = new Thread(() => { bool sig = false; try { string f = l + ":\\hot" + id; IntPtr h = CreateRaw(f, 0xC0000000, 3, IntPtr.Zero, 3, id == 1 ? 0x20000000u : 0, IntPtr.Zero); if (h == new IntPtr(-1)) throw new Exception("open " + Marshal.GetLastWin32Error());
+        var mm = id == 2 ? System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(new FileStream(new SafeFileHandle(h, false), FileAccess.ReadWrite), null, n, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.ReadWrite, null, HandleInheritability.None, true) : null; var view = mm == null ? null : mm.CreateViewAccessor(0, n);
+        IntPtr m = Marshal.AllocHGlobal(65536 + 4096), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); var d = Data(70 + id, n); var r = new Random(id); ready.Signal(); sig = true;
+        while (!hotEnd) { int i = r.Next(n / 65536) * 65536, w; if (view != null) { view.WriteArray(i, d, i, 65536); view.Flush(); hotOk[id]++; }
+          else { Marshal.Copy(d, i, b, 65536); var o = new NativeOverlapped { OffsetLow = i }; var po = Marshal.AllocHGlobal(Marshal.SizeOf(o)); Marshal.StructureToPtr(o, po, false); if (WriteRaw(h, b, 65536, out w, po)) hotOk[id]++; else { if (hotBad[id]++ == 0) hotErr[id] = "error " + Marshal.GetLastWin32Error(); Thread.Sleep(5); } Marshal.FreeHGlobal(po); } }
+        if (view != null) { view.Dispose(); mm.Dispose(); } NtClose(h); } catch (Exception e) { hotBad[id]++; hotErr[id] = e.Message; if (!sig) ready.Signal(); } }); t.IsBackground = true; t.Start(); hot.Add(t); }
+    ready.Wait(); Thread.Sleep(2000 + new Random().Next(1000)); string before = string.Join("/", hotOk); var t0 = DateTime.Now; string res; using (var v = Vol(l)) res = Io(v, "dismount", 0x90020); return res + " in " + (int)(DateTime.Now - t0).TotalMilliseconds + " ms, writes before " + before; }
+  static string HotStop() { string ok = string.Join("/", hotOk); hotEnd = true; int stuck = 0; foreach (var t in hot) if (!t.Join(60000)) stuck++; return "writes " + ok + ", refused " + string.Join("/", hotBad) + " (" + string.Join("; ", hotErr) + "), stuck " + stuck; }
   static string Old(int n) { int w; string o = "old handle: write " + E(WriteRaw(kept, Buf(62, n), n, out w, IntPtr.Zero)); return o + ", flush " + E(FlushRaw(kept)); }
   static string Load(string d, int sec, int nt, bool flushVol) {
     long ops = 0, bad = 0; double worst = 0; var err = new List<string>(); var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>();
@@ -77,6 +88,8 @@ public static class Agent {
       case "raw": return Raw(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "copy": return Copy(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "inval": return Inval(a[1], a[2], int.Parse(a[3]));
+      case "hot": return Hot(a[1], int.Parse(a[2]));
+      case "hotstop": return HotStop();
       case "old": return Old(int.Parse(a[1]));
       case "oldclose": return "0x" + NtClose(kept).ToString("x");
       case "volflush": return Flush(a[1]);

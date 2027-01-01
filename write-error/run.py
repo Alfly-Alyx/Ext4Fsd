@@ -175,6 +175,15 @@ def invalidate(serial, l, kind):
     rec('old ' + serial, do('old', n, t=300)); time.sleep(20); c = io(serial); rec('writes of the old handle ' + serial, '%d, %d KiB' % (c[4] - b[4], (c[6] - b[6]) // 2))
     rec('mounted again ' + serial, do('format', l, t=120) + ', kept ' + do('read', l + ':\\kept', 60, n) + ', new file ' + do('write', l + ':\\new', 63, n, 'keep')); do('close', l + ':\\new')
     rec('old close ' + serial, do('oldclose', t=120)); rec('new file ' + serial, do('read', l + ':\\new', 63, n)); end(serial, l, kind, [('kept', 60, n), ('new', 63, n)])
+def hot(serial, l, kind):
+    """Forced dismounts while three files are written: nothing may reach the disk afterwards, and the blocks that are written exist already."""
+    n = 16 * MB; attach(serial, l); moved = 0
+    for k in range(3): do('write', l + ':\\hot%d' % k, 70 + k, n, 'keep'); do('close', l + ':\\hot%d' % k)
+    do('volflush', l)
+    for i in range(10):
+        r = do('hot', l, n, t=300); a = io(serial); time.sleep(8); b = io(serial); moved += b[4] != a[4]
+        rec('round %d %s' % (i, serial), '%s; %d writes in the 8 s after it, %d KiB; %s; mounted again: %s %s' % (r, b[4] - a[4], (b[6] - a[6]) // 2, do('hotstop', t=300), do('format', l, t=120), '/'.join(do('read', l + ':\\hot%d' % k, 70 + k, n) for k in range(3))))
+    rec('rounds with writes after the dismount ' + serial, moved); events(serial + ' rounds'); end(serial, l, kind, [('hot%d' % k, 70 + k, n) for k in range(3)])
 def calls(serial, l, kind):
     attach(serial, l); events(serial + ' before'); arm(serial); fs = []
     for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
@@ -189,7 +198,7 @@ LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S
 if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
 if NAME == 'n119': LIST = [x for x in LIST if x[0] in ('ECOPY', 'EPROT', 'NPROT')]
 if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
-if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N')]
+if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N'), ('EHOT', 'ext4', [], hot, 'U'), ('THOT', 'ext3', [], hot, 'V'), ('JHOT', 'ext4-nojournal', [], hot, 'W'), ('NHOT', 'ntfs', [], hot, 'X')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
