@@ -157,3 +157,5 @@ fb all-repair repair all
 fb all-automount automount all
 fb all-internal internal all loop
 fb all-format format all
+# a key with LUKS is pulled out while files are written (no answer once, Windows 10: the bench or the driver), then the same without LUKS
+lp next-lukspull lukswrite next pull

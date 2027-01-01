@@ -23,9 +23,10 @@ mk SSDT 7 700M ext4 --type luks2 $PB
 mk SSDN 7 700M ext4 --type luks2 $PB
 # the same work without LUKS, to compare
 part PL 7 400M; mkfs.ext4 -q $P; fill $P PL; echo 'PL 0 -' >> INFO.txt; losetup -d $L
+part UP 7 400M; mkfs.ext4 -q $P; fill $P UP; echo 'UP 0 -' >> INFO.txt; losetup -d $L
 # LVM: root is in two pieces, around home
 lvm_() { local n=$1 v=$2; part $n gpt 700M; cryptsetup luksFormat -q --key-file k1 --type luks2 --sector-size 4096 $PB $P && cryptsetup open --key-file k1 $P t || exit 1; pvcreate -qq -ff -y /dev/mapper/t; vgcreate -qq $v /dev/mapper/t || exit 1
-  for x in root:100M swap:40M home:200M; do lvcreate -qq -y -W n -Z n -L ${x#*:} -n ${x%:*} $v || exit 1; done; lvextend -qq -L 260M $v/root; mkswap -q /dev/$v/swap; [ $n = WH ] && printf S1SUSPEND | dd of=/dev/$v/swap bs=1 seek=4086 conv=notrunc status=none
+  for x in root:100M swap:40M home:280M; do lvcreate -qq -y -W n -Z n -L ${x#*:} -n ${x%:*} $v || exit 1; done; lvextend -qq -L 260M $v/root; mkswap -q /dev/$v/swap; [ $n = WH ] && printf S1SUSPEND | dd of=/dev/$v/swap bs=1 seek=4086 conv=notrunc status=none
   head -c 30000000 /dev/urandom | dd of=/dev/$v/swap bs=1M seek=1 conv=notrunc status=none
   for x in root home; do mkfs.ext4 -q /dev/$v/$x || exit 1; fill /dev/$v/$x $x; done; sync; sha256sum < /dev/$v/swap | cut -d' ' -f1 > $n.swap; vgchange -an -qq $v; cryptsetup close t || exit 1; info $n; losetup -d $L; }
 lvm_ WL lw-vg; lvm_ WH lh-vg; sha256sum < $D/WH.raw > WH.sum; cat INFO.txt; echo ok > made

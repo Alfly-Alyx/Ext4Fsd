@@ -49,7 +49,7 @@ def volume(dev, label):
                     except OSError as e: got[q[2:]] = str(e)
             diff = [q for q in set(want) | set(got) if want.get(q) != got.get(q)]; say(len(want) > 20 and not diff, label, '%d files of Windows, %d differ' % (len(want), len(diff)))
             for q in sorted(diff)[:12]: print('     ', q, want.get(q, 'not in Windows'), got.get(q, 'not in Linux'))
-        elif final and name != 'UW': say(False, label, 'no expected.txt')
+        elif final and name[0] != 'U': say(False, label, 'no expected.txt')
         s = os.statvfs('m'); print('     %s: %d MB free of %d' % (label, s.f_bavail * s.f_frsize >> 20, s.f_blocks * s.f_frsize >> 20))
     finally: sh('umount', 'm')
 loop = sh('losetup', '-fP', '--show', '%s/%s.raw' % (D, image)).stdout.strip(); p = loop + 'p1'; sh('udevadm', 'settle')

@@ -30,7 +30,14 @@ function Lock($l) { (Item $l).InvokeVerb('extlukslock'); Start-Sleep 9 }
 function Letters { @('DEFGHIJKLMNOPQRSTUVWXYZ'.ToCharArray() | ? { [R]::Target("${_}:") -match 'Ext2LuksVolume' }) }
 function Names { $r = @{}; foreach ($l in Letters) { $r[$(try { [IO.DriveInfo]::new($l).VolumeLabel } catch { "$_" })] = "$l" }; $r }
 
+# no answer 90 s later: Windows is stopped with a memory dump, that shows who waits
+function Pull($n) { Note "=== $n"; On $n; if ($n -eq 'UW') { Unlock (Item X) 'premier-mot1' 30 }; check "$n unlocked" (Fs X) EXT4; if ((Fs X) -eq 'none') { Why; return }
+  [K]::Maps = $false; $null = mkdir X:\acked, X:\storm2; [K]::Write([string[]]@('X:\acked'), 4); $t = [K]::StormLater('X:\storm2', 3, 15, 1000000); Start-Sleep 9; Note "PULL $n"; Start-Sleep 25
+  $w = [K]::StopIn(90); $e = $t.Wait(30000); if ($w -or !$e) { Note "FAIL $n no answer after it was pulled out: $w, changes ended: $e"; Note ' MON nmi'; Start-Sleep 600 }
+  Note "writers: $([K]::Stop())"; Note "ACKS $n.final $n $([K]::Counts(0))"; Note "changes: $($t.Result)"; check "$n nothing to read" (Fs X) none; check "$n no device left" (Letters) ''; [K]::Maps = $true }
+
 All-Offline
+if ((Get-Content C:\t\mode.txt) -eq 'pull') { Pull UW; Pull UP; Note "failed: $bad"; Note ' FIN'; exit }
 # control: a letter given to a partition of type Linux that stays locked, then taken away, as On and Off of driver.ps1 do. Does it stay on the disk that is offline?
 Note '=== control'; Online WL; try { Set-Partition -DiskNumber $k.Number -PartitionNumber 1 -NewDriveLetter Y -EA Stop } catch { Note "control: $_" }; Start-Sleep 2; Note "control: Y: '$([R]::Target('Y:'))', $((Get-Partition -DiskNumber $k.Number -PartitionNumber 1).DriveLetter)"
 mountvol Y: /D; Note "control: once taken away '$([R]::Target('Y:'))'"; Offline; Note "control: once offline '$([R]::Target('Y:'))'"
@@ -57,8 +64,8 @@ Put $r 'just before the lock.bin' 20000000; Expected $r; Expected $h; Lock $h; c
 # hibernated: read-only
 Note '=== WH'; Online WH; Unlock (Pc) 'premier-mot1' 40; Note 'SHOT WH hibernated'; Start-Sleep 4; Note 'KEY ret'; Start-Sleep 3; $at = Names; check 'WH volumes' $at.Count 2; $l = $at['root']; check 'WH files of Linux' (Differ $l) 0; check 'WH create' (Try-It { [IO.File]::WriteAllText("${l}:\new.txt", 'x') }) 19; check 'WH direct write' ([R]::Write("\\.\${l}:")) refused; Lock $l; Offline
 
-# pulled out while files are written
-Note '=== UW'; On UW; Unlock (Item X) 'premier-mot1' 30; check 'UW unlocked' (Fs X) EXT4; if ((Fs X) -eq 'none') { Why }; $null = mkdir X:\acked, X:\storm2; [K]::Write([string[]]@('X:\acked'), 4); $t = [K]::StormLater('X:\storm2', 3, 15, 1000000); Start-Sleep 9; Note 'PULL UW'; Start-Sleep 25; Note "writers: $([K]::Stop())"; Note "ACKS UW.final UW $([K]::Counts(0))"; Note "changes: $($t.Result)"; check 'UW nothing to read' (Fs X) none; check 'UW no device left' (Letters) ''
+# pulled out while files are written, with LUKS and without (only these two if the mode is pull)
+Pull UW; Pull UP
 # with the service of the letters, then without the programs
 Note '=== service'; Run net.exe 'start Ext2Srv'; On W1; Unlock (Item X) 'premier-mot1' 30; check 'service: unlocked' (Fs X) EXT4; check 'service: files of Linux' (Differ X) 0; Lock X; check 'service: locked' (Fs X) none; Off
 Remove-Programs; check 'entries removed' (Test-Path $menuKeys) False
