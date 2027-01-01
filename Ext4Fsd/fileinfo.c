@@ -788,6 +788,13 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* the volume could have been dismounted while waiting for the lock */
+        if (FileInformationClass != FilePositionInformation &&
+            FlagOn(Vcb->Flags, VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
         switch (FileInformationClass) {
 
         case FileBasicInformation:
@@ -826,7 +833,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 NotifyFilter |= FILE_NOTIFY_CHANGE_ATTRIBUTES;
 
                 if (IsFlagOn(FBI->FileAttributes, FILE_ATTRIBUTE_READONLY)) {
-                    Ext2SetOwnerReadOnly(Inode->i_mode);
+                    /* files can be created in a read-only directory, which Linux
+                       would refuse to the owner */
+                    if (!bIsDirectory) {
+                        Ext2SetOwnerReadOnly(Inode->i_mode);
+                    }
                 } else {
                     Ext2SetOwnerWritable(Inode->i_mode);
                 }
@@ -1494,6 +1505,7 @@ Ext2SetDispositionInfo(
     PIO_STACK_LOCATION IrpSp;
     NTSTATUS status = STATUS_SUCCESS;
     PEXT2_MCB  Mcb = Fcb->Mcb;
+    PEXT2_MCB  NameMcb = Ccb->SymLink ? Ccb->SymLink : Mcb;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -1503,6 +1515,10 @@ Ext2SetDispositionInfo(
 
         DEBUG(DL_INF, ( "Ext2SetDispositionInformation: Removing %wZ.\n",
                         &Mcb->FullName));
+
+        if (IsMcbReadonly(Ext2InodeMcb(NameMcb))) {
+            return STATUS_CANNOT_DELETE;
+        }
 
         if (Ccb->SymLink) {
             /* the link was followed, but only the link is to be deleted:
@@ -1569,6 +1585,8 @@ Ext2SetRenameInfo(
 
     BOOLEAN                 ReplaceIfExists;
     BOOLEAN                 bMove = FALSE;
+    BOOLEAN                 bAdded = FALSE;
+    BOOLEAN                 bSameName;
     BOOLEAN                 bTargetRemoved = FALSE;
 
     BOOLEAN                 bFcbLockAcquired = FALSE;
@@ -1750,6 +1768,12 @@ Ext2SetRenameInfo(
                  0
              );
 
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
+
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
         if (!ReplaceIfExists) {
@@ -1774,7 +1798,8 @@ Ext2SetRenameInfo(
             }
 
             /* also for the kernel: a filter can send the request of a program again */
-            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE) ||
+                IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
@@ -1808,23 +1833,46 @@ Ext2SetRenameInfo(
         }
     }
 
-    /* remove directory entry of old name */
+    /* Add the new name before the old one is removed: if something is refused or
+       if memory is missing, the file must keep a name. Names that differ only in
+       capital and small letters are the same name for a directory: both can't be
+       there at once, and the wrong one of them could be removed. */
     LinkCount = Mcb->Inode.i_nlink;
+    bSameName = (ExistingMcb == Mcb) ||
+                (!bMove && RtlEqualUnicodeString(&FileName, &Mcb->ShortName, TRUE));
+    if (!bSameName) {
+        Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
+        bAdded = NT_SUCCESS(Status);
+
+        /* on a full volume, the new name can still fit in the place of the old one */
+        if (!bAdded && (bMove || Status != STATUS_DISK_FULL)) {
+            DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
+                           &FileName, Status));
+            goto errorout;
+        }
+    }
+
+    /* remove directory entry of old name */
     Status = Ext2RemoveEntry(IrpContext, Vcb, ParentDcb, Mcb);
     if (!NT_SUCCESS(Status)) {
         DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to remove entry %wZ with status %xh.\n",
                        &Mcb->FullName, Status));
         DbgBreak();
+        if (bAdded) {
+            struct dentry *OldEntry = Mcb->de;
+            Mcb->de = NewEntry;
+            Ext2RemoveEntry(IrpContext, Vcb, TargetDcb, Mcb);
+            Mcb->de = OldEntry;
+        }
         goto errorout;
     }
 
-    /* add new entry for new target name */
-    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
-    if (!NT_SUCCESS(Status)) {
-        DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
-                       &FileName, Status));
-        Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Ext2InodeMcb(Mcb)->Inode, &Mcb->ShortName, &NewEntry);
-        goto errorout;
+    if (!bAdded) {
+        Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
+        if (!NT_SUCCESS(Status)) {
+            Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Ext2InodeMcb(Mcb)->Inode, &Mcb->ShortName, &NewEntry);
+            goto errorout;
+        }
     }
 
     /* correct the inode number in ..  entry, but not in the target of a link */
@@ -2083,7 +2131,7 @@ Ext2SetLinkInfo(
                                 &(Mcb->ShortName),
                                 FALSE,
                                 NULL )) {
-            Status = STATUS_SUCCESS;
+            Status = ReplaceIfExists ? STATUS_SUCCESS : STATUS_OBJECT_NAME_COLLISION;
             goto errorout;
         }
     }
@@ -2132,6 +2180,12 @@ Ext2SetLinkInfo(
 
     Status = Ext2LookupFile(IrpContext, Vcb, &FileName,
                             TargetMcb, &ExistingMcb, 0);
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
+
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
         if (!ReplaceIfExists) {
@@ -2149,7 +2203,8 @@ Ext2SetLinkInfo(
             }
 
             /* also for the kernel: a filter can send the request of a program again */
-            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE) ||
+                IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }

@@ -148,6 +148,83 @@ Ext2IsSameMedia (IN PEXT2_VCB Vcb)
     return TRUE;
 }
 
+/* Mark the volume to be verified, or remove the mark. The device can already
+   belong to another Vcb, when its media was changed. */
+VOID
+Ext2MarkVerify (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bVerify
+)
+{
+    PDEVICE_OBJECT  RealDevice = Vcb->Vpb->RealDevice;
+    KIRQL           Irql;
+
+    IoAcquireVpbSpinLock(&Irql);
+    if (Vcb->Vpb == RealDevice->Vpb) {
+        if (bVerify) {
+            SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        } else {
+            ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        }
+    }
+    IoReleaseVpbSpinLock(Irql);
+}
+
+/* Was the media changed without any refused request? It's possible for example
+   if another volume of the same disk was verified since. An error doesn't mean
+   a change, and the next request will get it too. With bRecently, the device
+   isn't asked more than every 200 ms. */
+BOOLEAN
+Ext2IsNewMedia (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bRecently
+)
+{
+    ULONGLONG   Now = KeQueryInterruptTime();
+    ULONG       ChangeCount = 0;
+
+    if (!IsFlagOn(Vcb->Flags, VCB_REMOVABLE_MEDIA) ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) || !IsMounted(Vcb) ||
+        (bRecently && Now - Vcb->MediaChecked < 200 * 10 * 1000)) {
+        return FALSE;
+    }
+
+    if (NT_SUCCESS(Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount)) &&
+        ChangeCount != Vcb->ChangeCount) {
+        Ext2MarkVerify(Vcb, TRUE);
+        return TRUE;
+    }
+
+    Vcb->MediaChecked = Now;
+
+    return FALSE;
+}
+
+/* The same as Ext2IsSameMedia for a write or a flush that will be done again. The disk driver would
+   not refuse it if the media is changed just now and the request had the flag
+   SL_OVERRIDE_VERIFY_VOLUME, and it would go to the new media. So the volume is
+   marked as verified instead: a change that this function doesn't see marks it
+   again, and the request is refused. */
+BOOLEAN
+Ext2VerifySameMedia (IN PEXT2_VCB Vcb)
+{
+    /* After a failed commit, the volume has to be mounted again. The mark must
+       stay until then. */
+    if (IsFlagOn(Vcb->Flags, VCB_READ_ONLY) || !Ext2IsSameMedia(Vcb)) {
+        return FALSE;
+    }
+
+    Ext2MarkVerify(Vcb, FALSE);
+
+    /* was it changed before the mark was cleared? */
+    if (!Ext2IsSameMedia(Vcb)) {
+        Ext2MarkVerify(Vcb, TRUE);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 PMDL
 Ext2CreateMdl (
     IN PVOID Buffer,
@@ -321,6 +398,9 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
         } else {
 
             pContext->MasterIrp->IoStatus.Information = 0;
+            pContext->MasterIrp->IoStatus.Status = Ext2PagingWriteStatus(
+                pContext->MasterIrp, IsFlagOn(pContext->Flags, EXT2_RW_CONTEXT_WRITE),
+                pContext->MasterIrp->IoStatus.Status);
         }
 
         if (pContext->Vcb) {
@@ -357,6 +437,7 @@ Ext2SubmitBlocks(
     NTSTATUS            Status = STATUS_SUCCESS;
     BOOLEAN             bMasterCompleted = FALSE;
     BOOLEAN             bBugCheck = FALSE;
+    ULONGLONG           Start = 0;
 
     ASSERT(MasterIrp);
 
@@ -431,21 +512,26 @@ Ext2SubmitBlocks(
 
             for (Extent = Chain; Extent != NULL; Extent = Extent->Next) {
 
-                Irp = IoMakeAssociatedIrp(
-                          MasterIrp,
-                          (CCHAR)(Vcb->TargetDeviceObject->StackSize + 1) );
+                do {
+                    Irp = IoMakeAssociatedIrp(
+                              MasterIrp,
+                              (CCHAR)(Vcb->TargetDeviceObject->StackSize + 1) );
+                } while (!Irp && Ext2WaitForMemory(&Start));
 
                 if (!Irp) {
                     Status = STATUS_INSUFFICIENT_RESOURCES;
                     __leave;
                 }
+                Extent->Irp = Irp;
 
-                Mdl = IoAllocateMdl( (PCHAR)MasterIrp->UserBuffer +
-                                     Extent->Offset,
-                                     Extent->Length,
-                                     FALSE,
-                                     FALSE,
-                                     Irp );
+                do {
+                    Mdl = IoAllocateMdl( (PCHAR)MasterIrp->UserBuffer +
+                                         Extent->Offset,
+                                         Extent->Length,
+                                         FALSE,
+                                         FALSE,
+                                         Irp );
+                } while (!Mdl && Ext2WaitForMemory(&Start));
 
                 if (!Mdl)  {
                     Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -490,7 +576,6 @@ Ext2SubmitBlocks(
                     SetFlag(IrpSp->Flags, SL_OVERRIDE_VERIFY_VOLUME);
                 }
 
-                Extent->Irp = Irp;
                 pContext->Blocks += 1;
             }
 
@@ -558,6 +643,15 @@ Ext2SubmitBlocks(
                 Ext2BugCheck(EXT2_BUGCHK_BLOCK, 0, 0, 0);
             }
 
+        } else if (!bBugCheck) {
+
+            /* Nothing was sent to the disk. Status is the error: the one of
+               MasterIrp is still a success. */
+            if (pContext) {
+                Ext2FreePool(pContext, EXT2_RWC_MAGIC);
+                DEC_MEM_COUNT(PS_RW_CONTEXT, pContext, sizeof(EXT2_RW_CONTEXT));
+            }
+
         } else {
 
             if (Ext2CanIWait()) {
@@ -590,18 +684,32 @@ Ext2ReadWriteBlocks(
 {
     NTSTATUS    Status;
 
+    if (IrpContext->MajorFunction != IRP_MJ_READ && Ext2CanIWait() &&
+        Ext2IsNewMedia(Vcb, TRUE)) {
+        return STATUS_VERIFY_REQUIRED;
+    }
+
     Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
 
     /* The irp was not completed if we could wait. As NTFS, don't fail because the
        device was only reset. */
     if (Status == STATUS_VERIFY_REQUIRED && Ext2CanIWait() &&
-        !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ) &&
-        Ext2IsSameMedia(Vcb)) {
+        !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ)) {
 
-        IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
-        SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
-        Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
-        ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+        if (IrpContext->MajorFunction != IRP_MJ_READ) {
+
+            if (Ext2VerifySameMedia(Vcb)) {
+                IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
+                Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+            }
+
+        } else if (Ext2IsSameMedia(Vcb)) {
+
+            IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
+            SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+            Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+            ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+        }
     }
 
     return Status;
@@ -734,11 +842,6 @@ again:
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* the volume isn't verified yet, but it's known to be the same */
-    if (Again) {
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-    }
-
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
@@ -746,7 +849,7 @@ again:
     }
 
     /* A commit must not fail because the device was only reset */
-    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2VerifySameMedia(Vcb)) {
         Again = TRUE;
         goto again;
     }
@@ -779,17 +882,13 @@ again:
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (Again) {
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-    }
-
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
     }
 
-    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2VerifySameMedia(Vcb)) {
         Again = TRUE;
         goto again;
     }
@@ -803,7 +902,7 @@ again:
 
     /* The next flush could succeed although the device lost what was in its
        cache */
-    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
+    if (!NT_SUCCESS(Status) && !IsMemoryMissing(Status)) {
         InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
     }
 

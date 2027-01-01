@@ -38,8 +38,8 @@ Ext2ReportLostWrite (
     UNICODE_STRING              Name;
     ULONG                       Length;
 
-    /* the locked range is still in the cache and will be written later */
-    if (Status == STATUS_FILE_LOCK_CONFLICT) {
+    /* the data is still in the cache and will be written later */
+    if (Status == STATUS_FILE_LOCK_CONFLICT || IsMemoryMissing(Status)) {
         return;
     }
 
@@ -177,6 +177,11 @@ Ext2FlushFile (
 
         CcFlushCache(&(Fcb->SectionObject), NULL, 0, &IoStatus);
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
+
+        /* see Ext2PagingWriteStatus: no program has locked the file */
+        if (IoStatus.Status == STATUS_FILE_LOCK_CONFLICT) {
+            IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
 
     } __finally {
 
@@ -411,6 +416,23 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* The cache can have been dropped while this waited for a lock: nothing
+           was left to be written, but that isn't a success. After a dismount the
+           volume itself can still be flushed, and its lock owner writes to the
+           disk directly. */
+        if (NT_SUCCESS(Status)) {
+            if (FcbOrVcb->Identifier.Type == EXT2FCB) {
+                if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DISMOUNT_PENDING |
+                                       VCB_DEVICE_REMOVED)) {
+                    Status = STATUS_VOLUME_DISMOUNTED;
+                }
+            } else if (IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) &&
+                       !(IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                         Vcb->LockFile == FileObject)) {
+                Status = STATUS_VOLUME_DISMOUNTED;
+            }
+        }
+
         DEBUG(DL_INF, ("Ext2Flush-post: total mcb records=%u\n",
                        FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
@@ -429,6 +451,13 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             /* don't let the disk driver complete the irp with success if
                the cached data could not be written */
             if (NT_SUCCESS(Status) &&
+                Vcb && Irp && IrpSp && Vcb->Journal.ChangeLost &&
+                !(IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                  Vcb->LockFile == FileObject)) {
+
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+
+            } else if (NT_SUCCESS(Status) &&
                 Vcb && Irp && IrpSp && !IsVcbReadOnly(Vcb)) {
 
                 /* Flush the physical media. The irp isn't sent to the disk

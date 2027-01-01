@@ -782,6 +782,9 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 if (!FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
                     Ext2JournalSync(Vcb, FALSE);
                     Status = Ext2PurgeVolume( Vcb, TRUE);
+                    if (!NT_SUCCESS(Status)) {
+                        __leave;
+                    }
                 }
 
                 SetFlag(Ccb->Flags, CCB_VOLUME_DASD_PURGE);
@@ -1052,7 +1055,7 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                         if (NT_SUCCESS(Status)) {
                             Status = Ext2QueueRequest(IrpContext);
                         } else {
-                            Ext2CompleteIrpContext(IrpContext, Status);
+                            Status = Ext2CompleteIrpContext(IrpContext, Status);
                         }
                     }
 
@@ -1070,7 +1073,7 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                         }
                     }
 
-                    Ext2CompleteIrpContext(IrpContext, Status);
+                    Status = Ext2CompleteIrpContext(IrpContext, Status);
                 }
 
             } else {
@@ -1475,6 +1478,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             }
             PagingIoResourceAcquired = TRUE;
 
+            /* the disk could have been given back while waiting for the lock */
+            if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DEVICE_REMOVED)) {
+                Status = STATUS_TOO_LATE;
+                __leave;
+            }
+
             /* A page of a mapped file is written, but not those before it. They
                become valid too, so they must not have old data of the disk.
                Extents have a mark for the blocks that were never written, but
@@ -1496,6 +1505,11 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     ExAcquireResourceSharedLite(&Fcb->PagingIoResource, TRUE);
                 }
                 PagingIoResourceAcquired = TRUE;
+
+                if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DEVICE_REMOVED)) {
+                    Status = STATUS_TOO_LATE;
+                    __leave;
+                }
 
                 /* ValidDataLength has to be updated before the next one */
                 SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
@@ -1565,6 +1579,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
             MainResourceAcquired = TRUE;
+
+            /* the cache of this file could have been purged for the last time */
+            if (FlagOn(Vcb->Flags, VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+                Status = STATUS_TOO_LATE;
+                __leave;
+            }
 
             //
             //  Do flushing for such cases
@@ -1783,6 +1803,20 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 }
             }
 
+            if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
+
+                /* let this irp wait, since it has to be synchronous */
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+
+                rc = Ext2ZeroData(IrpContext, Vcb, FileObject,
+                                  &Fcb->Header.ValidDataLength, &ByteOffset);
+                if (!rc) {
+                    Status = STATUS_PENDING;
+                    DbgBreak();
+                    __leave;
+                }
+            }
+
             if (FlagOn(IrpContext->MinorFunction, IRP_MN_MDL)) {
 
                 CcPrepareMdlWrite(
@@ -1803,36 +1837,25 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     __leave;
                 }
 
-                if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
-
-                    /* let this irp wait, since it has to be synchronous */
-                    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
-
-                    rc = Ext2ZeroData(IrpContext, Vcb, FileObject,
-                                      &Fcb->Header.ValidDataLength, &ByteOffset);
-                    if (!rc) {
-                        Status = STATUS_PENDING;
-                        DbgBreak();
-                        __leave;
-                    }
-                }
-
                 CcCopyWrite(FileObject, &ByteOffset, Length, TRUE, Buffer);
 
-                if (ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ) {
+                Status = STATUS_SUCCESS;
+            }
 
-                    if (Fcb->Header.FileSize.QuadPart < ByteOffset.QuadPart + Length) {
-                        Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
-                    } else {
-                        if (Fcb->Header.ValidDataLength.QuadPart < ByteOffset.QuadPart + Length)
-                            Fcb->Header.ValidDataLength.QuadPart = ByteOffset.QuadPart + Length;
-                    }
+            /* also for an MDL, that is filled later: otherwise its data would be
+               read as zeros, and never become a part of the file */
+            if (NT_SUCCESS(Status) &&
+                ByteOffset.QuadPart + Length > Fcb->Header.ValidDataLength.QuadPart ) {
 
-                    CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
-                    FileSizesChanged = TRUE;
+                if (Fcb->Header.FileSize.QuadPart < ByteOffset.QuadPart + Length) {
+                    Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
+                } else {
+                    if (Fcb->Header.ValidDataLength.QuadPart < ByteOffset.QuadPart + Length)
+                        Fcb->Header.ValidDataLength.QuadPart = ByteOffset.QuadPart + Length;
                 }
 
-                Status = STATUS_SUCCESS;
+                CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
+                FileSizesChanged = TRUE;
             }
 
             if (NT_SUCCESS(Status)) {
@@ -2036,7 +2059,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         ClearLongFlag(Fcb->Flags, FCB_LOST_WRITE);
                     }
 
-                    Ext2CompleteIrpContext(IrpContext, Status);
+                    Status = Ext2CompleteIrpContext(IrpContext, Status);
                 }
             } else {
                 Ext2FreeIrpContext(IrpContext);
@@ -2060,6 +2083,7 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
     PFILE_OBJECT    FileObject;
     PIRP            Irp;
     PIO_STACK_LOCATION IrpSp;
+    PEXT2_FCBVCB    FcbOrVcb;
 
     __try {
 
@@ -2076,10 +2100,20 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
         Irp->MdlAddress = NULL;
         Status = STATUS_SUCCESS;
 
+        /* The file wasn't locked while its pages were filled. If the volume was
+           dismounted meanwhile, they can have missed the last flush. */
+        FcbOrVcb = (PEXT2_FCBVCB) FileObject->FsContext;
+        if (FcbOrVcb->Identifier.Type == EXT2FCB &&
+            FlagOn(((PEXT2_FCB)FcbOrVcb)->Vcb->Flags,
+                   VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+            Irp->IoStatus.Information = 0;
+            Status = STATUS_TOO_LATE;
+        }
+
     } __finally {
 
         if (!IrpContext->ExceptionInProgress) {
-            Ext2CompleteIrpContext(IrpContext, Status);
+            Status = Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
 
@@ -2158,6 +2192,13 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
 
             if (FcbOrVcb->Identifier.Type == EXT2VCB) {
 
+                /* old metadata, for a disk that can be used by others */
+                if (IsFlagOn(Vcb->Flags, VCB_WRITES_STOPPED) &&
+                    IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+                    Status = STATUS_TOO_LATE;
+                    __leave;
+                }
+
                 Status = Ext2WriteVolume(IrpContext);
                 if (!NT_SUCCESS(Status)) {
                     DbgBreak();
@@ -2186,7 +2227,7 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
 
         /* after an exception, Ext2ExceptionHandler still needs the request */
         if (bCompleteRequest && !IrpContext->ExceptionInProgress) {
-            Ext2CompleteIrpContext(IrpContext, Status);
+            Status = Ext2CompleteIrpContext(IrpContext, Status);
         }
     }
 

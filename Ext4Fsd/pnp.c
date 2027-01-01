@@ -153,6 +153,7 @@ Ext2PnpQueryRemove (
 )
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS JournalStatus;
     KEVENT   Event;
     BOOLEAN  bDeleted = FALSE;
     BOOLEAN  VcbAcquired = FALSE;
@@ -178,14 +179,21 @@ Ext2PnpQueryRemove (
         }
 
         DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2PurgeVolume ...\n"));
-        Ext2JournalSync(Vcb, FALSE);
-        Ext2PurgeVolume(Vcb, TRUE);
-        Ext2JournalSync(Vcb, TRUE);
+        JournalStatus = Ext2JournalPurge(Vcb);
 
         if (!NT_SUCCESS(Status)) {
             __leave;
         }
         Ext2TrimLocked(Vcb);
+
+        /* the last changes would be lost */
+        if (IsMemoryMissing(JournalStatus)) {
+            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+            Ext2UnlockVcb(Vcb, IrpContext->FileObject);
+            ExReleaseResourceLite(&Vcb->MainResource);
+            Status = JournalStatus;
+            __leave;
+        }
 
         IoCopyCurrentIrpStackLocationToNext(IrpContext->Irp);
 
@@ -222,6 +230,7 @@ Ext2PnpQueryRemove (
         if (NT_SUCCESS(Status)) {
             ASSERT(!VcbAcquired);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2CheckDismount ...\n"));
+            Ext2StopWrites(Vcb);
             bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2FlushVolume bDelted=%xh ...\n", bDeleted));
         }

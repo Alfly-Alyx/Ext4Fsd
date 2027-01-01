@@ -31,6 +31,7 @@ git -C "$SRC" -c core.autocrlf=false archive --prefix=e2fsprogs/ \
     -o "$TMP/e2fsprogs.tar" $COMMIT
 tar -x -C "$DIR" -f "$TMP/e2fsprogs.tar"
 cp -R "$TOP/build.sh" "$TOP/source.sh" "$TOP/volume_io.c" "$TOP/resize.c" \
+    "$TOP/remap.c" \
     "$TOP/compat" \
     "$TOP/licenses.txt" "$DIR"
 

@@ -188,6 +188,8 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                 goto errorout;
             }
 
+            Status = Ext2PagingWriteStatus(
+                         Irp, IrpContext->MajorFunction == IRP_MJ_WRITE, Status);
             Irp->IoStatus.Status = Status;
 
             if (IoIsErrorUserInduced(Status)) {

@@ -162,7 +162,12 @@ static int check_filesystem(volume *vol)
 
     /* also set for a volume that is locked, Windows shows it as RAW then */
     rc = transfer(vol, 0, vol->bounce, vol->sector, 0);
-    if (rc == ERROR_SUCCESS && memcmp(vol->bounce + 3, "-FVE-FS-", 8) == 0) {
+    if (rc != ERROR_SUCCESS) {
+        fprintf(stderr, "Can't read the start of %s (error %lu), "
+                "it will not be changed.\n", vol->name, rc);
+        return 0;
+    }
+    if (memcmp(vol->bounce + 3, "-FVE-FS-", 8) == 0) {
         fprintf(stderr, "%s is encrypted with BitLocker, "
                 "it will not be changed.\n", vol->name);
         return 0;
@@ -771,21 +776,6 @@ static errcode_t volume_write_blk(io_channel channel, unsigned long block,
     return volume_write_blk64(channel, block, count, buffer);
 }
 
-static errcode_t volume_write_byte(io_channel channel, unsigned long offset,
-                                   int size, const void *buffer)
-{
-    channel_data *data;
-    uint64_t done;
-
-    GET_DATA(channel, data);
-
-    if (!data->vol->writable) {
-        return EXT2_ET_RO_FILSYS;
-    }
-    return volume_error(write_volume(data, (uint64_t)offset + data->offset,
-                                     buffer, (uint64_t)size, &done));
-}
-
 static errcode_t volume_set_option(io_channel channel, const char *option,
                                    const char *arg)
 {
@@ -829,7 +819,8 @@ static struct struct_io_manager volume_io_manager = {
     .read_blk       = volume_read_blk,
     .write_blk      = volume_write_blk,
     .flush          = volume_flush,
-    .write_byte     = volume_write_byte,
+    /* without write_byte: the superblock would be written in several parts, and
+       its checksum would be wrong if the power fails between them */
     .set_option     = volume_set_option,
     .get_stats      = volume_get_stats,
     .read_blk64     = volume_read_blk64,

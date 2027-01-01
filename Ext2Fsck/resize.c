@@ -50,9 +50,15 @@ static int is_bitlocker(const char *name)
     }
     ok = DeviceIoControl(handle, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0,
                          &extents, sizeof(extents), &bytes, NULL);
+    bytes = ok ? ERROR_SUCCESS : GetLastError();
     CloseHandle(handle);
     if (!ok) {
-        return 0;       /* a volume of another program, or in several parts */
+        /* 0: a volume of another program, or in several parts */
+        return bytes != ERROR_MORE_DATA && bytes != ERROR_INVALID_FUNCTION &&
+               bytes != ERROR_NOT_SUPPORTED && bytes != ERROR_INVALID_PARAMETER;
+    }
+    if (extents.NumberOfDiskExtents != 1) {
+        return 0;
     }
 
     sprintf(path, "\\\\.\\PhysicalDrive%lu", extents.Extents[0].DiskNumber);

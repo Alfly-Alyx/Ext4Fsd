@@ -44,7 +44,7 @@ Ext2AllocateIrpContext (IN PDEVICE_OBJECT   DeviceObject,
     irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     IrpContext = (PEXT2_IRP_CONTEXT) (
-                     ExAllocateFromNPagedLookasideList(
+                     Ext2AllocateFromList(
                          &(Ext2Global->Ext2IrpContextLookasideList)));
 
     if (IrpContext == NULL) {
@@ -139,7 +139,7 @@ Ext2AllocateFcb (
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->FcbLock));
 
-    Fcb = (PEXT2_FCB) ExAllocateFromNPagedLookasideList(
+    Fcb = (PEXT2_FCB) Ext2AllocateFromList(
               &(Ext2Global->Ext2FcbLookasideList));
 
     if (!Fcb) {
@@ -335,7 +335,7 @@ Ext2AllocateCcb (ULONG Flags, PEXT2_MCB SymLink)
 {
     PEXT2_CCB Ccb;
 
-    Ccb = (PEXT2_CCB) (ExAllocateFromNPagedLookasideList(
+    Ccb = (PEXT2_CCB) (Ext2AllocateFromList(
                            &(Ext2Global->Ext2CcbLookasideList)));
     if (!Ccb) {
         return NULL;
@@ -404,7 +404,7 @@ Ext2AllocateInode (PEXT2_VCB  Vcb)
 {
     PVOID inode = NULL;
 
-    inode = ExAllocateFromNPagedLookasideList(
+    inode = Ext2AllocateFromList(
                 &(Vcb->InodeLookasideList));
     if (!inode) {
         return NULL;
@@ -433,7 +433,7 @@ struct dentry * Ext2AllocateEntry()
 {
     struct dentry *de;
 
-    de = (struct dentry *)ExAllocateFromNPagedLookasideList(
+    de = (struct dentry *)Ext2AllocateFromList(
              &(Ext2Global->Ext2DentryLookasideList));
     if (!de) {
         return NULL;
@@ -504,7 +504,7 @@ Ext2AllocateExtent ()
 {
     PEXT2_EXTENT Extent;
 
-    Extent = (PEXT2_EXTENT)ExAllocateFromNPagedLookasideList(
+    Extent = (PEXT2_EXTENT)Ext2AllocateFromList(
                  &(Ext2Global->Ext2ExtLookasideList));
     if (!Extent) {
         return NULL;
@@ -655,6 +655,33 @@ Ext2ClearAllExtents(PLARGE_MCB  Zone)
     }
 }
 
+/* A change of the metadata is lost. Stop the journal: after the next mount, the
+   volume is as it was after the last commit, which is complete. */
+VOID
+Ext2ChangeLost (IN PEXT2_VCB Vcb)
+{
+    if (IsVcbReadOnly(Vcb)) {
+        return;
+    }
+
+    if (!InterlockedExchange(&Vcb->Journal.ChangeLost, TRUE)) {
+        DbgPrint("Ext2Fsd: a change of the metadata is lost.\n");
+    }
+    InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
+}
+
+/* After another exception, the request is done again when the volume was verified,
+   or the disk has already refused something */
+LONG
+Ext2ChangeFilter (IN PEXT2_VCB Vcb, IN NTSTATUS Status)
+{
+    if (IsMemoryMissing(Status)) {
+        Ext2ChangeLost(Vcb);
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 BOOLEAN
 Ext2AddVcbExtent (
     IN PEXT2_VCB Vcb,
@@ -706,6 +733,11 @@ Again:
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
+    } else {
+        /* These blocks would be missing in the next transaction, and the file
+           system would be damaged. So nothing is committed any more until the
+           volume is mounted again. */
+        Ext2ChangeLost(Vcb);
     }
 
     return rc;
@@ -732,6 +764,8 @@ Ext2RemoveVcbExtent (
     Length = (Length >> Vcb->IoUnitBits);
 
 Again:
+
+    rc = TRUE;
 
     __try {
         FsRtlRemoveLargeMcbEntry(
@@ -1455,7 +1489,7 @@ Ext2AllocateMcb (
     }
 
     /* allocate Mcb from LookasideList */
-    Mcb = (PEXT2_MCB) (ExAllocateFromNPagedLookasideList(
+    Mcb = (PEXT2_MCB) (Ext2AllocateFromList(
                            &(Ext2Global->Ext2McbLookasideList)));
 
     if (Mcb == NULL) {
@@ -2475,6 +2509,7 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
     ULONGLONG               Offset;
     PUCHAR                  Buffer;
     PULONG                  Super;
+    BOOLEAN                 Exact = FALSE;
     NTSTATUS                Status = STATUS_SUCCESS;
 
     Buffer = Ext2AllocatePool(PagedPool, PAGE_SIZE, EXT2_SB_MAGIC);
@@ -2483,8 +2518,12 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
     }
     Super = (PULONG)Buffer;
 
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 0, 1024, Buffer, FALSE)) &&
-        (RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6) ||
+    /* what can't be read can't be ruled out */
+    Status = Ext2ReadDisk(Vcb, 0, 1024, Buffer, TRUE);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+    if ((RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6) ||
          Ext2IsRaidSuper(Super, 0) ||
          (RtlEqualMemory(Buffer, "LABELONE", 8) &&
           RtlEqualMemory(Buffer + 24, "LVM2 001", 8)) ||
@@ -2494,32 +2533,46 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
         goto errorout;
     }
 
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, 4096, 512, Buffer, FALSE)) &&
-        Ext2IsRaidSuper(Super, 4096)) {
+    Status = Ext2ReadDisk(Vcb, 4096, 512, Buffer, TRUE);
+    if (!NT_SUCCESS(Status)) {
+        goto errorout;
+    }
+    if (Ext2IsRaidSuper(Super, 4096)) {
         Status = STATUS_UNRECOGNIZED_VOLUME;
         goto errorout;
     }
 
     /* the size from the geometry is not exact, and it is that of the whole disk
        for a GPT partition */
-    if (NT_SUCCESS(Ext2DiskIoControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO,
-                                     NULL, 0, &Length, &Size))) {
-        PartSize = Length.Length.QuadPart;
+    Status = Ext2DiskIoControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO,
+                               NULL, 0, &Length, &Size);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES) {
+        goto errorout;
     }
+    if (NT_SUCCESS(Status)) {
+        PartSize = Length.Length.QuadPart;
+        Exact = TRUE;
+    }
+    Status = STATUS_SUCCESS;
     if (PartSize < 0x20000) {
         goto errorout;
     }
 
     /* version 1.0, 8 to 12 KB before the end */
     Offset = ((ULONGLONG)PartSize - 0x2000) & ~0xfffULL;
-    if (NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) &&
-        Ext2IsRaidSuper(Super, Offset)) {
+    Status = Ext2ReadDisk(Vcb, Offset, 512, Buffer, TRUE);
+    if (NT_SUCCESS(Status) && Ext2IsRaidSuper(Super, Offset)) {
         Level = Super[18];
+    } else if (!NT_SUCCESS(Status)) {
+        goto unreadable;
     } else {
         /* version 0.90, 64 to 128 KB before the end */
         Offset = ((ULONGLONG)PartSize & ~0xffffULL) - 0x10000;
-        if (!NT_SUCCESS(Ext2ReadDisk(Vcb, Offset, 512, Buffer, FALSE)) ||
-            Super[0] != RAID_MAGIC || Super[1] != 0) {
+        Status = Ext2ReadDisk(Vcb, Offset, 512, Buffer, TRUE);
+        if (!NT_SUCCESS(Status)) {
+            goto unreadable;
+        }
+        if (Super[0] != RAID_MAGIC || Super[1] != 0) {
             goto errorout;
         }
         Level = Super[7];
@@ -2529,6 +2582,18 @@ Ext2CheckMember(IN PEXT2_VCB Vcb, IN PDEVICE_OBJECT TargetDevice,
         SetLongFlag(Vcb->Flags, VCB_RAID_MIRROR);
     } else {
         Status = STATUS_UNRECOGNIZED_VOLUME;
+    }
+    goto errorout;
+
+unreadable:
+
+    /* the end can be damaged, and the files still be there: read-only, since it
+       could be a mirror. Without the exact size, it is maybe after the end */
+    if (Status != STATUS_INSUFFICIENT_RESOURCES) {
+        if (Exact) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+        }
+        Status = STATUS_SUCCESS;
     }
 
 errorout:
@@ -2695,7 +2760,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
 
         /* verify device is writable ? */
-        if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice)) {
+        if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice, TRUE)) {
             SetFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
         }
 

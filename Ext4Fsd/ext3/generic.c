@@ -604,12 +604,28 @@ static BOOLEAN
 Ext2CacheSuper(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
-    PVOID               Bcb = NULL, Buffer;
+    PVOID               Bcb = NULL, Buffer = NULL;
+    NTSTATUS            Status;
+    BOOLEAN             rc = FALSE;
+    ULONG               Tries;
 
+    /* This can be called in the middle of an operation, so an exception must not
+       leave it. If memory is missing, try again for ten seconds. */
     Offset.QuadPart = SUPER_BLOCK_OFFSET;
-    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
-                   &Bcb, &Buffer)) {
-        return FALSE;
+    for (Tries = 0; !rc; Tries++) {
+        __try {
+            rc = CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                           &Bcb, &Buffer);
+            Status = STATUS_CANT_WAIT;
+        } __except (Status = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
+        }
+        if (!rc) {
+            if (Tries >= 200 || !IsMemoryMissing(Status)) {
+                return FALSE;
+            }
+            Ext2Sleep(50);
+        }
     }
 
     ext4_superblock_csum_set(&Vcb->sb);
@@ -1021,8 +1037,8 @@ errorout:
     return rc;
 }
 
-BOOLEAN
-Ext2SaveInode ( IN PEXT2_IRP_CONTEXT IrpContext,
+static BOOLEAN
+Ext2SaveInodeOnce ( IN PEXT2_IRP_CONTEXT IrpContext,
                 IN PEXT2_VCB Vcb,
                 IN struct inode *Inode)
 {
@@ -1065,6 +1081,27 @@ Ext2SaveInode ( IN PEXT2_IRP_CONTEXT IrpContext,
     Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
 errorout:
+    return rc;
+}
+
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveInode (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN struct inode *Inode
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveInodeOnce(IrpContext, Vcb, Inode);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+
     return rc;
 }
 
@@ -1185,8 +1222,8 @@ Ext2LoadBlock (IN PEXT2_VCB Vcb,
     return rc; 
 }
 
-BOOLEAN
-Ext2SaveBlock ( IN PEXT2_IRP_CONTEXT    IrpContext,
+static BOOLEAN
+Ext2SaveBlockOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN ULONG                Index,
                 IN PVOID                Buf )
@@ -1223,6 +1260,27 @@ Ext2SaveBlock ( IN PEXT2_IRP_CONTEXT    IrpContext,
     return rc;
 }
 
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveBlock (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN ULONG Index, IN PVOID Buf
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveBlockOnce(IrpContext, Vcb, Index, Buf);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+
+    return rc;
+}
+
 BOOLEAN
 Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
@@ -1231,7 +1289,7 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PVOID                buf )
 {
     struct buffer_head *bh = NULL;
-    BOOLEAN             rc;
+    BOOLEAN             rc = FALSE;
 
     __try {
 
@@ -1284,8 +1342,8 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
     return rc;
 }
 
-BOOLEAN
-Ext2ZeroBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
+static BOOLEAN
+Ext2ZeroBufferOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN LONGLONG             offset,
                 IN ULONG                size
@@ -1354,8 +1412,29 @@ Ext2ZeroBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
     return rc;
 }
 
+/* A change that is lost must not be committed in part */
 BOOLEAN
-Ext2SaveBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
+Ext2ZeroBuffer (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN LONGLONG offset, IN ULONG size
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2ZeroBufferOnce(IrpContext, Vcb, offset, size);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+
+    return rc;
+}
+
+static BOOLEAN
+Ext2SaveBufferOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN LONGLONG             offset,
                 IN ULONG                size,
@@ -1416,6 +1495,27 @@ Ext2SaveBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
         if (bh)
             fini_bh(&bh);
 
+    }
+
+    return rc;
+}
+
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveBuffer (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN LONGLONG offset, IN ULONG size, IN PVOID buf
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveBufferOnce(IrpContext, Vcb, offset, size, buf);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
     }
 
     return rc;
@@ -1848,12 +1948,24 @@ Ext2ReserveBlocks(
     RTL_BITMAP              Bitmap, Search;
     PULONG                  Buffer = NULL;
     ULONG                   Group, Index, Length;
+    ULONGLONG               Kept = 0;
     NTSTATUS                Status;
 
     Group = (Block - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP;
     Index = (Block - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    /* The old blocks are only free after the next commit. Meanwhile, data that
+       is still in the cache can need blocks for the extent trees. */
+    if (IsFlagOn(SUPER_BLOCK->s_feature_incompat,
+                 EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+        Kept = min(TOTAL_BLOCKS / 50, 4096);
+    }
+    if (ext3_free_blocks_count(SUPER_BLOCK) < Kept + Number) {
+        Status = STATUS_DISK_FULL;
+        goto errorout;
+    }
 
     Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, &Length);
     if (!NT_SUCCESS(Status)) {
@@ -1935,6 +2047,31 @@ errorout:
     ExReleaseResourceLite(&Vcb->MetaBlock);
 
     return Status;
+}
+
+/* CcPinRead raises an exception if the disk can't be read or if memory is missing */
+static BOOLEAN
+Ext2PinBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN PLARGE_INTEGER       Offset,
+    OUT PBCB               *Bcb,
+    OUT PVOID              *Buffer
+)
+{
+    BOOLEAN     rc, bMissing;
+    ULONGLONG   Start = 0;
+
+    do {
+        bMissing = FALSE;
+        __try {
+            rc = CcPinRead(Vcb->Volume, Offset, Vcb->BlockSize, PIN_WAIT, Bcb, Buffer);
+        } __except (bMissing = IsMemoryMissing(GetExceptionCode()),
+                    EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
+        }
+    } while (bMissing && Ext2WaitForMemory(&Start));
+
+    return rc;
 }
 
 NTSTATUS
@@ -2023,16 +2160,11 @@ Again:
         __try {
 
             /* read and initialize bitmap */
-            if (!CcPinRead( Vcb->Volume,
-                            &Offset,
-                            Vcb->BlockSize,
-                            PIN_WAIT,
-                            &BitmapBcb,
-                            &BitmapCache ) ) {
+            if (!Ext2PinBitmap(Vcb, &Offset, &BitmapBcb, &BitmapCache)) {
 
                 DEBUG(DL_ERR, ("Ext2FreeBlock: failed to PinLock bitmap block %xh.\n",
                                bitmap_blk));
-                Status = STATUS_CANT_WAIT;
+                Status = STATUS_INSUFFICIENT_RESOURCES;
                 DbgBreak();
                 __leave;
             }

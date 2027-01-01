@@ -663,6 +663,9 @@ typedef struct _EXT2_JOURNAL {
     LARGE_MCB                   Freed;
     ULONGLONG                   FreedBlocks;
 
+    // Some are missing in Freed, because there was no memory
+    BOOLEAN                     FreedUnknown;
+
     // Metadata that is committed but was only written to the log
     LARGE_MCB                   Pending;
     ULONG                       PendingBlocks;  /* used in the log */
@@ -689,6 +692,11 @@ typedef struct _EXT2_JOURNAL {
     // The disk refused a write or a flush: what it had accepted before could
     // be lost, so nothing can be committed until the volume is mounted again
     LONG                        WriteFailed;
+
+    // A change of the metadata could not be written to the cache, because memory
+    // was missing for a long time. Nothing more is committed, and programs that
+    // flush a file get an error.
+    LONG                        ChangeLost;
 
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
@@ -721,6 +729,14 @@ typedef struct _EXT2_JOURNAL {
     BOOLEAN                     SkipSuper;
     ULONG                       BufferBlocks;
 
+    // A request that is always available, so that a commit can write what is in
+    // the buffers above when there is no memory left
+    PIRP                        Irp;
+    PMDL                        Mdl;
+
+    // Until when a commit tries again if memory is missing
+    ULONGLONG                   Deadline;
+
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
 
 //
@@ -736,6 +752,9 @@ typedef struct _EXT2_TRIM {
     LARGE_MCB                   Pending;
     LIST_ENTRY                  Requests;
     ULONGLONG                   Blocks;         /* sum of the requests */
+
+    // Where the volume starts on the disk, 0 if unknown
+    LONGLONG                    Offset;
 
     // Ext2TrimWorker will handle what is added to Pending
     BOOLEAN                     Queued;
@@ -815,6 +834,9 @@ typedef struct _EXT2_VCB {
     ULONG                       ChangeCount;
     ULONGLONG                   VerifyTime;     /* last check of the media */
 
+    // When Ext2IsNewMedia asked the device
+    ULONGLONG                   MediaChecked;
+
     // Pointer to the VPB in the target device object
     PVPB                        Vpb;
     PVPB                        Vpb2;
@@ -883,6 +905,9 @@ typedef struct _EXT2_VCB {
     // Last request of Disk Management, see resize.c
     LARGE_INTEGER               ToolTime;
 
+    // Size that Disk Management wants to shrink it to, 0: none
+    LONGLONG                    ShrinkSize;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -948,6 +973,8 @@ typedef struct _EXT2_VCB {
 #define VCB_DEVICE_REMOVED      0x00008000
 #define VCB_RAID_MIRROR         0x00010000  /* one disk of a Linux RAID1 */
 #define VCB_METADATA_LOST       0x00020000  /* a lost write was reported */
+#define VCB_DISMOUNTING         0x00100000  /* nothing new may be written */
+#define VCB_WRITES_STOPPED      0x00200000  /* nor what is in the cache */
 #define VCB_MARKED_IN_USE       0x00040000  /* EXT4_VALID_FS was cleared */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
@@ -978,6 +1005,14 @@ typedef struct _EXT2_VCB {
 #define IsVcbHidingBlocks(Vcb) \
     (((Vcb)->Journal.FreedBlocks && IsVcbJournaling(Vcb)) || \
      !IsListEmpty(&(Vcb)->Trim.Requests))
+
+/* Nothing is wrong with the disk, it can be tried again. MmFlushSection does it for
+   the same errors. */
+#define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
+                                 (Status) == STATUS_NO_MEMORY || \
+                                 (Status) == STATUS_WORKING_SET_QUOTA || \
+                                 (Status) == STATUS_FILE_LOCK_CONFLICT)
+
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -1274,6 +1309,9 @@ typedef struct ext2_icb {
     // The exception code when an exception is in progress
     NTSTATUS            ExceptionCode;
 
+    // Why a part of a directory couldn't be read by ext3_find_entry
+    NTSTATUS            DirStatus;
+
 } EXT2_IRP_CONTEXT, *PEXT2_IRP_CONTEXT;
 
 
@@ -1389,6 +1427,7 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
 
 int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
+BOOLEAN Ext2IsInodeReadOnly(PEXT2_VCB Vcb, struct inode *in);
 
 //
 // bitlocker.c
@@ -1431,6 +1470,21 @@ Ext2CheckMedia (
 
 BOOLEAN
 Ext2IsSameMedia (IN PEXT2_VCB Vcb);
+
+VOID
+Ext2MarkVerify (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bVerify
+);
+
+BOOLEAN
+Ext2IsNewMedia (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bRecently
+);
+
+BOOLEAN
+Ext2VerifySameMedia (IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2ReadWriteBlocks(
@@ -2669,6 +2723,15 @@ Ext2CheckDismount (
     IN PEXT2_VCB         Vcb,
     IN BOOLEAN           bForce   );
 
+VOID
+Ext2RefuseWrites (IN PEXT2_VCB Vcb);
+
+VOID
+Ext2StopWrites (IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2JournalPurge (IN PEXT2_VCB Vcb);
+
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge);
@@ -2750,7 +2813,8 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext);
 BOOLEAN
 Ext2IsMediaWriteProtected (
     IN PEXT2_IRP_CONTEXT   IrpContext,
-    IN PDEVICE_OBJECT TargetDevice
+    IN PDEVICE_OBJECT TargetDevice,
+    IN BOOLEAN        Unknown
 );
 
 NTSTATUS
@@ -3007,6 +3071,12 @@ Ext2CheckExtent(
 
 VOID
 Ext2ClearAllExtents(PLARGE_MCB  Zone);
+
+VOID
+Ext2ChangeLost (IN PEXT2_VCB Vcb);
+
+LONG
+Ext2ChangeFilter (IN PEXT2_VCB Vcb, IN NTSTATUS Status);
 
 BOOLEAN
 Ext2AddVcbExtent (
@@ -3297,6 +3367,27 @@ Ext2SplitSurrogates(
 
 VOID
 Ext2Sleep(ULONG ms);
+
+/* A page of the cache that can't be written because memory is missing must stay
+   modified. With this status, the cache manager and the memory manager write it
+   later: fastfat uses it when a page must not be written now. */
+#define Ext2PagingWriteStatus(Irp, Write, Status) \
+    (((Write) && IsFlagOn((Irp)->Flags, IRP_PAGING_IO) && IsMemoryMissing(Status)) ? \
+     STATUS_FILE_LOCK_CONFLICT : (Status))
+
+BOOLEAN
+Ext2WaitForMemory(IN OUT PULONGLONG Start);
+
+BOOLEAN
+Ext2IsMemoryAvailable(VOID);
+
+PVOID
+Ext2AllocateFromList(IN PNPAGED_LOOKASIDE_LIST List);
+
+/* Is this allocation done again by Ext2AllocatePool when memory is missing? Not the
+   large ones, nor those for the requests to the disk that the caller does again. */
+#define Ext2IsPoolWaiting(Size, Tag) ((Size) <= 64 * 1024 && \
+                                      (Tag) != 'EK2E' && (Tag) != 'SJ2E')
 
 int Ext2LinuxError (NTSTATUS Status);
 NTSTATUS Ext2WinntError(int rc);
@@ -3620,8 +3711,8 @@ Ext2IsLuksDevice(PDEVICE_OBJECT DeviceObject);
 NTSTATUS
 Ext2LuksDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-PEXT2_LUKS_DEVICE
-Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice);
+NTSTATUS
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice, PEXT2_LUKS_DEVICE *Out);
 
 VOID
 Ext2LuksMounted(PEXT2_LUKS_DEVICE Luks);

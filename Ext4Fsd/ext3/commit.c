@@ -45,6 +45,11 @@
  * a checksum that Linux verifies before it replays the journal, so the volume
  * can't be mounted if the machine stops when half of it is written.
  *
+ * When memory is missing, nothing is wrong with the disk: the commit tries again
+ * for one second, and then leaves everything in memory for the next one. Once the
+ * commit block is written, or before a dismount, it tries for ten seconds. The
+ * requests to the disk don't need any memory (see Ext2JournalReserve).
+ *
  * Blocks freed since 3 was last done are not allocated again before the next
  * time: the metadata on the disk still refers to them.
  *
@@ -73,6 +78,10 @@ extern PEXT2_GLOBAL Ext2Global;
 
 /* commit when that much metadata was modified, even on a large journal */
 #define EXT2_JOURNAL_MAX_DIRTY      (16 * 1024 * 1024)
+
+/* for how long a commit tries again when memory is missing, in seconds */
+#define EXT2_JOURNAL_RETRY          1
+#define EXT2_JOURNAL_RETRY_LAST     10
 
 /* commit when fewer blocks can be allocated without reusing freed ones */
 #define EXT2_JOURNAL_MIN_FREE       2048
@@ -179,9 +188,90 @@ Ext2JournalCountBlocks(IN PEXT2_VCB Vcb)
     return (Count > 0x7FFFFFFF) ? 0x7FFFFFFF : (ULONG)Count;
 }
 
+/* Allow Seconds more, from now, when memory is missing */
+static VOID
+Ext2JournalSetDeadline(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        Seconds
+)
+{
+    ULONGLONG       Deadline = KeQueryInterruptTime() +
+                               (ULONGLONG)Seconds * 10 * 1000 * 1000;
+
+    Vcb->Journal.Deadline = max(Vcb->Journal.Deadline, Deadline);
+}
+
+/* Returns TRUE after some time if memory was missing and it can be tried again */
+static BOOLEAN
+Ext2JournalRetry(
+    IN PEXT2_VCB    Vcb,
+    IN NTSTATUS     Status
+)
+{
+    if (!IsMemoryMissing(Status) ||
+        KeQueryInterruptTime() >= Vcb->Journal.Deadline) {
+        return FALSE;
+    }
+
+    Ext2Sleep(50);
+
+    return TRUE;
+}
+
+/* The same for a read. Any other error is tried again twice: the volume must not
+   become read-only because a single read was refused. */
+static BOOLEAN
+Ext2JournalRetryRead(
+    IN PEXT2_VCB    Vcb,
+    IN NTSTATUS     Status,
+    IN OUT PULONG   Tries
+)
+{
+    if (NT_SUCCESS(Status)) {
+        return FALSE;
+    }
+    if (IsMemoryMissing(Status)) {
+        return Ext2JournalRetry(Vcb, Status);
+    }
+    if (Status == STATUS_VERIFY_REQUIRED ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) || ++*Tries > 2) {
+        return FALSE;
+    }
+
+    Ext2Sleep(50);
+
+    return TRUE;
+}
+
+static NTSTATUS
+Ext2JournalReadCacheOnce(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Block,
+    IN ULONG        Number,
+    OUT PVOID       Buffer
+);
+
 /* Read from the cache of the volume stream */
 static NTSTATUS
 Ext2JournalReadCache(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Block,
+    IN ULONG        Number,
+    OUT PVOID       Buffer
+)
+{
+    NTSTATUS        Status;
+    ULONG           Tries = 0;
+
+    do {
+        Status = Ext2JournalReadCacheOnce(Vcb, Block, Number, Buffer);
+    } while (Ext2JournalRetryRead(Vcb, Status, &Tries));
+
+    return Status;
+}
+
+static NTSTATUS
+Ext2JournalReadCacheOnce(
     IN PEXT2_VCB    Vcb,
     IN ULONGLONG    Block,
     IN ULONG        Number,
@@ -215,7 +305,122 @@ Ext2JournalReadCache(
     return Status;
 }
 
-/* Write metadata, or the journal. Ext2FlushDisk sets WriteFailed too. */
+/* Read from the disk. Buffer must be one of the buffers of the journal. */
+static NTSTATUS
+Ext2JournalRead(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Offset,
+    IN ULONG        Length,
+    OUT PVOID       Buffer
+)
+{
+    NTSTATUS        Status;
+    ULONG           Tries = 0;
+
+    do {
+        Status = Ext2ReadSync(Vcb, Offset, Length, Buffer, FALSE);
+    } while (Ext2JournalRetryRead(Vcb, Status, &Tries));
+
+    return Status;
+}
+
+static NTSTATUS
+Ext2JournalReserveCompletion(
+    IN PDEVICE_OBJECT   DeviceObject,
+    IN PIRP             Irp,
+    IN PVOID            Context
+)
+{
+    KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
+
+    /* the request and its MDL are kept */
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* Write, or flush, with the request that was allocated when the volume was
+   mounted. Buffer must be one of the buffers of the journal. */
+static NTSTATUS
+Ext2JournalReserve(
+    IN PEXT2_VCB    Vcb,
+    IN UCHAR        Major,
+    IN ULONGLONG    Offset,
+    IN ULONG        Length,
+    IN PVOID        Buffer
+)
+{
+    PEXT2_JOURNAL       Journal = &Vcb->Journal;
+    PDEVICE_OBJECT      Device = Vcb->TargetDeviceObject;
+    PIRP                Irp = Journal->Irp;
+    PIO_STACK_LOCATION  IrpSp;
+    KEVENT              Event;
+
+    /* not allocated, when the recovery of the journal is being finished */
+    if (Irp == NULL || Irp->StackCount < Device->StackSize) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (Length > 0 && (!IsFlagOn(Device->Flags, DO_DIRECT_IO) ||
+                       Length > Journal->BufferBlocks << BLOCK_BITS)) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Journal->Lock));
+
+    IoReuseIrp(Irp, STATUS_NOT_SUPPORTED);
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+
+    IrpSp = IoGetNextIrpStackLocation(Irp);
+    IrpSp->MajorFunction = Major;
+
+    if (Length > 0) {
+        MmInitializeMdl(Journal->Mdl, Buffer, Length);
+        MmBuildMdlForNonPagedPool(Journal->Mdl);
+        Irp->MdlAddress = Journal->Mdl;
+        Irp->UserBuffer = Buffer;
+        IrpSp->Parameters.Write.Length = Length;
+        IrpSp->Parameters.Write.ByteOffset.QuadPart = (LONGLONG)Offset;
+    }
+
+    IoSetCompletionRoutine(Irp, Ext2JournalReserveCompletion, &Event,
+                           TRUE, TRUE, TRUE);
+    IoCallDriver(Device, Irp);
+    KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+
+    if (Length > 0) {
+        MmPrepareMdlForReuse(Journal->Mdl);
+        Irp->MdlAddress = NULL;
+    }
+
+    return Irp->IoStatus.Status;
+}
+
+/* Make sure that the device wrote everything it was given */
+static NTSTATUS
+Ext2JournalFlush(IN PEXT2_VCB Vcb)
+{
+    NTSTATUS        Status;
+
+    do {
+        Status = Ext2FlushDisk(Vcb);
+        if (IsMemoryMissing(Status)) {
+            Status = Ext2JournalReserve(Vcb, IRP_MJ_FLUSH_BUFFERS, 0, 0, NULL);
+            /* the device has no cache to flush */
+            if (Status == STATUS_INVALID_DEVICE_REQUEST ||
+                Status == STATUS_NOT_SUPPORTED ||
+                Status == STATUS_NOT_IMPLEMENTED) {
+                Status = STATUS_SUCCESS;
+            }
+        }
+    } while (Ext2JournalRetry(Vcb, Status));
+
+    if (!NT_SUCCESS(Status) && !IsMemoryMissing(Status)) {
+        InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
+    }
+
+    return Status;
+}
+
+/* Write metadata, or the journal */
 static NTSTATUS
 Ext2JournalWrite(
     IN PEXT2_VCB    Vcb,
@@ -224,9 +429,16 @@ Ext2JournalWrite(
     IN PVOID        Buffer
 )
 {
-    NTSTATUS        Status = Ext2WriteSync(Vcb, Offset, Length, Buffer);
+    NTSTATUS        Status;
 
-    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
+    do {
+        Status = Ext2WriteSync(Vcb, Offset, Length, Buffer);
+        if (IsMemoryMissing(Status)) {
+            Status = Ext2JournalReserve(Vcb, IRP_MJ_WRITE, Offset, Length, Buffer);
+        }
+    } while (Ext2JournalRetry(Vcb, Status));
+
+    if (!NT_SUCCESS(Status) && !IsMemoryMissing(Status)) {
         InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
     }
 
@@ -343,8 +555,8 @@ Ext2JournalReadJsb(IN PEXT2_VCB Vcb)
     ULONG                   Type, Checksum;
     NTSTATUS                Status;
 
-    Status = Ext2ReadSync(Vcb, Journal->Runs[0].DiskBlock << BLOCK_BITS,
-                          BLOCK_SIZE, Journal->Jsb, FALSE);
+    Status = Ext2JournalRead(Vcb, Journal->Runs[0].DiskBlock << BLOCK_BITS,
+                             BLOCK_SIZE, Journal->Jsb);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
@@ -448,7 +660,7 @@ Ext2JournalWriteSuper(
     Length = CEILING_ALIGNED(ULONG, SUPER_BLOCK_OFFSET +
                              (ULONG)sizeof(EXT2_SUPER_BLOCK) - Start, SECTOR_SIZE);
 
-    Status = Ext2ReadSync(Vcb, Start, Length, Journal->Buffer, FALSE);
+    Status = Ext2JournalRead(Vcb, Start, Length, Journal->Buffer);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
@@ -617,6 +829,7 @@ Ext2JournalSetWritten(IN PEXT2_VCB Vcb)
     if (Journal->FreedBlocks) {
         Ext2ClearAllExtents(&Journal->Freed);
         Journal->FreedBlocks = 0;
+        Journal->FreedUnknown = FALSE;
     }
 
     InterlockedExchange(&Journal->DirtyUnits, 0);
@@ -660,6 +873,25 @@ Ext2JournalAbort(
     SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
 }
 
+/* Put the superblock in the cache. A commit must not be left by an exception: the
+   thread that commits regularly has no handler for it. */
+static VOID
+Ext2JournalSaveSuper(IN PEXT2_VCB Vcb)
+{
+    BOOLEAN     rc;
+
+    __try {
+        rc = Ext2SaveSuper(NULL, Vcb);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        rc = FALSE;
+    }
+
+    /* the next commit is refused */
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+}
+
 /* From an empty journal to one that must be recovered after a crash */
 static NTSTATUS
 Ext2JournalActivate(IN PEXT2_VCB Vcb)
@@ -675,7 +907,7 @@ Ext2JournalActivate(IN PEXT2_VCB Vcb)
 
     Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, TRUE);
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         return Status;
@@ -683,7 +915,7 @@ Ext2JournalActivate(IN PEXT2_VCB Vcb)
 
     SetLongFlag(Vcb->SuperBlock->s_feature_incompat,
                 EXT3_FEATURE_INCOMPAT_RECOVER);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     Journal->Head = Journal->First;
     Journal->TailBlocks = 0;
@@ -830,9 +1062,12 @@ Ext2JournalWriteCommitBlock(
 /* The transaction is larger than the journal, or than what the previous ones left
    of it, which should not happen as they can only take a quarter of it. Write it
    without the journal, but tell e2fsck to check everything if this is
-   interrupted. */
+   interrupted. Started is set when the metadata could be half written. */
 static NTSTATUS
-Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
+Ext2JournalWriteOversized(
+    IN PEXT2_VCB    Vcb,
+    OUT PBOOLEAN    Started
+)
 {
     PEXT2_JOURNAL       Journal = &Vcb->Journal;
     EXT2_JOURNAL_CURSOR Cursor;
@@ -845,15 +1080,19 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
         Status = Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);
     }
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
 
+    *Started = TRUE;
     Journal->TailBlocks = 0;
     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
+
+    /* don't stop in the middle */
+    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
 
     Ext2JournalInitCursor(Vcb, &Cursor);
     Status = Ext2JournalWriteHome(Vcb, &Cursor, Journal->Buffer,
@@ -862,17 +1101,17 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
         Status = Ext2JournalWritePending(Vcb, TRUE);
     }
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
 
     Vcb->SuperBlock->s_state = State;
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalWriteSuper(Vcb, TRUE, FALSE, FALSE);
     }
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (NT_SUCCESS(Status)) {
         Ext2TrimFreed(Vcb);
@@ -948,6 +1187,11 @@ Ext2JournalCommitAll(
         return STATUS_IO_TIMEOUT;
     }
 
+    /* nothing may be written to another media */
+    if (Ext2IsNewMedia(Vcb, FALSE)) {
+        return STATUS_VERIFY_REQUIRED;
+    }
+
     if (Journal->State == EXT2_JOURNAL_CLEAN) {
         Status = Ext2JournalActivate(Vcb);
         if (!NT_SUCCESS(Status)) {
@@ -973,8 +1217,11 @@ Ext2JournalCommitAll(
     Size = Journal->Last - Journal->First;
 
     if (Journal->PendingBlocks + Needed + 1 > Size) {
-        Status = Ext2JournalWriteOversized(Vcb);
-        if (!NT_SUCCESS(Status)) {
+        BOOLEAN Started = FALSE;
+
+        /* it can be tried again if nothing was written */
+        Status = Ext2JournalWriteOversized(Vcb, &Started);
+        if (!NT_SUCCESS(Status) && (Started || Journal->WriteFailed)) {
             Ext2JournalAbort(Vcb, Status);
         }
         return Status;
@@ -989,14 +1236,14 @@ Ext2JournalCommitAll(
     if (Journal->PendingBlocks == 0) {
         Status = Ext2JournalWriteJsb(Vcb, Head, Journal->Sequence);
         if (NT_SUCCESS(Status) && Needed + Journal->TailBlocks >= Size) {
-            Status = Ext2FlushDisk(Vcb);
+            Status = Ext2JournalFlush(Vcb);
         }
     }
     if (NT_SUCCESS(Status)) {
         Status = Ext2JournalWriteBody(Vcb, Number, &Head);
     }
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         /* Nothing was committed. It can be tried again if memory was missing or
@@ -1010,9 +1257,12 @@ Ext2JournalCommitAll(
         return Status;
     }
 
+    /* don't stop in the middle */
+    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
+
     Status = Ext2JournalWriteCommitBlock(Vcb, &Head);
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         Ext2JournalAbort(Vcb, Status);
@@ -1036,6 +1286,9 @@ Ext2JournalCommitAll(
 
 writehome:
 
+    /* don't stop in the middle */
+    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
+
     Status = Ext2JournalWritePending(Vcb, !Journal->PendingSuper);
     if (NT_SUCCESS(Status) && !bAdded) {
         Ext2JournalInitCursor(Vcb, &Cursor);
@@ -1043,7 +1296,7 @@ writehome:
                                       Journal->BufferBlocks);
     }
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         Ext2JournalAbort(Vcb, Status);
@@ -1062,10 +1315,16 @@ writehome:
 static NTSTATUS
 Ext2JournalCommit(
     IN PEXT2_VCB    Vcb,
-    IN BOOLEAN      bLogOnly
+    IN BOOLEAN      bLogOnly,
+    IN ULONG        Seconds
 )
 {
-    NTSTATUS        Status = Ext2JournalCommitAll(Vcb, bLogOnly);
+    NTSTATUS        Status;
+
+    Vcb->Journal.Deadline = 0;
+    Ext2JournalSetDeadline(Vcb, Seconds);
+
+    Status = Ext2JournalCommitAll(Vcb, bLogOnly);
 
     Vcb->Journal.SkipSuper = FALSE;
 
@@ -1089,9 +1348,14 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
         return STATUS_VOLUME_DISMOUNTED;
     }
 
+    /* nothing may be written to another media */
+    if (Ext2IsNewMedia(Vcb, FALSE)) {
+        return STATUS_VERIFY_REQUIRED;
+    }
+
     Status = Ext2JournalWriteJsb(Vcb, 0, Journal->Sequence);
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         return Status;
@@ -1100,16 +1364,16 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
     /* nothing else is modified, so the superblock needs no transaction */
     ClearLongFlag(Vcb->SuperBlock->s_feature_incompat,
                   EXT3_FEATURE_INCOMPAT_RECOVER);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2JournalSaveSuper(Vcb);
 
     Status = Ext2JournalWriteSuper(Vcb, TRUE, FALSE, FALSE);
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
         SetLongFlag(Vcb->SuperBlock->s_feature_incompat,
                     EXT3_FEATURE_INCOMPAT_RECOVER);
-        Ext2SaveSuper(NULL, Vcb);
+        Ext2JournalSaveSuper(Vcb);
         return Status;
     }
 
@@ -1119,7 +1383,8 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
     return STATUS_SUCCESS;
 }
 
-/* Commit, and empty the journal if bClean is set. The caller must not hold
+/* Commit, and empty the journal if bClean is set. If memory is missing, nothing is
+   lost, but the volume must not be dismounted: see IsMemoryMissing. The caller must not hold
    Vcb->MainResource or a Fcb lock. */
 NTSTATUS
 Ext2JournalSync(
@@ -1141,7 +1406,8 @@ Ext2JournalSync(
 
     ExAcquireResourceExclusiveLite(&Journal->Lock, TRUE);
     __try {
-        Status = Ext2JournalCommit(Vcb, FALSE);
+        Status = Ext2JournalCommit(Vcb, FALSE, bClean ? EXT2_JOURNAL_RETRY_LAST :
+                                                        EXT2_JOURNAL_RETRY);
         if (NT_SUCCESS(Status) && bClean) {
             Status = Ext2JournalDeactivate(Vcb);
         }
@@ -1177,7 +1443,7 @@ Ext2JournalSyncLog(IN PEXT2_VCB Vcb)
         /* another thread could have done it while this one was waiting */
         Status = STATUS_SUCCESS;
         if (Vcb->MetadataDirty) {
-            Status = Ext2JournalCommit(Vcb, TRUE);
+            Status = Ext2JournalCommit(Vcb, TRUE, EXT2_JOURNAL_RETRY);
         }
     } __finally {
         ExReleaseResourceLite(&Journal->Lock);
@@ -1200,7 +1466,7 @@ Ext2JournalTryCommit(IN PEXT2_VCB Vcb)
     }
 
     __try {
-        Status = Ext2JournalCommit(Vcb, FALSE);
+        Status = Ext2JournalCommit(Vcb, FALSE, EXT2_JOURNAL_RETRY);
     } __finally {
         ExReleaseResourceLite(&Journal->Lock);
     }
@@ -1251,7 +1517,7 @@ Ext2JournalPeriodicCommit(IN PEXT2_VCB Vcb)
     Journal->BusyCount = 0;
 
     __try {
-        Status = Ext2JournalCommit(Vcb, FALSE);
+        Status = Ext2JournalCommit(Vcb, FALSE, EXT2_JOURNAL_RETRY);
         if (NT_SUCCESS(Status) && !bDirty) {
             /* nothing was modified since the last time */
             Status = Ext2JournalDeactivate(Vcb);
@@ -1275,6 +1541,10 @@ Ext2JournalIsFull(
 {
     PEXT2_JOURNAL   Journal = &Vcb->Journal;
     ULONGLONG       Limit, Free;
+
+    if (Journal->FreedUnknown) {
+        return TRUE;
+    }
 
     if (Journal->FreedBlocks) {
         Free = ext3_free_blocks_count(SUPER_BLOCK);
@@ -1578,9 +1848,11 @@ Ext2JournalAddFreed(
         }
     }
 
-    /* these blocks are free, but not known as being still in use on the disk */
+    /* These blocks are free, but not known as being still in use on the disk.
+       Until the next commit, no block can be allocated. */
     if (!rc) {
         Vcb->TrimFailed = TRUE;
+        Journal->FreedUnknown = IsVcbJournaling(Vcb);
     }
 
     Journal->FreedBlocks += Number;
@@ -1605,6 +1877,11 @@ Ext2JournalHideFreed(
 
     /* without a journal, they can be reused at once */
     if (!Journal->FreedBlocks || !IsVcbJournaling(Vcb)) {
+        return;
+    }
+
+    if (Journal->FreedUnknown) {
+        RtlSetAllBits(Bitmap);
         return;
     }
 
@@ -1653,7 +1930,7 @@ Ext2WriteRemainingMetadata(IN PEXT2_VCB Vcb)
     Ext2JournalInitCursor(Vcb, &Cursor);
     Status = Ext2JournalWriteHome(Vcb, &Cursor, Buffer, Blocks);
     if (NT_SUCCESS(Status)) {
-        Status = Ext2FlushDisk(Vcb);
+        Status = Ext2JournalFlush(Vcb);
     }
     if (NT_SUCCESS(Status)) {
         Ext2ClearAllExtents(&Vcb->Extents);
@@ -1768,6 +2045,16 @@ Ext2JournalFreeBuffers(IN PEXT2_VCB Vcb)
         Ext2FreePool(Journal->Buffer, EXT2_JOURNAL_MAGIC);
         Journal->Buffer = NULL;
     }
+
+    if (Journal->Irp) {
+        IoFreeIrp(Journal->Irp);
+        Journal->Irp = NULL;
+    }
+
+    if (Journal->Mdl) {
+        IoFreeMdl(Journal->Mdl);
+        Journal->Mdl = NULL;
+    }
 }
 
 /* Start journaling if the volume has a journal that this driver knows how to
@@ -1789,6 +2076,8 @@ Ext2JournalSetup(IN PEXT2_VCB Vcb)
         return STATUS_NOT_SUPPORTED;
     }
 
+    Ext2JournalSetDeadline(Vcb, EXT2_JOURNAL_RETRY_LAST);
+
     /* includes the journal superblock if it was modified by the recovery */
     Status = Ext2WriteRemainingMetadata(Vcb);
     if (!NT_SUCCESS(Status)) {
@@ -1809,9 +2098,18 @@ Ext2JournalSetup(IN PEXT2_VCB Vcb)
         goto errorout;
     }
 
+    Journal->Irp = IoAllocateIrp(Vcb->TargetDeviceObject->StackSize, FALSE);
+    Journal->Mdl = IoAllocateMdl(Journal->Buffer,
+                                 (Journal->BufferBlocks << BLOCK_BITS) + PAGE_SIZE,
+                                 FALSE, FALSE, NULL);
+    if (Journal->Irp == NULL || Journal->Mdl == NULL) {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto errorout;
+    }
+
     Jcb = Ext2LoadInternalJournal(Vcb, Vcb->SuperBlock->s_journal_inum);
     if (Jcb == NULL) {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
+        Status = STATUS_DISK_CORRUPT_ERROR;
         goto errorout;
     }
 
@@ -1828,8 +2126,9 @@ errorout:
 
     if (NT_SUCCESS(Status)) {
         Journal->State = EXT2_JOURNAL_CLEAN;
-    } else if (Journal->WriteFailed) {
-        /* don't write without the journal to a disk that refuses writes */
+    } else if (Journal->WriteFailed || IsMemoryMissing(Status)) {
+        /* Don't write without the journal to a disk that refuses writes, or only
+           because memory was missing when the volume was mounted */
         Ext2JournalAbort(Vcb, Status);
     } else {
         DbgPrint("Ext2Fsd: metadata won't be journaled (%xh).\n", Status);

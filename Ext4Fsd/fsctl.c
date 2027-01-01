@@ -203,8 +203,17 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             /* the owner of the lock can read and write the disk */
             ExReleaseResourceLite(&Vcb->MainResource);
             VcbResourceAcquired = FALSE;
-            Ext2JournalSync(Vcb, TRUE);
-            Ext2TrimLocked(Vcb);
+            Status = Ext2JournalSync(Vcb, TRUE);
+
+            if (IsMemoryMissing(Status)) {
+                /* it would not see the last changes */
+                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                VcbResourceAcquired = TRUE;
+                Ext2UnlockVcb(Vcb, IrpSp->FileObject);
+            } else {
+                Status = STATUS_SUCCESS;
+                Ext2TrimLocked(Vcb);
+            }
         }
 
     } __finally {
@@ -399,8 +408,24 @@ Ext2InvalidateVolumes ( IN PEXT2_IRP_CONTEXT IrpContext )
                 DEBUG(DL_DBG, ( "Ext2InvalidateVolumes: Got Vcb=%xh Vcb->Vpb=%xh "
                                 "Blink = %p &Vcb->Next = %p\n",
                                 Vcb, Vcb->Vpb, ListEntry->Blink, &Vcb->Next));
-                /* dismount the volume */
-                Ext2CheckDismount(IrpContext, Vcb, FALSE);
+
+                if (IsMounted(Vcb) &&
+                    !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+                    !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+                    /* The disk could be used by another volume now: as FAT does,
+                       drop what is still in the cache and dismount the volume,
+                       even if there are open files. */
+                    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                    SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+                    ExReleaseResourceLite(&Vcb->MainResource);
+
+                    Ext2StopWrites(Vcb);
+                    Ext2CheckDismount(IrpContext, Vcb, TRUE);
+
+                } else {
+                    Ext2CheckDismount(IrpContext, Vcb, FALSE);
+                }
             }
         }
 
@@ -2465,7 +2490,8 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 BOOLEAN
 Ext2IsMediaWriteProtected (
     IN PEXT2_IRP_CONTEXT   IrpContext,
-    IN PDEVICE_OBJECT TargetDevice
+    IN PDEVICE_OBJECT TargetDevice,
+    IN BOOLEAN        Unknown   /* the answer if the disk can't be asked now */
 )
 {
     PIRP            Irp;
@@ -2488,7 +2514,7 @@ Ext2IsMediaWriteProtected (
                                          &IoStatus );
 
     if (Irp == NULL) {
-        return FALSE;
+        return Unknown;
     }
 
     SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
@@ -2518,6 +2544,11 @@ Ext2IsMediaWriteProtected (
         return TRUE;
     }
 
+    /* other errors are those of disks that don't know the question */
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_IO_TIMEOUT) {
+        return Unknown;
+    }
+
     /*
      * Windows only write protects a partition with the read-only GPT attribute
      * if its type is "basic data". The attribute has the same value for Linux
@@ -2531,6 +2562,10 @@ Ext2IsMediaWriteProtected (
                                 0,
                                 &Info,
                                 &InfoSize );
+
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_IO_TIMEOUT) {
+        return Unknown;
+    }
 
     return (BOOLEAN)(NT_SUCCESS(Status) &&
                      Info.PartitionStyle == PARTITION_STYLE_GPT &&
@@ -2608,8 +2643,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         /* the decrypted device, if it is a LUKS volume that the user unlocked */
         MountDeviceObject = TargetDeviceObject;
-        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
-                                 &TargetDeviceObject);
+        Status = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                   &TargetDeviceObject, &Luks);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -2683,7 +2721,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2LoadSuper(Vcb, TRUE, &Ext2Sb);
         if (!NT_SUCCESS(Status)) {
             Vcb = NULL;
-            Status = STATUS_UNRECOGNIZED_VOLUME;
+            /* without memory nobody knows what it is: it must not be mounted as
+               an unknown volume, that Windows offers to format */
+            if (Status != STATUS_INSUFFICIENT_RESOURCES) {
+                Status = STATUS_UNRECOGNIZED_VOLUME;
+            }
             __leave;
         }
         ASSERT (NULL != Ext2Sb);
@@ -3015,7 +3057,14 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
 
-            if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject)) {
+            /* it could be changed again before the flag was cleared */
+            if (!NT_SUCCESS(Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount)) ||
+                    ChangeCount != Vcb->ChangeCount) {
+                Ext2MarkVerify(Vcb, TRUE);
+            }
+
+            if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject,
+                    BooleanFlagOn(Vcb->Flags, VCB_WRITE_PROTECTED))) {
                 SetLongFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
             } else {
                 ClearLongFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
@@ -3036,7 +3085,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 ExReleaseResourceLite(&Vcb->Journal.Lock);
                 JournalLocked = FALSE;
             }
-            Ext2PurgeVolume(Vcb, FALSE);
+            Ext2StopWrites(Vcb);
 
             /* the device gets a new vpb, keep the old one until the Vcb is
                destroyed */
@@ -3155,8 +3204,16 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Ext2JournalSync(Vcb, FALSE);
         Ext2TrimFinish(Vcb);
-        Ext2PurgeVolume(Vcb, TRUE);
-        Ext2JournalSync(Vcb, TRUE);
+        Ext2RefuseWrites(Vcb);
+
+        /* the last changes would be lost if memory is missing */
+        Status = Ext2JournalPurge(Vcb);
+        if (IsMemoryMissing(Status)) {
+            DEBUG(DL_ERR, ( "Ext2Dismount: no memory for the last commit.\n"));
+            ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING);
+            __leave;
+        }
+        Ext2StopWrites(Vcb);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
         Ext2CryptForgetKeys(Vcb, NULL);
 
@@ -3192,6 +3249,8 @@ Ext2CheckDismount (
     NewVpb = Ext2AllocatePool(NonPagedPool, VPB_SIZE, TAG_VPB);
     if (NewVpb == NULL) {
         DEBUG(DL_ERR, ( "Ex2CheckDismount: failed to allocate NewVpb.\n"));
+        /* still mounted */
+        ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
         return FALSE;
     }
     DEBUG(DL_DBG, ("Ext2CheckDismount: NewVpb allocated: %p\n", NewVpb));
@@ -3332,6 +3391,75 @@ Ext2CheckDismount (
     return bDeleted;
 }
 
+/* Set Flag and wait for the writes in progress. They check it after they have
+   acquired the locks of the file. The locks are the same as in Ext2PurgeVolume. */
+static VOID
+Ext2SetWriteBarrier (IN PEXT2_VCB Vcb, IN ULONG Flag)
+{
+    PLIST_ENTRY     Link;
+    PEXT2_FCB       Fcb;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    SetLongFlag(Vcb->Flags, Flag);
+
+    ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
+    for (Link = Vcb->FcbList.Flink; Link != &Vcb->FcbList; Link = Link->Flink) {
+        Fcb = CONTAINING_RECORD(Link, EXT2_FCB, Next);
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+        /* FsRtlCopyWrite writes to the cache without asking this driver */
+        Fcb->Header.IsFastIoPossible = FastIoIsNotPossible;
+        ExReleaseResourceLite(&Fcb->PagingIoResource);
+        ExReleaseResourceLite(&Fcb->MainResource);
+    }
+    ExReleaseResourceLite(&Vcb->FcbLock);
+
+    ExReleaseResourceLite(&Vcb->MainResource);
+}
+
+/* The volume is going to be dismounted: refuse new data and new changes, before
+   the cache is flushed for the last time. */
+VOID
+Ext2RefuseWrites (IN PEXT2_VCB Vcb)
+{
+    Ext2SetWriteBarrier(Vcb, VCB_DISMOUNTING);
+}
+
+/* Before the disk is given back: refuse all the writes, also those of the cache
+   and of mapped files. */
+VOID
+Ext2StopWrites (IN PEXT2_VCB Vcb)
+{
+    Ext2SetWriteBarrier(Vcb, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
+
+    /* what was changed since the last flush can't be written any more */
+    Ext2PurgeVolume(Vcb, FALSE);
+}
+
+/* Commit and purge everything before the volume is dismounted. If memory is missing,
+   returns an error and the volume can still be used: nothing was lost. */
+NTSTATUS
+Ext2JournalPurge(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG       Start = KeQueryInterruptTime();
+    NTSTATUS        Status;
+    BOOLEAN         bAgain = FALSE;
+
+    do {
+        Status = Ext2JournalSync(Vcb, bAgain);
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2PurgeVolume(Vcb, TRUE);
+        }
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2JournalSync(Vcb, TRUE);
+        }
+        bAgain = TRUE;
+    } while (IsMemoryMissing(Status) &&
+             KeQueryInterruptTime() - Start < 10 * 10 * 1000 * 1000);
+
+    return Status;
+}
+
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge )
@@ -3343,6 +3471,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
     ULONG           Tries = 0;
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS        Status = STATUS_SUCCESS;
 
     __try {
 
@@ -3381,7 +3511,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-                Ext2PurgeFile(Fcb, FlushBeforePurge);
+                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge);
+                if (IsMemoryMissing(IoStatus.Status)) {
+                    Status = IoStatus.Status;
+                }
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
@@ -3430,7 +3563,18 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
             ExReleaseResourceLite(&Vcb->PagingIoResource);
 
-            CcFlushCache(&Vcb->SectionObject, NULL, 0, NULL);
+            CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+
+            /* keep the pages that could not be written. The second error comes from
+               Ext2JournalStash, and the next commit needs these pages. */
+            if (IsMemoryMissing(IoStatus.Status) ||
+                (IsVcbJournaling(Vcb) &&
+                 IoStatus.Status == STATUS_FILE_LOCK_CONFLICT)) {
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: not purged: %xh\n",
+                                IoStatus.Status));
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
         }
 
         if (Vcb->SectionObject.ImageSectionObject) {
@@ -3459,7 +3603,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
         }
     }
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS
@@ -3479,6 +3623,11 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExAcquireSharedStarveExclusive(&Fcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+
+        /* the data would be lost, but it can still be written later */
+        if (IsMemoryMissing(IoStatus.Status)) {
+            return IoStatus.Status;
+        }
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
         /* what could not be written is thrown away below */

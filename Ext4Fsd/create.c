@@ -530,7 +530,7 @@ Ext2LookupFile (
                         }
 
                         /* set inode attribute */
-                        if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
+                        if (Ext2IsInodeReadOnly(Vcb, &Mcb->Inode)) {
                             SetFlag(Mcb->FileAttr, FILE_ATTRIBUTE_READONLY);
                         }
 
@@ -720,6 +720,11 @@ Ext2ScanDir (
                               dir_entry->name_len);
             }
             *dentry = de;
+
+        } else if (!NT_SUCCESS(IrpContext->DirStatus)) {
+
+            /* otherwise a second entry with the same name could be created */
+            Status = IrpContext->DirStatus;
         }
 
     } __finally {
@@ -1266,6 +1271,13 @@ Dissecting:
                     __leave;
                 }
 
+                if (DeleteOnClose && !DirectoryFile &&
+                    IsFlagOn(IrpSp->Parameters.Create.FileAttributes,
+                             FILE_ATTRIBUTE_READONLY)) {
+                    Status = STATUS_CANNOT_DELETE;
+                    __leave;
+                }
+
                 /* allocate inode and construct entry for this file */
                 Status = Ext2CreateInode(
                              IrpContext,
@@ -1406,8 +1418,14 @@ Dissecting:
 
             } else {
 
-                if (DirectoryFile) {
-                    Status = STATUS_NOT_A_DIRECTORY;;
+                /* ext doesn't tell whether a link without a target led to a
+                   directory: RemoveDirectory must be able to open it. "rd /s"
+                   left the links whose target it had just deleted. */
+                if (DirectoryFile &&
+                    !(OpenReparsePoint && CreateDisposition == FILE_OPEN &&
+                      IsInodeSymLink(&Mcb->Inode) &&
+                      (!IsMcbSymLink(Mcb) || IsFileDeleted(Mcb->Target)))) {
+                    Status = STATUS_NOT_A_DIRECTORY;
                     Ext2DerefMcb(Mcb);
                     __leave;
                 }
@@ -1473,16 +1491,12 @@ Openit:
             if (BooleanFlagOn(DesiredAccess,  FILE_GENERIC_READ) &&
                 !Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanRead)) {
                 Status = STATUS_ACCESS_DENIED;
-                __leave;
-            }
-            if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
+            } else if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
                 if (BooleanFlagOn(DesiredAccess,  FILE_WRITE_DATA | FILE_APPEND_DATA |
                                   FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD)) {
                     Status = STATUS_ACCESS_DENIED;
-                    __leave;
                 } else if (IsFlagOn(Options, FILE_DELETE_ON_CLOSE )) {
                     Status = STATUS_CANNOT_DELETE;
-                    __leave;
                 }
             }
 
@@ -1496,6 +1510,31 @@ Openit:
                                        DELETE | WRITE_DAC | WRITE_OWNER |
                                        MAXIMUM_ALLOWED))) {
                 Status = STATUS_ACCESS_DENIED;
+            }
+
+            /* As in NTFS: the read-only attribute stops writing and deleting,
+               but not for the handle that creates the file. Files can still be
+               created in a read-only directory. */
+            if (NT_SUCCESS(Status) && !bCreated && !OpenTargetDirectory) {
+                if (!IsMcbDirectory(Mcb) && IsMcbReadonly(Ext2InodeMcb(Mcb)) &&
+                    (BooleanFlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA |
+                                   FILE_DELETE_CHILD) ||
+                     CreateDisposition == FILE_SUPERSEDE ||
+                     CreateDisposition == FILE_OVERWRITE ||
+                     CreateDisposition == FILE_OVERWRITE_IF)) {
+                    Status = STATUS_ACCESS_DENIED;
+                } else if (DeleteOnClose) {
+                    PEXT2_MCB Name = SymLink ? SymLink : Mcb;
+                    if (IsMcbReadonly(Ext2InodeMcb(Name))) {
+                        Status = STATUS_CANNOT_DELETE;
+                    }
+                }
+            }
+
+            if (!NT_SUCCESS(Status)) {
+                /* not referred yet, it's only the parent */
+                Fcb = NULL;
+                Ext2DerefMcb(Mcb);
                 __leave;
             }
 
@@ -1668,8 +1707,9 @@ Openit:
 
                             if (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) {
 
+                                IO_STATUS_BLOCK FlushIoStatus = {0};
+
                                 if (!IsVcbReadOnly(Vcb)) {
-                                    IO_STATUS_BLOCK FlushIoStatus = {0};
 
                                     CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
@@ -1680,10 +1720,13 @@ Openit:
                                     }
                                 }
 
-                                CcPurgeCacheSection(&Fcb->SectionObject,
-                                                    NULL,
-                                                    0,
-                                                    FALSE );
+                                /* what is still to be written stays */
+                                if (!IsMemoryMissing(FlushIoStatus.Status)) {
+                                    CcPurgeCacheSection(&Fcb->SectionObject,
+                                                        NULL,
+                                                        0,
+                                                        FALSE );
+                                }
                             }
                         }
                     }
@@ -2150,6 +2193,11 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         VcbResourceAcquired = TRUE;
 
+        if (IsFlagOn(Vcb->Flags, VCB_DISMOUNTING)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
         Ext2VerifyVcb(IrpContext, Vcb);
 
         if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
@@ -2258,6 +2306,13 @@ Ext2CreateInode(
     Inode.i_generation = Parent->Inode->i_generation;
     Inode.i_mode = S_IPERMISSION_MASK &
                    Parent->Inode->i_mode;
+    /* the permission of the owner is the read-only attribute, which isn't
+       inherited from the directory */
+    if (Type == EXT2_FT_REG_FILE && IsFlagOn(FileAttr, FILE_ATTRIBUTE_READONLY)) {
+        Ext2SetOwnerReadOnly(Inode.i_mode);
+    } else {
+        Ext2SetOwnerWritable(Inode.i_mode);
+    }
     if (Type == EXT2_FT_DIR)  {
         Inode.i_mode |= S_IFDIR;
         /* a new directory is casefolded if its parent is, as in Linux */
@@ -2377,6 +2432,11 @@ Ext2SupersedeOrOverWriteFile(
     }
     Ext2SetInodeTime(&CurrentTime, &Fcb->Inode->i_mtime, &Fcb->Inode->i_mtime_extra);
     Ext2SetInodeTime(&CurrentTime, &Fcb->Inode->i_atime, &Fcb->Inode->i_atime_extra);
+    if (IsFlagOn(IoGetCurrentIrpStackLocation(IrpContext->Irp)->Parameters.Create.FileAttributes,
+                 FILE_ATTRIBUTE_READONLY)) {
+        Ext2SetOwnerReadOnly(Fcb->Inode->i_mode);
+        SetFlag(Fcb->Mcb->FileAttr, FILE_ATTRIBUTE_READONLY);
+    }
     Ext2SaveInode(IrpContext, Vcb, Fcb->Inode);
 
     // See if we need to overwrite EA of the file

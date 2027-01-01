@@ -2619,10 +2619,17 @@ Ext2AllocatePool(
     IN ULONG Tag
 )
 {
-    PUCHAR  Buffer =  ExAllocatePoolWithTag(
-                          PoolType,
-                          0x20 + NumberOfBytes,
-                          Tag);
+    PUCHAR      Buffer;
+    ULONGLONG   Start = 0;
+
+    do {
+        Buffer = ExAllocatePoolWithTag(
+                     PoolType,
+                     0x20 + NumberOfBytes,
+                     Tag);
+    } while (Buffer == NULL && Ext2IsPoolWaiting(NumberOfBytes, Tag) &&
+             Ext2WaitForMemory(&Start));
+
     if (Buffer) {
         KIRQL   Irql = 0;
         PULONG  Data = (PULONG)Buffer;
@@ -2690,6 +2697,8 @@ Ext2AllocatePool(
 )
 {
     POOL_FLAGS PoolFlags;
+    PVOID      Buffer;
+    ULONGLONG  Start = 0;
 
     if (PoolType == PagedPool)
         PoolFlags = POOL_FLAG_PAGED;
@@ -2698,10 +2707,15 @@ Ext2AllocatePool(
     else
         PoolFlags = 0;
 
-    return ExAllocatePool2(
-               PoolFlags,
-               NumberOfBytes,
-               Tag);
+    do {
+        Buffer = ExAllocatePool2(
+                     PoolFlags,
+                     NumberOfBytes,
+                     Tag);
+    } while (Buffer == NULL && Ext2IsPoolWaiting(NumberOfBytes, Tag) &&
+             Ext2WaitForMemory(&Start));
+
+    return Buffer;
 }
 
 VOID
