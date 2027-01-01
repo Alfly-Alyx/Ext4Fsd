@@ -788,6 +788,13 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* the volume could have been dismounted while waiting for the lock */
+        if (FileInformationClass != FilePositionInformation &&
+            FlagOn(Vcb->Flags, VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
         switch (FileInformationClass) {
 
         case FileBasicInformation:

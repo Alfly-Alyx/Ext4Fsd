@@ -44,6 +44,9 @@ Ext2IsFastIoPossible(
     if (!Fcb || !FsRtlOplockIsFastIoPossible(&Fcb->Oplock))
         return IsPossible;
 
+    if (IsFlagOn(Fcb->Vcb->Flags, VCB_DISMOUNTING))
+        return IsPossible;
+
     IsPossible = FastIoIsQuestionable;
 
     if (!FsRtlAreThereCurrentFileLocks(&Fcb->FileLockAnchor)) {
