@@ -135,3 +135,22 @@ o2 oncenext dataloss oncenext pulls
 o3 oncenext2 dataloss oncenext pull
 # the critical points of LUKS: card replaced while written, then writes
 t2 next-lvm lvm next
+# the final batch, once under Windows 10 (fa, fb) and once under Windows 11 (fa, fb), ONLY "all master": critical cases first, about 3 hours a part.
+# Each suite starts its own Windows, less than one hour at a time, and a suite that fails doesn't stop the next ones.
+fa all-dataloss dataloss all
+fa all-pulls dataloss all pulls
+fa all-journaling journal all
+fa all-churn churn all
+fa all-ext234 ext234 all
+fa all-links links all all
+fa all-trim trim all
+fb all-raid raid all
+fb all-fskey fskey all
+fb all-bluescreen bluescreen all
+fb all-vpb vpb all
+fb all-damaged damaged all
+fb all-damaged-use damaged all gui5
+fb all-repair repair all
+fb all-automount automount all
+fb all-internal internal all loop
+fb all-format format all
