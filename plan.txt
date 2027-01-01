@@ -27,12 +27,12 @@ d2 n120-logon damaged n120 gui6
 e1 fswrite fswrite next
 e1 fskey fskey next write
 e1 unlock unlock next write
-e1 links links next
+e1 links links next all
 e1 veracrypt veracrypt next full
 e2 fswrite fswrite next
 e2 fskey fskey next write
 e2 unlock unlock next write
-e2 links links next
+e2 links links next all
 e2 veracrypt veracrypt next full
 l1 convert convert crypt
 l2 convert convert crypt
@@ -98,3 +98,7 @@ s1 next-use damaged next gui5
 s2 next-damaged damaged next
 s2 next-raid raid next
 s2 next-use damaged next gui5
+f2 next-fskey1 fskey next write
+f2 next-fswrite fswrite next
+f2 next-fskey2 fskey next write
+f2 next-fskey3 fskey next write
