@@ -1,0 +1,60 @@
+name: batch
+on: { push: { branches: [ 'ci/server-2022' ], paths: [ 'batch/version.txt' ] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: b }
+      - id: v
+        shell: bash
+        run: v=$(tr -d '\r\n ' < b/batch/version.txt); [ ${#v} = 40 ] && echo "v=$v" >> $GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with: { ref: "${{ steps.v.outputs.v }}", path: s }
+      - uses: microsoft/setup-msbuild@v2
+      # the tools that the machines compile: a mistake is seen here, not after the installation of Windows
+      - shell: powershell
+        run: |
+          foreach ($d in (Get-Content b\batch\plan.txt | ? { $_ -match '^[a-z0-9]+\|' } | % { $_.Split('|')[1] } | sort -Unique)) { $f = @(Get-ChildItem "b\$d\guest\*.cs" | % FullName); if ($f) { "$d : $f"
+            powershell -NoProfile -Command "`$ErrorActionPreference = 'Stop'; Add-Type -Path $("'" + ($f -join "','") + "'") -ReferencedAssemblies System.dll, System.Core.dll"; if ($LASTEXITCODE) { exit 1 } } }
+      - shell: pwsh
+        working-directory: s
+        run: New-Item -ItemType Junction ci -Target ..\b | Out-Null; & .\ci\batch\build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: sys, path: s/up, retention-days: 1 }
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy: { fail-fast: false, matrix: { part: [ p1, p2, p3, p4 ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: sys, path: all }
+      - run: sudo -E bash batch/batch.sh ${{ matrix.part }}
+      - if: always()
+        run: sudo chmod -R a+rX res dump
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "result-${{ matrix.part }}", path: res, retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "dump-${{ matrix.part }}", path: dump, if-no-files-found: ignore, compression-level: 0, retention-days: 1 }
+  kd:
+    needs: vm
+    if: always() && needs.build.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: d }
+      - shell: pwsh
+        run: |
+          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
+          foreach ($z in Get-ChildItem d -Recurse -Filter *.zst) { $n = (Get-Content "$($z.DirectoryName)\driver").Trim(); $t = (Get-Content "$($z.DirectoryName)\dir").Trim(); $y = "$pwd\d\sys\$n"
+            $k = if (Test-Path "$t\kd.txt") { "$t\kd.txt" } else { 'bluescreen\kd.txt' }; "########## $($z.Directory.Name), driver $n, $k"
+            zstd -q -f -d $z.FullName -o x.dmp; & $kd -z x.dmp -y "$y;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $y -cf $k | select -First 4000; Remove-Item x.dmp }
+          exit 0
