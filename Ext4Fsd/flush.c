@@ -416,6 +416,23 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             }
         }
 
+        /* The cache can have been dropped while this waited for a lock: nothing
+           was left to be written, but that isn't a success. After a dismount the
+           volume itself can still be flushed, and its lock owner writes to the
+           disk directly. */
+        if (NT_SUCCESS(Status)) {
+            if (FcbOrVcb->Identifier.Type == EXT2FCB) {
+                if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DISMOUNT_PENDING |
+                                       VCB_DEVICE_REMOVED)) {
+                    Status = STATUS_VOLUME_DISMOUNTED;
+                }
+            } else if (IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) &&
+                       !(IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+                         Vcb->LockFile == FileObject)) {
+                Status = STATUS_VOLUME_DISMOUNTED;
+            }
+        }
+
         DEBUG(DL_INF, ("Ext2Flush-post: total mcb records=%u\n",
                        FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
