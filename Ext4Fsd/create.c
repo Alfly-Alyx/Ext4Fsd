@@ -2002,6 +2002,13 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         VcbResourceAcquired = TRUE;
 
+        /* it could be dismounted while we waited for the lock */
+        if (!IsMounted(Vcb)) {
+            Status = IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) ?
+                     STATUS_NO_SUCH_DEVICE : STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
         Ext2VerifyVcb(IrpContext, Vcb);
 
         if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
