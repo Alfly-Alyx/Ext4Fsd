@@ -1545,14 +1545,15 @@ Openit:
                                     CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
-                                    /* thrown away below */
+                                    /* the last cached handle is closed: nobody
+                                       else would be told */
                                     if (!NT_SUCCESS(FlushIoStatus.Status)) {
                                         Ext2ReportLostWrite(Vcb, Fcb, FlushIoStatus.Status);
                                     }
                                 }
 
                                 /* what is still to be written stays */
-                                if (!IsMemoryMissing(FlushIoStatus.Status)) {
+                                if (NT_SUCCESS(FlushIoStatus.Status)) {
                                     CcPurgeCacheSection(&Fcb->SectionObject,
                                                         NULL,
                                                         0,
@@ -1931,9 +1932,13 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
         !IsFlagOn(ShareAccess, FILE_SHARE_READ)  &&
         !IsFlagOn(ShareAccess, FILE_SHARE_WRITE) ){
 
+        /* same as a lock: refused if something can't be written */
         if (!IsVcbReadOnly(Vcb)) {
-            Ext2FlushFiles(IrpContext, Vcb, FALSE);
-            Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            Status = Ext2FlushAll(IrpContext, Vcb);
+            if (!NT_SUCCESS(Status)) {
+                IoRemoveShareAccess(IrpSp->FileObject, &(Vcb->ShareAccess));
+                goto errorout;
+            }
         }
 
         SetLongFlag(Vcb->Flags, VCB_VOLUME_LOCKED);
@@ -1961,6 +1966,10 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     Irp->IoStatus.Information = FILE_OPENED;
 
 errorout:
+
+    if (!NT_SUCCESS(Status) && Ccb != NULL) {
+        Ext2FreeCcb(Vcb, Ccb);
+    }
 
     return Status;
 }

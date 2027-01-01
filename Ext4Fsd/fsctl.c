@@ -178,10 +178,13 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         VcbResourceAcquired = TRUE;
 
-        /* flush dirty data before locking the volume */
+        /* flush dirty data before locking the volume: its owner would not see
+           what could not be written, and could overwrite it */
         if (!IsVcbReadOnly(Vcb)) {
-            Ext2FlushFiles(IrpContext, Vcb, FALSE);
-            Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            Status = Ext2FlushAll(IrpContext, Vcb);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
         }
 
         Status = Ext2LockVcb(Vcb, IrpSp->FileObject);
@@ -2820,6 +2823,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         gdResourceAcquired = FALSE;
     ULONG           Tries = 0;
     ULONG           PurgeTries = 0;
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS        Status = STATUS_SUCCESS;
 
     __try {
 
@@ -2858,7 +2863,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-                Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
+                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
+                if (!NT_SUCCESS(IoStatus.Status)) {
+                    Status = IoStatus.Status;
+                }
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
@@ -2907,7 +2915,15 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
             ExReleaseResourceLite(&Vcb->PagingIoResource);
 
-            CcFlushCache(&Vcb->SectionObject, NULL, 0, NULL);
+            CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+
+            /* keep what could not be written */
+            if (!NT_SUCCESS(IoStatus.Status)) {
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: not purged: %xh\n",
+                                IoStatus.Status));
+                Status = IoStatus.Status;
+                __leave;
+            }
         }
 
         if (Vcb->SectionObject.ImageSectionObject) {
@@ -2939,9 +2955,11 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
         }
     }
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
+/* If the data can't be written, it stays in the cache and the error is returned.
+   Without FlushBeforePurge, it is thrown away. */
 NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                 IN BOOLEAN  FlushBeforePurge,
@@ -2962,16 +2980,12 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
 
         /* the data would be lost, but it can still be written later */
-        if (IsMemoryMissing(IoStatus.Status)) {
-            return IoStatus.Status;
-        }
-        ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
-
-        /* what could not be written is thrown away below */
         if (!NT_SUCCESS(IoStatus.Status) &&
             !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
             Ext2ReportLostWrite(Fcb->Vcb, Fcb, IoStatus.Status);
+            return IoStatus.Status;
         }
+        ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
     }
 
     if (Fcb->SectionObject.ImageSectionObject) {

@@ -298,9 +298,9 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                 }
 
                 /* purge cache if all remaining openings are non-cached, but not
-                   what could not be written because memory was missing */
+                   what could not be written: it can still be written later */
                 if ((Fcb->NonCachedOpenCount > 0 &&
-                     !IsMemoryMissing(FlushIoStatus.Status)) ||
+                     NT_SUCCESS(FlushIoStatus.Status)) ||
                     IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
                     if (ExAcquireResourceExclusiveLite(&(Fcb->PagingIoResource), TRUE)) {
                         ExReleaseResourceLite(&(Fcb->PagingIoResource));

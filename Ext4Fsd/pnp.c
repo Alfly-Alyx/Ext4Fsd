@@ -171,6 +171,7 @@ Ext2PnpQueryRemove (
 )
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS PurgeStatus;
     KEVENT   Event;
     BOOLEAN  bDeleted = FALSE;
     BOOLEAN  Referenced = TRUE;
@@ -186,8 +187,11 @@ Ext2PnpQueryRemove (
         VcbAcquired = ExAcquireResourceExclusiveLite(
                           &Vcb->MainResource, TRUE );
 
-        Ext2FlushFiles(IrpContext, Vcb, FALSE);
-        Ext2FlushVolume(IrpContext, Vcb, FALSE);
+        /* the device must stay until everything is written */
+        Status = Ext2FlushAll(IrpContext, Vcb);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2LockVcb: Vcb=%xh FileObject=%xh ...\n",
                        Vcb, IrpContext->FileObject));
@@ -199,9 +203,18 @@ Ext2PnpQueryRemove (
         }
 
         DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2PurgeVolume ...\n"));
-        Ext2PurgeVolume(Vcb, TRUE);
+        PurgeStatus = Ext2PurgeVolume(Vcb, TRUE);
 
         if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
+
+        /* the last changes would be lost */
+        if (!NT_SUCCESS(PurgeStatus) && IsVcbWritable(Vcb)) {
+            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+            Ext2UnlockVcb(Vcb, IrpContext->FileObject);
+            ExReleaseResourceLite(&Vcb->MainResource);
+            Status = PurgeStatus;
             __leave;
         }
 
