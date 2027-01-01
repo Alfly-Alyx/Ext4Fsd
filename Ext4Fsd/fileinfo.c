@@ -982,21 +982,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             OldSize = Fcb->Header.AllocationSize;
             EndOfFile = FEOFI->EndOfFile;
 
+            /* The lazy writer tells up to where the data is on the disk, which is
+               not stored in an ext volume. The writes have already moved
+               ValidDataLength. If the file was made shorter and longer again in
+               the meantime, this value is too old: old data would be valid. */
             if (IoStackLocation->Parameters.SetFile.AdvanceOnly) {
-
-                if (IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
-                    __leave;
-                }
-
-                if (EndOfFile.QuadPart > Fcb->Header.FileSize.QuadPart) {
-                    EndOfFile.QuadPart = Fcb->Header.FileSize.QuadPart;
-                }
-
-                if (EndOfFile.QuadPart > Fcb->Header.ValidDataLength.QuadPart) {
-                    Fcb->Header.ValidDataLength.QuadPart = EndOfFile.QuadPart;
-                    NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
-                }
-
                 __leave;
             }
 
