@@ -342,6 +342,25 @@ Ext2ZeroDiskRange (
     return Status;
 }
 
+/* Zero the block with the end of the valid data after it, on the disk, before
+   the file is made longer. It can have old data of a file that was made shorter
+   while it was not in the cache. If a program then writes another page of a
+   mapped file, all before this page becomes valid. The caller owns both
+   resources of the file. */
+NTSTATUS
+Ext2ZeroLastBlock (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb
+    )
+{
+    LONGLONG    Start = Fcb->Header.ValidDataLength.QuadPart;
+
+    return Ext2ZeroDiskRange(IrpContext, Vcb, Fcb->Mcb, Start,
+                             CEILING_ALIGNED(ULONGLONG, (ULONGLONG)Start,
+                                             (ULONGLONG)BLOCK_SIZE), TRUE);
+}
+
 /* Zero the first and the last block of a write that covers only a part of them,
    if they were never written: the write makes the whole block valid, with the
    old data of the disk around what is written. */
