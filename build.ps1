@@ -26,9 +26,12 @@ mkdir pkg\v071 | Out-Null; Invoke-WebRequest -MaximumRetryCount 6 -RetryInterval
 foreach ($n in 'Ext2Fsd.sys', 'Ext2Srv.exe', 'Ext2Mgr.exe') { foreach ($f in Get-ChildItem x071 -Recurse -Filter "$([IO.Path]::GetFileNameWithoutExtension($n))*$([IO.Path]::GetExtension($n))") { $b = [IO.File]::ReadAllBytes($f.FullName); if ([BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) -eq 0x8664) { Copy-Item $f.FullName pkg\v071\$n } }; if (!(Test-Path pkg\v071\$n)) { throw "0.71 $n" } }
 foreach ($l in Get-Content versions.txt | ? { $_ -and $_ -notlike '#*' -and (!$env:ONLY -or ($_ -split '\s+')[0] -in ($env:ONLY -split ' ')) }) {
   $n, $ref, $what = $l -split '\s+', 3; $out = "$top\pkg\$n"; mkdir $out | Out-Null; $what = $what -split ' '
-  git worktree add -q --detach "w\$n" "origin/$ref"; if ($LASTEXITCODE) { throw $ref }
+  git worktree add -q --detach "w\$n" $(if ($ref -match '^[0-9a-f]{7,40}$') { $ref } else { "origin/$ref" }); if ($LASTEXITCODE) { throw $ref }
   Push-Location "w\$n"
   "=== $n : $ref $(git log -1 --format='%h %s')"; git log -1 --format="$ref %h" > "$out\commit.txt"
+  # slow: 300 ms between the end of Ext2MountVolume and the completion of the request
+  if ('slow' -in $what) { $f = "$pwd\Ext4Fsd\fsctl.c"; $t = [IO.File]::ReadAllText($f); $i = $t.IndexOf('Ext2MountVolume (IN PEXT2_IRP_CONTEXT'); $i = $t.IndexOf("Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)`r`n{", $i); if ($i -lt 0) { throw 'slow' }
+    $k = $t.IndexOf('if (!IrpContext->ExceptionInProgress) {', $i); $t = $t.Insert($k, 'if (NT_SUCCESS(Status)) { LARGE_INTEGER Tick; Tick.QuadPart = -3000000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); } '); [IO.File]::WriteAllText($f, $t); git diff | Out-Host }
   if ('sys' -in $what -or 'setup' -in $what) { Build Ext4Fsd\Ext4Fsd x64
     $s = (Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1).FullName; Copy-Item $s $out; Get-ChildItem . -Recurse -Filter Ext2Fsd.pdb | select -First 1 | Copy-Item -Destination $out
     $null = Set-AuthenticodeSignature "$out\Ext2Fsd.sys" -Certificate $c -HashAlgorithm SHA256; if (!(Get-AuthenticodeSignature "$out\Ext2Fsd.sys").SignerCertificate) { throw 'signature' } }

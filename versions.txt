@@ -11,6 +11,9 @@ pr119   fix/data-loss-on-unplug             sys
 pr120   feature/repair-ext2-ext3-ext4       setup
 # what will be added to them after the tests
 n114    next/114-blue-screens               sys
+# the same with a pause between the mount and the I/O manager (suite vpb): with the fix for 0xA, and before it
+slow114 next/114-blue-screens               sys slow
+slowold ce76998                             sys slow
 n115    next/115-letters-ext2mgr            sys srv mgr
 n116    next/116-format-bitlocker           sys uext
 n118    next/118-file-data                  sys

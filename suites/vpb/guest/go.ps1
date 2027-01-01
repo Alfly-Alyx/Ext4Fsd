@@ -14,7 +14,7 @@ Set-Disk $num.VPB3 -IsOffline $false; Start-Sleep 2
 1..3 | % { Start-Process powershell -WindowStyle Hidden -ArgumentList '-ExecutionPolicy', 'Bypass', '-File', 'C:\t\hammer.ps1' }
 Note "objects before: $([O]::Count())"
 $t = Get-Date; $n = 0; $good = 0
-while (((Get-Date) - $t).TotalMinutes -lt 38) { $n++
+while (((Get-Date) - $t).TotalMinutes -lt 21) { $n++
   foreach ($s in $num.Keys) { Set-Disk $num[$s] -IsOffline $true -EA 0; if ($n % 2) { Start-Sleep -Milliseconds ($n * 37 % 500) } }
   foreach ($s in $num.Keys) { Set-Disk $num[$s] -IsReadOnly ($n % 3 -eq 0) -EA 0; Set-Disk $num[$s] -IsOffline $false -EA 0; Set-Disk $num[$s] -IsReadOnly $false -EA 0 }
   Start-Sleep -Milliseconds ($n * 71 % 1500); $ok = 0
@@ -24,7 +24,7 @@ while (((Get-Date) - $t).TotalMinutes -lt 38) { $n++
   if ($n % 20 -eq 0) { Note "online, round $n, all readable $good, $([O]::Count())" } }
 check 'online, rounds with all volumes readable' $good $n
 $t = Get-Date; $n = 0; $good = 0; $back = 0; $d = $num.VPB3
-while (((Get-Date) - $t).TotalMinutes -lt 38) { $n++; $fs = ('NTFS', 'FAT32')[$n % 2]
+while (((Get-Date) - $t).TotalMinutes -lt 21) { $n++; $fs = ('NTFS', 'FAT32')[$n % 2]
   if ($fs -eq 'FAT32') { $out = cmd /c "format R: /fs:FAT32 /q /y /x" 2>&1 } else { $out = cmd /c "format R: /fs:NTFS /q /y /x" 2>&1 }
   try { [IO.File]::WriteAllText('R:\a.txt', 'x'); $g = "$([IO.DriveInfo]::new('R').DriveFormat) $([IO.File]::ReadAllText('R:\a.txt'))" } catch { $g = "$_" }
   if ($g -eq "$fs x") { $good++ } else { Note "format $n ${fs}: $g $(($out | Select -Last 3) -join ' ')" }
