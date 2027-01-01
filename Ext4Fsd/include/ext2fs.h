@@ -610,6 +610,22 @@ extern PEXT2_GLOBAL Ext2Global;
 #define  FSRTL_ADVANCED_FCB_HEADER FSRTL_COMMON_FCB_HEADER
 #endif
 
+/* Parts of a file or of the volume that the disk refused to write, and that were
+   not written since. Lock can be acquired by a completion routine. */
+#define EXT2_REFUSED_MAX        16
+#define EXT2_REFUSED_TIME       (30 * 10 * 1000 * 1000) /* 30 seconds */
+
+typedef struct _EXT2_REFUSED {
+    KSPIN_LOCK                  Lock;
+    ULONG                       Count;
+    NTSTATUS                    Status;         /* of the last one */
+    ULONGLONG                   Time;           /* of the last one */
+    struct {
+        LONGLONG                Start;
+        LONGLONG                End;
+    }                           Range[EXT2_REFUSED_MAX];
+} EXT2_REFUSED, *PEXT2_REFUSED;
+
 typedef struct _EXT2_FCBVCB {
 
     // Command header for Vcb and Fcb
@@ -626,6 +642,10 @@ typedef struct _EXT2_FCBVCB {
     // Locking resources
     ERESOURCE                   MainResource;
     ERESOURCE                   PagingIoResource;
+
+
+    // Pages that the disk has refused to write, see Ext2NoteWrite
+    EXT2_REFUSED                Refused;
 
 } EXT2_FCBVCB, *PEXT2_FCBVCB;
 
@@ -2691,6 +2711,29 @@ Ext2ReportLostWrite (
     IN PEXT2_VCB            Vcb,
     IN PEXT2_FCB            Fcb,
     IN NTSTATUS             Status
+);
+
+VOID
+Ext2NoteWrite (
+    IN PIRP                 Irp,
+    IN NTSTATUS             Status
+);
+
+NTSTATUS
+Ext2CheckRefused (
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_FCB            Fcb,
+    IN LONGLONG             Offset,
+    IN LONGLONG             Length,
+    IN NTSTATUS             Status
+);
+
+VOID
+Ext2FlushCache (
+    IN PEXT2_FCB            Fcb,
+    IN PLARGE_INTEGER       Offset,
+    IN ULONG                Length,
+    OUT PIO_STATUS_BLOCK    IoStatus
 );
 
 NTSTATUS

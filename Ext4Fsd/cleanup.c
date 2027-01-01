@@ -387,7 +387,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) ||
                      IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) ||
                      Fcb->NonCachedOpenCount > 0)) {
-                    CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
+                    Ext2FlushCache(Fcb, NULL, 0, &FlushIoStatus);
                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                 }
 
@@ -415,7 +415,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                 /* the file is still opened by others, but the device could be
                    removed before the last handle is closed */
-                CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
+                Ext2FlushCache(Fcb, NULL, 0, &FlushIoStatus);
             }
 
             /* closing a file can't return an error to the program */

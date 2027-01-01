@@ -314,6 +314,7 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                 }
             }
 
+            Ext2NoteWrite(Irp, Irp->IoStatus.Status);
             Ext2CompleteRequest(Irp, FALSE, IO_NO_INCREMENT);
         }
 

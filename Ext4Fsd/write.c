@@ -1746,6 +1746,13 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                               &(Irp->IoStatus));
                 ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
+                /* the other bytes of these pages are thrown away below */
+                if ((ByteOffset.LowPart | Length) & (PAGE_SIZE - 1)) {
+                    Irp->IoStatus.Status = Ext2CheckRefused(Vcb, Fcb,
+                                               ByteOffset.QuadPart, Length,
+                                               Irp->IoStatus.Status);
+                }
+
                 if (!NT_SUCCESS(Irp->IoStatus.Status)) {
                     Status = Irp->IoStatus.Status;
                     __leave;
@@ -2028,7 +2035,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                        data written to the disk. */
                     if (ByteOffset.QuadPart > Fcb->Header.ValidDataLength.QuadPart &&
                         Fcb->SectionObject.DataSectionObject != NULL) {
-                        CcFlushCache(&Fcb->SectionObject, NULL, 0, &Irp->IoStatus);
+                        Ext2FlushCache(Fcb, NULL, 0, &Irp->IoStatus);
                         if (!NT_SUCCESS(Irp->IoStatus.Status)) {
                             Status = Irp->IoStatus.Status;
                             __leave;

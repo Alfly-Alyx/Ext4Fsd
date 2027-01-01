@@ -50,6 +50,7 @@ Ext2CompleteIrpContext (
         Irp->IoStatus.Status = Status;
         bPrint = !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_REQUEUED);
 
+        Ext2NoteWrite(Irp, Status);
         Ext2CompleteRequest(
             Irp, bPrint, (CCHAR)(NT_SUCCESS(Status)?
                                  IO_DISK_INCREMENT : IO_NO_INCREMENT) );
@@ -653,8 +654,7 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 /* Only what is read is written. Don't purge anything, as fastfat
                    does: the rest of the cache can have data that is not on the
                    disk yet, and an antivirus reads the new files this way. */
-                CcFlushCache(&Fcb->SectionObject,
-                             &ByteOffset,
+                Ext2FlushCache(Fcb, &ByteOffset,
                               Length,
                              &Irp->IoStatus );
                 if (!NT_SUCCESS(Irp->IoStatus.Status))

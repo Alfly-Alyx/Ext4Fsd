@@ -407,6 +407,8 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
             Ext2JournalDataEnd(pContext->Vcb);
         }
 
+        Ext2NoteWrite(pContext->MasterIrp, pContext->MasterIrp->IoStatus.Status);
+
         /* release the locked resource acquired by the caller */
         if (pContext->Resource) {
             ExReleaseResourceForThread(pContext->Resource, pContext->ThreadId);
