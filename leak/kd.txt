@@ -1,0 +1,13 @@
+.symopt+ 0x40
+.reload /i Ext2Fsd.sys
+.bugcheck
+!vm 1
+!poolused /t 12 2
+!poolused /t 12 4
+!running -it
+!locks
+!stacks 2 Ext2Fsd
+!process 0 17 powershell.exe
+!exqueue f
+!defwrites
+q

@@ -3,6 +3,7 @@
 compares what is allocated (pool of Windows by tag, counters of the driver) after the same number of them, twice."""
 import hashlib, json, base64, os, queue, random, re, shutil, socket, struct, subprocess, sys, threading, time
 W, OUT, NAME = '/mnt/w', 'out', sys.argv[1]; ONLY = [x for x in (sys.argv[2] if len(sys.argv) > 2 else '').split(',') if x]
+STOP = 'stop' in ONLY; ONLY = [x for x in ONLY if x != 'stop'] # keeps the memory dump of the first hang
 T0 = time.time(); results = []; resets = 0
 def say(*a):
     l = '%7.1f ' % (time.time() - T0) + ' '.join(str(x) for x in a); print(l, flush=True); open(OUT + '/log.txt', 'a').write(l + '\n')
@@ -94,7 +95,8 @@ def recover(tag):
     screen(tag + '-after-nmi'); 
     while not hello.empty(): hello.get()
     for k in list(plugged): mon('device_del ' + k); plugged.discard(k)
-    if resets > 5: raise SystemExit('too many hangs')
+    if resets > 5 or STOP: raise SystemExit('too many hangs')
+    for x in TABLE: arm(x, 0)
     mon('system_reset'); hello.get(timeout=900); time.sleep(5)
 plugged = set(); nplug = 0
 def plug(serial, letter):
@@ -241,11 +243,11 @@ ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(t
 N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, slash=300, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'OWNR', 'Q'), ('refused NTFS', refused, 'WERN', 'P')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'OWNR', 'Q'), ('NTFS refuses', refused, 'WERN', 'P')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
-PART += 1; TESTS.insert(4, ('owned OWNR', simple, 'owned', 'OWNR', 'Q', 400))
+TESTS.append(('refused again', refused, 'WERR', 'W')); PART += 1; TESTS.insert(4, ('owned OWNR', simple, 'owned', 'OWNR', 'Q', 400))
 if ONLY == ['part1']: TESTS, ONLY = TESTS[:PART], []
 if ONLY == ['part2']: TESTS, ONLY = TESTS[PART:], []
 code = 0

@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: master, ref: master } ] } }
+    strategy: { matrix: { include: [ { n: next, ref: test/next }, { n: fix, ref: test/next } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ master ], part: [ 'mount EXT4,owned,volshare EXT4,usb idle,usb busy,service' ] } }
+    strategy: { fail-fast: false, matrix: { n: [ next, fix ], part: [ 'stop,refused' ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -47,3 +47,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "dump-${{ matrix.n }}-${{ strategy.job-index }}", path: leak/dump, if-no-files-found: ignore, compression-level: 0, retention-days: 1 }
+  kd:
+    needs: vm
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
+          gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -p 'dump-*' -D d
+          foreach ($z in Get-ChildItem d -Recurse -Filter *.zst) { $n = $z.Directory.Name -replace '^dump-(\w+)-.*', '$1'; gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n "sys-$n" -D "s-$n"
+            "########## $n"; zstd -q -d $z.FullName -o x.dmp; & $kd -z x.dmp -y "$pwd\s-$n;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i "$pwd\s-$n" -cf leak\kd.txt > l.txt; Get-Content l.txt -TotalCount 6000; Remove-Item x.dmp }
+          exit 0
