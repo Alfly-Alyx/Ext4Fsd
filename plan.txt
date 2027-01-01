@@ -102,6 +102,7 @@ s2 next-damaged damaged next
 s2 next-raid raid next
 s2 next-use damaged next gui5
 f2 next-fskey1 fskey next write
+f2 next-lvm lvm next
 f2 next-fswrite fswrite next
 f2 next-fskey2 fskey next write
 f2 next-fskey3 fskey next write
@@ -109,3 +110,6 @@ q1 all-dataloss dataloss all
 q1 all-journaling journal all
 q1 all-churn churn all
 q1 all-repair-limited repair all limited
+t1 next-lvm lvm next
+t1 next-raid raid next
+t1 next-bitlocker bitlocker next
