@@ -2,18 +2,16 @@
 # the signed files of the 0.71 release, the service and the tools are compiled here.
 param($doc)
 $ErrorActionPreference = 'Stop'; $dir = "$env:ProgramFiles\Ext2Fsd"; $s32 = "$env:windir\System32"; $here = "$pwd"
-# a chcp typed in the block makes cmd forget the lines that follow it
-chcp 437 | Out-Null
+pip install -q pywinpty; if ($LASTEXITCODE) { throw 'pywinpty' }
 $fail = 0; function Check($t, $ok) { if ($ok) { Write-Host "ok: $t" } else { Write-Host "FAIL: $t"; $script:fail++ } }
 $text = [IO.File]::ReadAllText("$here\$doc", [Text.Encoding]::UTF8) -replace "`r", ''
 $b = @([regex]::Matches($text, '(?s)```bat\n(.*?)```') | ForEach-Object { $_.Groups[1].Value }); $typed = @()
 function Run-Block($name, $pattern) {
   $m = @($b | Where-Object { $_ -match $pattern }); if ($m.Count -ne 1) { Check "one block for $name, found $($m.Count)" $false; return }
   Write-Host "=== $name"; if ($script:typed -notcontains $m[0]) { $script:typed += $m[0] }
-  [IO.File]::WriteAllText("$here\in.txt", ($m[0] -replace "`n", "`r`n") + "exit`r`n", [Text.Encoding]::GetEncoding(437))
-  $p = Start-Process cmd.exe -ArgumentList '/d' -WorkingDirectory $dir -RedirectStandardInput "$here\in.txt" -RedirectStandardOutput "$here\out.txt" -RedirectStandardError "$here\err.txt" -PassThru -NoNewWindow
-  $null = $p.Handle; if (!$p.WaitForExit(180000)) { $p.Kill(); Check "$name ended" $false }
-  Get-Content "$here\out.txt" | Where-Object { $_ -match '\S' } | Out-Host; Get-Content "$here\err.txt" | ForEach-Object { "stderr: $_" } | Out-Host
+  [IO.File]::WriteAllText("$here\in.txt", $m[0] + 'exit', (New-Object Text.UTF8Encoding $false)); Remove-Item "$here\out.txt" -EA 0
+  python "$PSScriptRoot\paste.py" "$here\in.txt" $dir "$here\out.txt"; if ($LASTEXITCODE) { Check "$name ended" $false }
+  (Get-Content "$here\out.txt" -Raw -Encoding utf8) -replace '\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[A-Za-z]', '' -split "`r?`n" | Where-Object { $_ -match '\S' } | Out-Host
   # regsvr32 ends with a message box that nobody closes here
   Start-Sleep 4; Get-Process regsvr32 -EA 0 | Stop-Process -Force }
 function Running($s) { [bool](sc.exe query $s | Select-String RUNNING) }
@@ -33,7 +31,7 @@ $copied = @([regex]::Matches($text, '(?m)System32\\(uext\d\.dll)$') | ForEach-Ob
 $ErrorActionPreference = 'Continue'
 foreach ($l in [regex]::Matches($text, '(?m)^\| `([^`]+)` \|')) { Check "listed file $($l.Groups[1].Value)" (Test-Path "$dir\$($l.Groups[1].Value)") }
 $had = Test-Path $s32\uraw.dll; "uraw.dll before: $had"
-$menu = 'HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check'; $vf = 'HKLM:\SOFTWARE\VolFormat'; $chk = Join-Path $vf 'Checkers'; $keys = 'Drive', 'Folder' | ForEach-Object { "HKLM:\SOFTWARE\Classes\$_\shellex\ContextMenuHandlers\Ext2Fsd" }
+$menu = 'HKLM:\SOFTWARE\Classes\Drive\shell\Ext2Fsd.Check'; $vf = 'HKLM:\SOFTWARE\VolFormat'; $chk = Join-Path $vf 'Checkers'; $keys = 'Drive', 'Folder' | Where-Object { $_ -eq 'Drive' -or ($key -and (Select-String -Quiet 'Folder\\\\shellex' Ext2Key\extkey.cpp)) } | ForEach-Object { "HKLM:\SOFTWARE\Classes\$_\shellex\ContextMenuHandlers\Ext2Fsd" }
 function Checker($v) { $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\VolFormat\Checkers\ext2/ext3/ext4'); if ($k) { $k.GetValue($v) } }
 function Task-Exists { schtasks /query /tn Ext2Fsd\Optimize 2>$null | Out-Null; $LASTEXITCODE -eq 0 }
 
