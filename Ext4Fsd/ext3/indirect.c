@@ -241,14 +241,16 @@ Ext2GetBlock(
             if (bAlloc) {
 
                 /* we need allocate new block and zero all data in case
-                   it's an in-direct block. Index stores the new block no. */
+                   it's an in-direct block. Index stores the new block no.
+                   It's a data block when Layer is 1: zeros that the cache of
+                   the volume writes later would replace the data. */
                 ULONG   Count = 1;
                 Status = Ext2ExpandLast(
                              IrpContext,
                              Vcb,
                              Mcb,
                              Base,
-                             Layer,
+                             Layer - 1,
                              NULL,
                              Hint,
                              &pData[Slot],
