@@ -21,6 +21,246 @@ extern PEXT2_GLOBAL Ext2Global;
 #endif
 
 
+/*
+ * Nothing in an ext2 or ext3 volume marks a block as never written. If a file
+ * became longer before its data was on the disk, it would have what a deleted
+ * file has left there after a power cut. So the new blocks of a file without
+ * extents are only promised: they are counted, and allocated when the data is
+ * written to the disk. Until then the file has a hole there, that is read as
+ * zeros.
+ */
+
+BOOLEAN
+Ext2CanPromise(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb
+)
+{
+    return !INODE_HAS_EXTENT(&Mcb->Inode) && !IsMcbDirectory(Mcb) &&
+           !IsMcbSpecialFile(Mcb);
+}
+
+/* How many index blocks start before the block Index of a file ? */
+static ULONGLONG
+Ext2CountIndex(
+    IN PEXT2_VCB    Vcb,
+    IN ULONGLONG    Index
+)
+{
+    ULONGLONG   Slots = BLOCK_SIZE / 4;
+    ULONGLONG   Count, Part;
+
+    if (Index <= EXT2_NDIR_BLOCKS) {
+        return 0;
+    }
+    Index -= EXT2_NDIR_BLOCKS;
+    Count = 1;
+
+    if (Index <= Slots) {
+        return Count;
+    }
+    Index -= Slots;
+    Part = min(Index, Slots * Slots);
+    Count += 1 + (Part + Slots - 1) / Slots;
+
+    if (Index <= Slots * Slots) {
+        return Count;
+    }
+    Index -= Slots * Slots;
+    Count += 1 + (Index + Slots * Slots - 1) / (Slots * Slots) +
+             (Index + Slots - 1) / Slots;
+
+    return Count;
+}
+
+/* Keep blocks free for a file from Start to End. Fails if the volume is full,
+   since a program can't get an error any more when the cache is written. The
+   caller owns both resources of the file, so none of its pages are written. */
+NTSTATUS
+Ext2PromiseBlocks(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        Start,
+    IN ULONG        End
+)
+{
+    ULONGLONG   Index, Wanted;
+    ULONG       First;
+    NTSTATUS    Status = STATUS_SUCCESS;
+
+    if (End > Vcb->max_data_blocks) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* all was written: start again from the end of the file */
+    if (Mcb->Promised == 0) {
+        InterlockedExchangeAdd(&Vcb->Promised, -(LONG)Mcb->PromisedIndex);
+        Mcb->PromisedIndex = 0;
+        Mcb->PromisedStart = Mcb->PromisedEnd = Start;
+    }
+
+    First = max(Mcb->PromisedEnd, Start);
+    if (End > First) {
+
+        Index = Ext2CountIndex(Vcb, End) -
+                Ext2CountIndex(Vcb, Mcb->PromisedStart);
+        if (Mcb->PromisedStart > EXT2_NDIR_BLOCKS &&
+            !Ext2IsRangeMapped(Vcb, Mcb,
+                ((LONGLONG)Mcb->PromisedStart - 1) << BLOCK_BITS, 1)) {
+            /* there is a hole before, maybe also in the index blocks */
+            Index += 3;
+        }
+        Index = max(Index, Mcb->PromisedIndex);
+        Wanted = (ULONGLONG)(End - First) + Index - Mcb->PromisedIndex;
+
+        /* Ext2NewBlock looks at the free blocks with this lock */
+        ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+        if (Wanted > Ext2AvailableBlocks(Vcb) || Wanted > MAXLONG) {
+            Status = STATUS_DISK_FULL;
+        } else {
+            InterlockedExchangeAdd(&Vcb->Promised, (LONG)Wanted);
+        }
+        ExReleaseResourceLite(&Vcb->MetaBlock);
+
+        if (NT_SUCCESS(Status)) {
+            Mcb->Promised += End - First;
+            Mcb->PromisedIndex = (ULONG)Index;
+            Mcb->PromisedEnd = End;
+        }
+    }
+
+    return Status;
+}
+
+/* The file was made shorter, it has now End blocks. Or it's not used any more
+   and End is 0. None of its pages are being written. */
+VOID
+Ext2ForgetPromise(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        End
+)
+{
+    ULONGLONG   Block;
+    ULONG       i, Mapped, Count = 0;
+
+    if (Mcb->PromisedEnd > End) {
+
+        for (i = Mcb->PromisedStart; i < End && Mcb->Promised; i += Mapped) {
+            Block = Mapped = 0;
+            if (!IsZoneInited(Mcb) ||
+                !Ext2LookupBlockExtent(Vcb, Mcb, i, &Block, &Mapped)) {
+                /* nothing is known about what follows */
+                Mapped = End - i;
+                Block = 0;
+            }
+            Mapped = min(max(Mapped, 1), End - i);
+            if (Block == 0) {
+                Count += Mapped;
+            }
+        }
+        Count = min(Count, Mcb->Promised);
+
+        InterlockedExchangeAdd(&Vcb->Promised,
+                               -(LONG)(Mcb->Promised - Count));
+        Mcb->Promised = Count;
+        Mcb->PromisedEnd = max(End, Mcb->PromisedStart);
+
+        if (Count == 0) {
+            InterlockedExchangeAdd(&Vcb->Promised, -(LONG)Mcb->PromisedIndex);
+            Mcb->PromisedIndex = 0;
+        }
+    }
+}
+
+/* How many of these blocks of a file were promised ? */
+static ULONG
+Ext2CountPromised(
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        Layer,
+    IN ULONG        Base,
+    IN ULONG        Number
+)
+{
+    ULONG   Start, End;
+
+    if (Mcb->Promised == 0) {
+        return 0;
+    }
+    if (Layer > 0) {
+        return min(Number, Mcb->PromisedIndex);
+    }
+
+    Start = max(Base, Mcb->PromisedStart);
+    End = min(Base + Number, Mcb->PromisedEnd);
+
+    return (End > Start) ? min(End - Start, Mcb->Promised) : 0;
+}
+
+/* These blocks of a file are allocated */
+static VOID
+Ext2KeepPromise(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        Layer,
+    IN ULONG        Base,
+    IN ULONG        Number
+)
+{
+    Number = Ext2CountPromised(Mcb, Layer, Base, Number);
+    if (Number == 0) {
+        return;
+    }
+
+    if (Layer > 0) {
+        Mcb->PromisedIndex -= Number;
+    } else {
+        Mcb->Promised -= Number;
+        if (Mcb->Promised == 0) {
+            Number += Mcb->PromisedIndex;
+            Mcb->PromisedIndex = 0;
+        }
+    }
+    InterlockedExchangeAdd(&Vcb->Promised, -(LONG)Number);
+}
+
+/* Allocate blocks of a file for data that is being written. Pages of the cache
+   can be written by several threads. */
+NTSTATUS
+Ext2AllocateIndirect(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Index,
+    OUT PULONG              pBlock,
+    IN OUT PULONG           Number
+)
+{
+    LARGE_INTEGER   Size;
+    ULONG           End;
+    NTSTATUS        Status;
+
+    ExAcquireResourceExclusiveLite(&Vcb->PromiseLock, TRUE);
+    __try {
+
+        /* all of them at once. What is missing then is tried again below. */
+        if (Index < Vcb->max_data_blocks) {
+            End = Index + min(*Number, Vcb->max_data_blocks - Index);
+            if (End > Index + 1) {
+                Ext2ExpandIndirect(IrpContext, Vcb, Mcb, Index, End, &Size);
+            }
+        }
+
+        Status = Ext2MapIndirect(IrpContext, Vcb, Mcb, Index, TRUE,
+                                 pBlock, Number);
+
+    } __finally {
+        ExReleaseResourceLite(&Vcb->PromiseLock);
+    }
+
+    return Status;
+}
+
 NTSTATUS
 Ext2ExpandLast(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -55,6 +295,15 @@ Ext2ExpandLast(
         INC_MEM_COUNT(PS_BLOCK_DATA, pData, BLOCK_SIZE);
     }
 
+    /* the volume can have no other free blocks than those that were promised */
+    if (IrpContext) {
+        if (Ext2CountPromised(Mcb, Layer, Base, *Number)) {
+            SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED);
+        } else {
+            ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED);
+        }
+    }
+
     /* allocate block from disk */
     Status = Ext2NewBlock(
                  IrpContext,
@@ -65,9 +314,15 @@ Ext2ExpandLast(
                  Number
              );
 
+    if (IrpContext) {
+        ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_PROMISED);
+    }
+
     if (!NT_SUCCESS(Status)) {
         goto errorout;
     }
+
+    Ext2KeepPromise(Vcb, Mcb, Layer, Base, *Number);
 
     /* increase inode i_blocks */
     Mcb->Inode.i_blocks += (*Number << (BLOCK_BITS - 9));

@@ -994,7 +994,15 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             if (NT_SUCCESS(Status)) {
 
+                BOOLEAN     bShorter = EndOfFile.QuadPart < Fcb->Header.FileSize.QuadPart;
+
                 Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size = EndOfFile.QuadPart;
+
+                /* if the file grows again and the power is cut before the new
+                   data is written, the old data would be back */
+                if (bShorter) {
+                    Ext2ZeroBlockEnd(IrpContext, Vcb, Mcb, EndOfFile.QuadPart);
+                }
 
                 /* otherwise the old data would be valid again if the file grows */
                 if (Fcb->Header.ValidDataLength.QuadPart > EndOfFile.QuadPart) {
@@ -1228,8 +1236,13 @@ Ext2BlockMap(
         status = Ext2MapExtent(IrpContext, Vcb, Mcb, Index,
                                bAlloc, pBlock, Number );
 	} else {
-        status = Ext2MapIndirect(IrpContext, Vcb, Mcb, Index,
-                                 bAlloc, &Block, Number );
+        if (bAlloc && !IsMcbDirectory(Mcb)) {
+            status = Ext2AllocateIndirect(IrpContext, Vcb, Mcb, Index,
+                                          &Block, Number );
+        } else {
+            status = Ext2MapIndirect(IrpContext, Vcb, Mcb, Index,
+                                     bAlloc, &Block, Number );
+        }
         *pBlock = Block;
     }
 
@@ -1270,6 +1283,7 @@ Ext2ExpandFile(
     } else {
 
         BOOLEAN do_expand;
+        PIRP    Irp = IrpContext ? IrpContext->Irp : NULL;
 
 #if EXT2_PRE_ALLOCATION_SUPPORT
         do_expand = TRUE;
@@ -1280,7 +1294,28 @@ Ext2ExpandFile(
         if (!do_expand)
             goto errorout;
 
-        status = Ext2ExpandIndirect(IrpContext, Vcb, Mcb, Start, End, Size);
+        /* a write without the cache has the data of the new blocks */
+        if (Ext2CanPromise(Vcb, Mcb) &&
+            !(Irp && IsFlagOn(Irp->Flags, IRP_NOCACHE) &&
+              IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_WRITE)) {
+
+            status = Ext2PromiseBlocks(Vcb, Mcb, Start, End);
+            if (!NT_SUCCESS(status)) {
+                Size->QuadPart = ((LONGLONG) Start) << BLOCK_BITS;
+            }
+            goto errorout;
+        }
+
+        if (!IsMcbDirectory(Mcb)) {
+            ExAcquireResourceExclusiveLite(&Vcb->PromiseLock, TRUE);
+        }
+        __try {
+            status = Ext2ExpandIndirect(IrpContext, Vcb, Mcb, Start, End, Size);
+        } __finally {
+            if (!IsMcbDirectory(Mcb)) {
+                ExReleaseResourceLite(&Vcb->PromiseLock);
+            }
+        }
     }
 
 errorout:
@@ -1301,6 +1336,10 @@ Ext2TruncateFile(
 		status = Ext2TruncateExtent(IrpContext, Vcb, Mcb, Size);
     } else {
 		status = Ext2TruncateIndirect(IrpContext, Vcb, Mcb, Size);
+        if (NT_SUCCESS(status)) {
+            Ext2ForgetPromise(Vcb, Mcb, (ULONG)((Size->QuadPart + BLOCK_SIZE - 1)
+                                                >> BLOCK_BITS));
+        }
 	}
 
     /* check and clear data/meta mcb extents */

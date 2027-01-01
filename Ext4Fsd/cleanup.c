@@ -239,10 +239,12 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                         LARGE_INTEGER ZeroEnd = Fcb->Header.AllocationSize;
                         BOOLEAN       Zeroed;
 
-                        /* the new blocks of extents are marked as unwritten, but
-                           not the block with the old end of the file */
+                        /* the new blocks of extents are marked as unwritten, and
+                           those of other files are not allocated yet, but not the
+                           block with the old end of the file */
                     #if EXT2_PRE_ALLOCATION_SUPPORT
-                        if (INODE_HAS_EXTENT(Fcb->Inode))
+                        if (INODE_HAS_EXTENT(Fcb->Inode) ||
+                            Ext2CanPromise(Vcb, Fcb->Mcb))
                     #endif
                         {
                             ZeroEnd.QuadPart = CEILING_ALIGNED(ULONGLONG,

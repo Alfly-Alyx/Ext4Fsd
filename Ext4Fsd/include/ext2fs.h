@@ -629,6 +629,10 @@ typedef struct _EXT2_VCB {
     // Resource for metadata (block)
     ERESOURCE                   MetaBlock;
 
+    // Blocks of files without extents are allocated by one thread at a time.
+    // Taken after the locks of the file, and before MetaBlock.
+    ERESOURCE                   PromiseLock;
+
     // Resource for Mcb (Meta data control block)
     ERESOURCE                   McbLock;
 
@@ -636,6 +640,9 @@ typedef struct _EXT2_VCB {
     ERESOURCE                   FcbLock;
     LIST_ENTRY                  FcbList;
     ULONG                       FcbCount;
+
+    // Free blocks that can only be used by the files they were promised to
+    LONG                        Promised;
 
     // Mcb list
     ULONG                       NumOfMcb;
@@ -910,6 +917,16 @@ struct _EXT2_MCB {
 	// Metablocks
     LARGE_MCB                       MetaExts;
 
+    // File without extents: its blocks from PromisedStart to PromisedEnd are only
+    // allocated when their data is written to the disk. Promised of them still
+    // have to be, and maybe PromisedIndex index blocks: they are kept free.
+    // They change with both resources of the file, or when its pages are written,
+    // with Vcb->PromiseLock.
+    ULONG                           PromisedStart;
+    ULONG                           PromisedEnd;
+    ULONG                           Promised;
+    ULONG                           PromisedIndex;
+
     // Time stamps
     LARGE_INTEGER                   CreationTime;
     LARGE_INTEGER                   LastWriteTime;
@@ -1073,6 +1090,7 @@ typedef struct ext2_icb {
 #define IRP_CONTEXT_FLAG_REQUEUED        (0x00000200)
 #define IRP_CONTEXT_FLAG_USER_IO         (0x00000400)
 #define IRP_CONTEXT_FLAG_FILE_BUSY       (0x00001000)
+#define IRP_CONTEXT_FLAG_PROMISED        (0x00002000)
 
 
 #define Ext2CanIWait() (!IrpContext || IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT))
@@ -2507,6 +2525,37 @@ Ext2MapIndirect(
     OUT PULONG              Number
 );
 
+BOOLEAN
+Ext2CanPromise(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb
+);
+
+NTSTATUS
+Ext2PromiseBlocks(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        Start,
+    IN ULONG        End
+);
+
+VOID
+Ext2ForgetPromise(
+    IN PEXT2_VCB    Vcb,
+    IN PEXT2_MCB    Mcb,
+    IN ULONG        End
+);
+
+NTSTATUS
+Ext2AllocateIndirect(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Index,
+    OUT PULONG              pBlock,
+    IN OUT PULONG           Number
+);
+
 NTSTATUS
 Ext2ExpandIndirect(
     PEXT2_IRP_CONTEXT IrpContext,
@@ -3137,6 +3186,22 @@ Ext2IsRangeMapped (
     IN LONGLONG         Offset,
     IN ULONG            Length
     );
+
+BOOLEAN
+Ext2IsRangeReady (
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_MCB        Mcb,
+    IN LONGLONG         Offset,
+    IN ULONG            Length
+    );
+
+VOID
+Ext2ZeroBlockEnd (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_MCB         Mcb,
+    IN LONGLONG          Offset
+);
 
 NTSTATUS
 Ext2ZeroLastBlock (
