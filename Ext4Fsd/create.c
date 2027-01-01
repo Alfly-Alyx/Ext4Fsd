@@ -2145,6 +2145,11 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
         }
         VcbResourceAcquired = TRUE;
 
+        if (IsFlagOn(Vcb->Flags, VCB_DISMOUNTING)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+
         Ext2VerifyVcb(IrpContext, Vcb);
 
         if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {

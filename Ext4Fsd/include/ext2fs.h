@@ -941,6 +941,8 @@ typedef struct _EXT2_VCB {
 #define VCB_DEVICE_REMOVED      0x00008000
 #define VCB_RAID_MIRROR         0x00010000  /* one disk of a Linux RAID1 */
 #define VCB_METADATA_LOST       0x00020000  /* a lost write was reported */
+#define VCB_DISMOUNTING         0x00100000  /* nothing new may be written */
+#define VCB_WRITES_STOPPED      0x00200000  /* nor what is in the cache */
 #define VCB_MARKED_IN_USE       0x00040000  /* EXT4_VALID_FS was cleared */
 #define VCB_JOURNAL_RECOVER     0x00080000
 #define VCB_ARRIVAL_NOTIFIED    0x00800000
@@ -2653,6 +2655,12 @@ Ext2CheckDismount (
     IN PEXT2_IRP_CONTEXT IrpContext,
     IN PEXT2_VCB         Vcb,
     IN BOOLEAN           bForce   );
+
+VOID
+Ext2RefuseWrites (IN PEXT2_VCB Vcb);
+
+VOID
+Ext2StopWrites (IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
