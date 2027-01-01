@@ -38,4 +38,4 @@ study   test/resize-study                   setup
 once119 f4a3601                            sys once
 oncenext 2f6cd60                           sys once
 # log: writes to the debug port what each volume was asked for, only for the suite bdelock
-nextlog f9442d1                             sys uext log
+nextlog efb8640                             sys uext log
