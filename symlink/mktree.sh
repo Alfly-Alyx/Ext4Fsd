@@ -29,4 +29,5 @@ mkdir late; ln -s later.txt late/link; w sw/cfg old; ln -s cfg sw/link
 # issue 51
 head -c 5000000 /dev/zero > big.bin; ln -s big.bin biglink; mkdir mk loop; ln -s b loop/a; ln -s a loop/b; ln -s c/x loop/c
 w lh/x linux; mkdir lh/in; ln lh/x lh/y; ln lh/x lh/in/z; ln -s y lh/s1; ln -P lh/s1 lh/s2
+mkdir -p perm/d555; for m in 444 644 555 755 464; do w perm/f$m $m; chmod $m perm/f$m; done; chmod 555 perm/d555
 cd /; stat -c '%n blocks %b size %s' $M/slash/*link; umount $M; e2fsck -fn $L | tail -1; losetup -d $L

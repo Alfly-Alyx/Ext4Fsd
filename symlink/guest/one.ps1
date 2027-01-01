@@ -37,6 +37,7 @@ $i = New-Object IO.DriveInfo X; Note "file system $($i.DriveFormat), label $($i.
 if ($what -like '*extra') { . $T\extra.ps1; exit 0 }
 if ($what -like '*long') { . $T\long.ps1; exit 0 }
 if ($what -like '*path') { . $T\path.ps1; exit 0 }
+if ($what -like '*ro') { . $T\path-types.ps1; . $T\ro.ps1; exit 0 }
 if ($what -like '*hard') { . $T\hard.ps1; exit 0 }
 # issue 18
 foreach ($p in '', 'abs-') { foreach ($d in 'bin', 'sbin', 'lib', 'lib32', 'lib64', 'libx32') { Ck "18 list $p$d" { N "X:\$p$d" } @{ bin = 1503; sbin = 400; lib = 151; lib32 = 1; lib64 = 1; libx32 = 1 }[$d] } }

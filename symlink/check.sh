@@ -19,5 +19,6 @@ ck "hard link count" "$(stat -c %h x/lh/y 2>&1)" 2; ck "hard link content" "$(ca
 ck "windows hard links" "$(stat -c %h x/hl/g.txt 2>&1) $([ x/hl/f.txt -ef x/hl/g.txt ] && echo same)" "2 same"
 ck "moved directory" "$(ls x/cmp/md2/d 2>&1)" z.txt
 T="../$(printf 'B%.0s' $(seq 1 80))/t.txt"; for i in $(seq 1 12); do ck "long link n$i" "$(readlink x/long/k/n$i) $(cat x/long/k/n$i 2>&1)" "$T target B"; done; for i in 58 59 60 61 200; do ck "link of $i characters" "$(readlink x/long/k/s$i)" "$(printf 'C%.0s' $(seq 1 $i))"; done; ck 'links invalid for e2fsck' "$(grep -c 'is invalid' /mnt/w/fsck)" 0
+ck "read-only modes" "$(cd x/perm; stat -c %n:%a f* | tr '\n' ' ')" "f444:444 f464:464 f555:755 f644:644 f755:755 "; w=$(stat -c %a x/perm/win x/perm/wd | tr '\n' ' '); ck "attribute set by Windows, $w" "$((0$(echo $w | cut -d' ' -f1) & 0200)) $((0$(echo $w | cut -d' ' -f2) & 0200))" "0 128"
 find x -type l -printf '%P -> %l\n' | grep -F '\' && echo "LINUX FAIL backslash in a link"
 ls -laR x/hl x/lh; ls -la x x/abs x/cmp/tree x/del x/mv x/mv/dst x/slash x/mk x/sw x/late; umount x

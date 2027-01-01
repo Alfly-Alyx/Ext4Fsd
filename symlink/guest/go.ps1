@@ -14,7 +14,7 @@ foreach ($d in 'LNK4', 'LNK3') {
   $k = Get-Disk | ? { $_.SerialNumber.Trim() -eq $d }; Note "=== $d disk $($k.Number)"
   Set-Disk $k.Number -IsOffline $false; Set-Disk $k.Number -IsReadOnly $false; Start-Sleep 2
   "select disk $($k.Number)", 'select partition 1', 'assign letter=X' | Set-Content C:\t\dp.txt; Note ((diskpart /s C:\t\dp.txt | Select-Object -Last 2) -join ' ')
-  $ok = (Run "long $d" 300 "$d-long") -and (Run "test $d" 420 $d) -and (Run "extra $d" 420 "$d-extra") -and (Run "hard $d" 300 "$d-hard") -and (Run "path $d" 420 "$d-path") -and (Run "dismount $d" 90 'dismount')
+  $ok = (Run "long $d" 300 "$d-long") -and (Run "test $d" 420 $d) -and (Run "extra $d" 420 "$d-extra") -and (Run "hard $d" 300 "$d-hard") -and (Run "path $d" 420 "$d-path") -and (Run "read-only $d" 300 "$d-ro") -and (Run "dismount $d" 90 'dismount')
   if (!$ok) { 'select volume X', 'remove letter=X' | Set-Content C:\t\dp.txt; $p = Start-Process diskpart '/s C:\t\dp.txt' -PassThru; if (!$p.WaitForExit(30000)) { Note 'letter X still in use, stopping'; break } }
 }
 Note 'FIN'
