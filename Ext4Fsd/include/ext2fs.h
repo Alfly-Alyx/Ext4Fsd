@@ -2202,6 +2202,13 @@ Ext2TruncateFile (
     PEXT2_MCB Mcb,
     PLARGE_INTEGER AllocationSize );
 
+VOID
+Ext2FreeNewBlocks (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB Vcb,
+    IN PEXT2_FCB Fcb,
+    IN LONGLONG OldAllocation );
+
 NTSTATUS
 Ext2IsFileRemovable(
     IN PEXT2_IRP_CONTEXT    IrpContext,

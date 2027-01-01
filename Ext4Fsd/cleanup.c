@@ -228,6 +228,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             if (Fcb->OpenHandleCount == 0 && FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE |
+                                                                FCB_ALLOC_IN_WRITE |
                                                                 FCB_ALLOC_IN_SETINFO) ){
 
                 if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_SETINFO)) {
@@ -273,7 +274,12 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     }
                 }
 
-                if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE)) {
+                /* the blocks after the end of the file were allocated in advance,
+                   they are freed as NTFS does. Nothing marks them in an ext2 or
+                   ext3 volume, and e2fsck would make the file longer. */
+                if (FlagOn(Fcb->Flags, FCB_ALLOC_IN_CREATE) ||
+                    Fcb->Header.AllocationSize.QuadPart >=
+                    Fcb->Mcb->Inode.i_size + BLOCK_SIZE) {
 
                     LARGE_INTEGER Size;
 
@@ -287,7 +293,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
                         Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
                         Fcb->Header.AllocationSize = Size;
-                        Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size;
+                        Fcb->Header.FileSize.QuadPart = Fcb->Mcb->Inode.i_size;
                         if (Fcb->Header.ValidDataLength.QuadPart > Fcb->Header.FileSize.QuadPart)
                             Fcb->Header.ValidDataLength.QuadPart = Fcb->Header.FileSize.QuadPart;
                         if (CcIsFileCached(FileObject)) {
