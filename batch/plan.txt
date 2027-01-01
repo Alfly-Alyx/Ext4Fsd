@@ -1,12 +1,12 @@
 # part|directory|driver (std, or a name that build.ps1 knows)|limit in minutes|arguments of run.sh
-p1|journal|std|100|after
+p1|defrag|std|80|again1
 p1|journal|std|100|tails
-p1|journal|memory|100|memory
-p2|write-error|strace|60|strace dm
 p2|journal|aimed|100|aimed
 p2|journal|aimold|100|aimold
-p3|defrag|std|80|busy
-p3|defrag|std|40|grow1
-p4|leak|std|104|next 'usb busy,refused'
-p4|journal|std|100|pulls
+p2|journal|std|100|after
 p2|write-error|std|60|kept dm
+p2|leak|std|104|next 'usb busy,refused'
+p3|defrag|std|80|again4
+p3|journal|memory|100|memory
+p4|defrag|std|80|again5
+p4|bluescreen|std|60|next reformat
