@@ -53,6 +53,9 @@ public static class X2 { [DllImport("kernel32", SetLastError=true, CharSet=CharS
   if (x && y) both++; else if (x || y) one++; else none++; if (Directory.GetFiles(d, "f*", SearchOption.AllDirectories).Length != 2) lost++; } Last = r + ": one " + one + ", none " + none; return "both " + both + " lost " + lost; } public static string Last; }
 '@
 PSame 'crossed moves' { param($r) mkdir $r\cross | Out-Null; $o = [X2]::Go("$r\cross", 300); Note "crossed $([X2]::Last)"; cmd /c "rd /s /q $r\cross"; "$o $(Test-Path $r\cross)" }
+PSame 'only the case changes' { param($r) $d = "$r\cs"; mkdir $d | Out-Null; foreach ($i in 1..40) { [IO.File]::WriteAllText("$d\name$i", "$i") }; mkdir $d\dir1, $d\dir2 | Out-Null; foreach ($i in 1..10) { [IO.File]::Delete("$d\name$i") }; [void][M]::Ln("$d\lnk", "$d\name40")
+  $o = foreach ($i in 11..40) { [M]::Mv("$d\name$i", "$d\NAME$i", 0) }; $o += foreach ($n in 'dir1', 'dir2', 'lnk') { [M]::Mv("$d\$n", "$d\$($n.ToUpper())", 0) }; $o += [M]::Mv("$d\NAME11", "$d\name12", 1)
+  $x = "$(($o | select -Unique) -join ',') $((Get-ChildItem $d | % { $_.Name } | sort -CaseSensitive) -join ',')"; cmd /c "rd /s /q $d"; "$x $(Test-Path $d)" }
 PSame 'dead directory link' { param($r) mkdir $r\gone | Out-Null; cmd /c "mklink /d $r\g1 gone & mklink /d $r\g2 gone & rd $r\gone" | Out-Null; "$([V]::Rd("$r\g1")) $(cmd /c "rd $r\g2 2>&1") $(Test-Path $r\g1) $((Get-ChildItem $r | ? Name -like 'g*').Count)" }
 PSame 'rd of a file' { param($r) "$([V]::Rd("$r\src\a")) $(Test-Path $r\src\a)" }
 PSame 'everything is deleted' { param($r) $o = "$(cmd /c "rd /s /q $r 2>&1")"; $x = "$(Test-Path $r) $((Get-ChildItem $r -Force -EA 0 | % { $_.Name }) -join ',') $($o -replace '[CX]:', '')"; cmd /c "rd /s /q $r 2>nul"; mkdir $r -Force | Out-Null; "$x" }

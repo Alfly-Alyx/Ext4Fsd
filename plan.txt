@@ -62,6 +62,8 @@ p2 all-raid raid all
 p2 all-fskey fskey all
 n1 names-links links names all
 n2 names-links links names all
+n3 next-links links next all
+n4 next-links links next all
 y1 next-resized resized next
 y1 next-partsize partsize next
 y2 next-resized resized next
