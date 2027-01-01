@@ -37,7 +37,14 @@ Online V5; check 'LVM without LUKS: no entry' (Menu (Pc)) ''; check 'LVM without
 # two at once, then a USB disk pulled out while it is read
 Online V1; $a = $k; Unlock (Pc) 'premier-mot1' 40; Online UV; $t = Menu (Pc)
 $v1 = (Names)['ubuntu-lv']; check 'V1 unlocked' ([bool]$v1) True; (Item $v1).InvokeVerb('extlukslock'); Start-Sleep 9; Set-Disk $a.Number -IsOffline $true; Start-Sleep 3
-Unlock (Pc) 'premier-mot1' 40; Test-Volumes UV @('usb'); $l = $at['usb']; $f = [IO.File]::OpenRead("${l}:\big\big.bin"); $j = Start-Job { param($l) for ($i = 0; $i -lt 1000; $i++) { [IO.File]::ReadAllBytes("${l}:\big\big.bin").Length } } -ArgumentList $l; Start-Sleep 5
+Unlock (Pc) 'premier-mot1' 40; Test-Volumes UV @('usb'); $l = $at['usb']
+# the card is replaced by another one while the volume is written, without a moment when there is none: nothing goes on the new one (run.sh compares it)
+$w = Start-Job { param($l) $r = New-Object byte[] 1048576; (New-Object Random 1).NextBytes($r); $ok = 0; $no = ''; $end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end) { try { $s = [IO.FileStream]::new("${l}:\card.bin", 'OpenOrCreate', 'Write', 'ReadWrite', 4096, 'WriteThrough'); for ($i = 0; $i -lt 50; $i++) { $s.Write($r, 0, $r.Length); $ok++ }; $s.Close() } catch { $no = "$_"; Start-Sleep -Milliseconds 300 } }; "written $ok times, last refusal: $no" } -ArgumentList $l
+Start-Sleep 12; Note 'MON change dUV /mnt/w/UX.raw raw'; Start-Sleep 35; Note "while the card was replaced: $($w | Wait-Job -Timeout 120 | Receive-Job)"; $w | Remove-Job -Force
+check 'other card: nothing of the volume' (Fs $l) none; check 'other card: write' $(try { [IO.File]::WriteAllText("${l}:\other.txt", 'x'); 'written' } catch { 'refused' }) refused
+Note 'MON change dUV /mnt/w/UV.raw raw'; Start-Sleep 10; Note "first card again: $(Fs $l), menu $(Menu (Pc))"; if ((Names)['usb']) { (Item (Names)['usb']).InvokeVerb('extlukslock'); Start-Sleep 9; Note 'KEY y'; Start-Sleep 8 }
+Unlock (Pc) 'premier-mot1' 40; $at = Names; check 'first card unlocked again' ([bool]$at['usb']) True; $l = $at['usb']; check 'first card: files that differ' (Differ $l) 0
+$f = [IO.File]::OpenRead("${l}:\big\big.bin"); $j = Start-Job { param($l) for ($i = 0; $i -lt 1000; $i++) { [IO.File]::ReadAllBytes("${l}:\big\big.bin").Length } } -ArgumentList $l; Start-Sleep 5
 Note 'PULL UV'; Start-Sleep 25; check 'pulled out: no letter' (Letters) ''; check 'pulled out: nothing to read' (Fs $l) none; $e = try { $f.Position = 5000000; $x = New-Object byte[] 65536; "read $($f.Read($x, 0, 65536))" } catch { 'refused' }; Note "open file after it: $e"; try { $f.Close() } catch { }; $j | Stop-Job -PassThru | Remove-Job -Force
 $k = $a; Set-Disk $a.Number -IsOffline $false; Start-Sleep 4; Unlock (Pc) 'premier-mot1' 40; Test-Volumes V1 @('ubuntu-lv'); (Item $at['ubuntu-lv']).InvokeVerb('extlukslock'); Start-Sleep 9; check 'last lock' (Letters) ''
 Note "failed: $bad"; Note ' FIN'
