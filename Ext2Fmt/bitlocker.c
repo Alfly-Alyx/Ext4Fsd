@@ -73,25 +73,43 @@ static DWORD ReadAt(HANDLE Handle, ULONGLONG Offset, PUCHAR Buffer, DWORD Size)
     return Bytes == Size ? ERROR_SUCCESS : ERROR_HANDLE_EOF;
 }
 
-/* a handle to the disk of the volume, and where the volume starts on it */
-static HANDLE OpenDisk(HANDLE Volume, PULONGLONG Start)
+/*
+ * A handle to the disk of the volume, and where the volume starts on it. It is
+ * NULL without an error if the volume can't have BitLocker.
+ */
+static DWORD OpenDisk(HANDLE Volume, PHANDLE Disk, PULONGLONG Start)
 {
     VOLUME_DISK_EXTENTS Extents;
     WCHAR Name[40];
-    DWORD Bytes;
+    DWORD Bytes, rc;
 
-    /* BitLocker doesn't support volumes on more than one disk */
+    *Disk = NULL;
+
+    /* BitLocker doesn't support volumes on more than one disk, and the volumes
+       of other programs aren't on a disk */
     if (!DeviceIoControl(Volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0,
-                         &Extents, sizeof(Extents), &Bytes, NULL) ||
-        Extents.NumberOfDiskExtents != 1) {
-        return INVALID_HANDLE_VALUE;
+                         &Extents, sizeof(Extents), &Bytes, NULL)) {
+        rc = GetLastError();
+        return rc == ERROR_MORE_DATA || rc == ERROR_INVALID_FUNCTION ||
+               rc == ERROR_NOT_SUPPORTED || rc == ERROR_INVALID_PARAMETER ?
+               ERROR_SUCCESS : rc;
+    }
+    if (Extents.NumberOfDiskExtents != 1) {
+        return ERROR_SUCCESS;
     }
 
     *Start = (ULONGLONG)Extents.Extents[0].StartingOffset.QuadPart;
     wsprintfW(Name, L"\\\\.\\PhysicalDrive%u", Extents.Extents[0].DiskNumber);
 
-    return CreateFileW(Name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                       NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+    *Disk = CreateFileW(Name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+    if (*Disk == INVALID_HANDLE_VALUE) {
+        *Disk = NULL;
+        rc = GetLastError();
+        return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND ?
+               ERROR_SUCCESS : rc;
+    }
+    return ERROR_SUCCESS;
 }
 
 static BOOL AddRange(MKEXT_RANGE *Ranges, uint32_t *Count, ULONGLONG Offset,
@@ -204,23 +222,25 @@ static DWORD ReadRanges(HANDLE Volume, HANDLE Disk, ULONGLONG Start,
 /*
  * Ranges has room for BITLOCKER_MAX_RANGES, Buffer has BITLOCKER_BUFFER_SIZE
  * bytes and is page aligned. Count is 0 if the volume doesn't use BitLocker.
- * An error means that it does, but that it can't be written to safely.
+ * An error means that it does, or that it can't be found out, so that it can't
+ * be written to safely.
  */
 DWORD GetBitLockerRanges(HANDLE Volume, ULONGLONG VolumeSize, DWORD SectorSize,
                          PUCHAR Buffer, MKEXT_RANGE *Ranges, uint32_t *Count)
 {
     HANDLE Disk;
     ULONGLONG Start;
-    DWORD rc = ERROR_SUCCESS;
+    DWORD rc;
 
     *Count = 0;
 
-    Disk = OpenDisk(Volume, &Start);
-    if (Disk == INVALID_HANDLE_VALUE) {
-        return ERROR_SUCCESS;
+    rc = OpenDisk(Volume, &Disk, &Start);
+    if (rc || Disk == NULL) {
+        return rc;
     }
 
-    if (ReadAt(Disk, Start, Buffer, SectorSize) == ERROR_SUCCESS) {
+    rc = ReadAt(Disk, Start, Buffer, SectorSize);
+    if (rc == ERROR_SUCCESS) {
 
         const UCHAR *Offsets = NULL;
 
