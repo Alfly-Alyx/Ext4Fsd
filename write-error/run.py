@@ -184,6 +184,22 @@ def share(serial, l, kind):
     for i in range(1, 21): do('write', u + 's%d' % i, i, 7000 * i, 'x', quiet=True); fs.append(('s%d' % i, i, 7000 * i))
     rec('writes in two steps ' + serial, 'counter %s before, %s after' % (old, ps(MDL))); rec('read on the volume ' + serial, ' '.join('%s:%s' % (f, do('read', l + ':\\' + f, s, n, quiet=True)) for f, s, n in fs))
     ps('Remove-SmbShare -Name %s -Force' % serial); end(serial, l, kind, fs)
+def layout(serial, name, seed, n):
+    """What the pages of a file have on the disk: its data, zeros, or something else."""
+    p = W + '/fs'; x = W + '/x'; open(x, 'wb').close(); sh('debugfs', '-R', 'dump /%s %s' % (name, x), p); got = np.fromfile(x, np.uint8); want = np.frombuffer(data(seed, n), np.uint8); runs = []
+    for k in range(0, len(got), 4096):
+        g = got[k:k + 4096]; c = 'good' if (g == want[k:k + 4096]).all() else 'zero' if not g.any() else 'other ' + bytes(g[:8]).hex() if not runs or not runs[-1][0].startswith('other') else runs[-1][0]
+        if runs and runs[-1][0] == c: runs[-1][2] = k // 4096
+        else: runs.append([c, k // 4096, k // 4096])
+    rec('pages of %s %s' % (name, serial), '%d bytes: ' % len(got) + ', '.join('%d-%d %s' % (a, b, c) for c, a, b in runs[:40])); say(sh('debugfs', '-R', 'stat /' + name, p).stdout[-1500:])
+def sharetrace(serial, l, kind):
+    """The file damaged when it is written through a share, closed and opened again, with what the server asked for."""
+    attach(serial, l); rec('share ' + serial, ps("New-SmbShare -Name %s -Path '%s:\\' -FullAccess Everyone -EA Stop | Out-Null; $u = '\\\\127.0.0.1\\%s'; if (!(Test-Path $u)) { net use $u /user:Administrator 'Temp-Vm-Only-1' 2>&1 }; Test-Path $u" % (serial, l, serial), 200)); u = '\\\\127.0.0.1\\%s\\' % serial; fs = []
+    for name, m, path in (('warm', 'flush', u), ('tr1', 'close', u), ('tr3', 'close', u), ('tr4', 'flush', u), ('tr5', 'close', l + ':\\'), ('tr6', 'close', u)):
+        s = 80 + len(fs); rec('%s %s %s' % (name, m, serial), do('raw', path + name, s, FILE, m, t=600)); fs.append((name, s, FILE))
+        if name == 'tr1': ps("New-Item -Force HKLM:\\SOFTWARE\\ExtTr | Out-Null; Test-Path %s:\\xtrace" % l); o = ps("$k = Get-Item HKLM:\\SOFTWARE\\ExtTr; foreach ($n in ($k.GetValueNames() | sort)) { [Convert]::ToBase64String($k.GetValue($n)) }", 200); b''.join(base64.b64decode(y) for y in o.split()); say('TRACE of tr1'); [say('T ' + y) for y in b''.join(base64.b64decode(y) for y in o.split()).decode('latin1').splitlines()[:1500]]; ps('Remove-Item -Force HKLM:\\SOFTWARE\\ExtTr')
+    ps('Remove-SmbShare -Name %s -Force' % serial); end(serial, l, kind, fs)
+    for f, s, n in fs: layout(serial, f, s, n)
 def through(serial, l, kind):
     """A disk that loses its power right after a write to a file opened for write-through: is the file there, with its size and its data?"""
     attach(serial, l); events(serial + ' before'); fs = []; tot = {}
@@ -234,9 +250,10 @@ if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), (
 if NAME in ('share', 'shareold'): LIST = [('ESHA', 'ext4', [], share, 'R'), ('TSHA', 'ext3', [], share, 'S'), ('NSHA', 'ntfs', [], share, 'N')]
 if NAME in ('thru', 'thruold'): LIST = [('ETHR', 'ext4', [], through, 'R'), ('JTHR', 'ext4-nojournal', [], through, 'S'), ('TTHR', 'ext3', [], through, 'T')]
 if NAME in ('thru', 'thruold'): LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V'), ('NSHA', 'ntfs', [], share, 'W'), ('EINP', 'ext4', [], inplace, 'H'), ('JINP', 'ext4-nojournal', [], inplace, 'I'), ('TINP', 'ext3', [], inplace, 'J'), ('NINP', 'ntfs', [], inplace, 'K')]
+if NAME == 'strace': LIST = [('ETRA', 'ext4', [], sharetrace, 'R'), ('TTRA', 'ext3', [], sharetrace, 'S')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
-     '-nic', 'user,model=e1000e,restrict=on' if NAME.startswith(('thru', 'share')) else 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
+     '-nic', 'user,model=e1000e,restrict=on' if NAME.startswith(('thru', 'share', 'strace')) else 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 def back(x): return '/dev/mapper/' + x if VAR == 'dm' else '%s/%s.raw' % (W, x) if VAR == 'plain' else 'blkdebug:%s/%s.conf:%s/%s.raw' % (W, x, W, x)
 for i, x in enumerate(LIST): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s,cache=%s,werror=report,rerror=report' % (i, back(x[0]), 'none' if VAR == 'dm' else 'writeback'), '-device', 'ide-hd,bus=ahci%d.%d,drive=s%d,serial=%s' % (i // 6, i % 6, i, x[0])]

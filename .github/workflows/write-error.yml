@@ -5,10 +5,15 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: thru, ref: fcc454b5e4fbb626266b51e5e4c6749e177d14f6 }, { n: thruold, ref: d7ecc7b3f629bb23012754357121bc9bca3cc7c0 } ] } }
+    strategy: { matrix: { include: [ { n: strace, ref: 2f6cd60edd90717ae834aa431832c92d15b369f7 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        if: matrix.n == 'strace'
+        with: { path: bench }
+      - if: matrix.n == 'strace'
+        run: python bench/write-error/trace.py .; git diff --stat; Remove-Item -Recurse -Force bench
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: |
@@ -35,7 +40,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy: { fail-fast: false, matrix: { n: [ thru, thruold ], rep: [ dm ] } }
+    strategy: { fail-fast: false, matrix: { n: [ strace ], rep: [ dm ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
