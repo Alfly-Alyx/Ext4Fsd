@@ -1570,7 +1570,8 @@ Ext2SetRenameInfo(
 
     BOOLEAN                 ReplaceIfExists;
     BOOLEAN                 bMove = FALSE;
-    BOOLEAN                 bAdded;
+    BOOLEAN                 bAdded = FALSE;
+    BOOLEAN                 bSameName;
     BOOLEAN                 bTargetRemoved = FALSE;
 
     BOOLEAN                 bFcbLockAcquired = FALSE;
@@ -1811,16 +1812,22 @@ Ext2SetRenameInfo(
     }
 
     /* Add the new name before the old one is removed: if something is refused or
-       if memory is missing, the file must keep a name. */
+       if memory is missing, the file must keep a name. Names that differ only in
+       capital and small letters are the same name for a directory: both can't be
+       there at once, and the wrong one of them could be removed. */
     LinkCount = Mcb->Inode.i_nlink;
-    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
-    bAdded = NT_SUCCESS(Status);
+    bSameName = (ExistingMcb == Mcb) ||
+                (!bMove && RtlEqualUnicodeString(&FileName, &Mcb->ShortName, TRUE));
+    if (!bSameName) {
+        Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
+        bAdded = NT_SUCCESS(Status);
 
-    /* on a full volume, the new name can still fit in the place of the old one */
-    if (!bAdded && (bMove || Status != STATUS_DISK_FULL)) {
-        DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
-                       &FileName, Status));
-        goto errorout;
+        /* on a full volume, the new name can still fit in the place of the old one */
+        if (!bAdded && (bMove || Status != STATUS_DISK_FULL)) {
+            DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
+                           &FileName, Status));
+            goto errorout;
+        }
     }
 
     /* remove directory entry of old name */
