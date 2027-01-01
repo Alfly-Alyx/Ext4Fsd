@@ -297,6 +297,11 @@
     <ClCompile Include="Ext2Srv.cpp" />
     <ClCompile Include="Mount.cpp" />
     <ClCompile Include="RepairAlert.cpp" />
+    <ClCompile Include="Resize.cpp" />
+    <ClCompile Include="..\Ext2Mgr\ResizeEngine.cpp" />
+    <ClCompile Include="..\Ext2Fmt\extcheck.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Ext2Pipe.h" />

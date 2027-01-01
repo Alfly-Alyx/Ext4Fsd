@@ -598,6 +598,29 @@ Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
     return Status;
 }
 
+/* Copy the superblock to the cache without a buffer head: __brelse would wait
+   forever for the one of the superblock, if the caller is just writing it. */
+static BOOLEAN
+Ext2CacheSuper(IN PEXT2_VCB Vcb)
+{
+    LARGE_INTEGER       Offset;
+    PVOID               Bcb = NULL, Buffer;
+
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
+    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                   &Bcb, &Buffer)) {
+        return FALSE;
+    }
+
+    ext4_superblock_csum_set(&Vcb->sb);
+    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
+    CcSetDirtyPinnedData(Bcb, NULL);
+    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
+    CcUnpinData(Bcb);
+
+    return TRUE;
+}
+
 /*
  * Before metadata is written the first time the flag EXT4_VALID_FS is cleared on
  * the disk, and it is set again when all metadata was written. If the disk is
@@ -633,7 +656,7 @@ Ext2MarkInUse(IN PEXT2_VCB Vcb)
     /* the copy in the cache could be written together with other blocks */
     SetLongFlag(Vcb->Flags, VCB_MARKED_IN_USE);
     ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
-    Ext2SaveSuper(NULL, Vcb);
+    Ext2CacheSuper(Vcb);
 
     /* It must be on the disk before the other blocks. The cache can't be flushed
        here, because blocks are pinned. */
@@ -674,21 +697,14 @@ Ext2MarkClean(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
     IO_STATUS_BLOCK     IoStatus;
-    PVOID               Bcb = NULL, Buffer;
 
-    Offset.QuadPart = SUPER_BLOCK_OFFSET;
-    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
-                   &Bcb, &Buffer)) {
+    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
+    if (!Ext2CacheSuper(Vcb)) {
+        ClearFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
         return STATUS_UNSUCCESSFUL;
     }
 
-    SetFlag(Vcb->SuperBlock->s_state, EXT4_VALID_FS);
-    ext4_superblock_csum_set(&Vcb->sb);
-    RtlCopyMemory(Buffer, Vcb->SuperBlock, sizeof(EXT2_SUPER_BLOCK));
-    CcSetDirtyPinnedData(Bcb, NULL);
-    Ext2AddVcbExtent(Vcb, Offset.QuadPart, sizeof(EXT2_SUPER_BLOCK));
-    CcUnpinData(Bcb);
-
+    Offset.QuadPart = SUPER_BLOCK_OFFSET;
     CcFlushCache(&Vcb->SectionObject, &Offset, sizeof(EXT2_SUPER_BLOCK),
                  &IoStatus);
     if (NT_SUCCESS(IoStatus.Status)) {
@@ -1443,9 +1459,18 @@ Ext2NewBlock(
     ULONG                   Count = 0;
     ULONG                   Length = 0;
 
+    ULONG                   Tries = 0;
+    BOOLEAN                 bTrimming;
+
     NTSTATUS                Status = STATUS_DISK_FULL;
 
     *Block = 0;
+
+Retry:
+
+    bTrimming = FALSE;
+    Index = 0xFFFFFFFF;
+    dwHint = 0;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
 
@@ -1533,9 +1558,10 @@ Again:
         RtlInitializeBitMap(&BlockBitmap, (PULONG)bh->b_data, Length);
 
         /* until the next commit, the metadata on the disk still refers to the
-           blocks that were freed, so they can't be reused */
+           blocks that were freed, so they can't be reused. Neither can those
+           that the device is trimming. */
         SearchBitmap = BlockBitmap;
-        if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+        if (IsVcbHidingBlocks(Vcb)) {
             if (!SearchBuffer) {
                 SearchBuffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE,
                                                 EXT2_DATA_MAGIC);
@@ -1565,7 +1591,11 @@ Again:
 
             if (Count == 0 && RtlNumberOfClearBits(&BlockBitmap) != 0) {
 
-                /* the only free blocks are waiting for the next commit */
+                /* the only free blocks are waiting for the next commit, or being
+                   trimmed */
+                if (!IsListEmpty(&Vcb->Trim.Requests)) {
+                    bTrimming = TRUE;
+                }
                 goto NextGroup;
 
             } else if (Count == 0) {
@@ -1643,8 +1673,8 @@ NextGroup:
             Ext2RemoveBlockExtent(Vcb, NULL, *Block, *Number);
         }
 
-        /* without a journal, freed blocks can be reused before being trimmed */
-        if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+        /* free blocks can be reused before being trimmed */
+        if (Vcb->TrimEnabled) {
             Ext2TrimForget(Vcb, *Block, *Number);
         }
 
@@ -1657,14 +1687,24 @@ errorout:
 
     ExReleaseResourceLite(&Vcb->MetaBlock);
 
-    if (SearchBuffer)
+    if (SearchBuffer) {
         Ext2FreePool(SearchBuffer, EXT2_DATA_MAGIC);
+        SearchBuffer = NULL;
+    }
 
     if (bh)
         fini_bh(&bh);
 
     if (gb)
         fini_bh(&gb);
+
+    /* The volume isn't full, some blocks are only being trimmed. Don't wait for
+       too long: the caller has locks, and the device could need them to end the
+       request (BitLocker writes its own files on the volume). */
+    if (Status == STATUS_DISK_FULL && bTrimming && ++Tries <= 50) {
+        Ext2TrimWaitRequest(Vcb);
+        goto Retry;
+    }
 
     return Status;
 }
@@ -1741,7 +1781,7 @@ Ext2QueryBlockBitmap(
         RtlFillMemory(Buffer, BLOCK_SIZE, 0xFF);
     }
 
-    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+    if (IsVcbHidingBlocks(Vcb)) {
         RtlInitializeBitMap(&Bitmap, Buffer, *Length);
         Ext2JournalHideFreed(Vcb, Group * BLOCKS_PER_GROUP +
                                   EXT2_FIRST_DATA_BLOCK, &Bitmap);
@@ -1815,7 +1855,7 @@ Ext2ReserveBlocks(
     /* the metadata on the disk still refers to the blocks that were freed since
        the last commit, see Ext2NewBlock */
     Search = Bitmap;
-    if (Vcb->Journal.FreedBlocks && IsVcbJournaling(Vcb)) {
+    if (IsVcbHidingBlocks(Vcb)) {
         Buffer = Ext2AllocatePool(PagedPool, BLOCK_SIZE, EXT2_DATA_MAGIC);
         if (!Buffer) {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -1846,8 +1886,8 @@ Ext2ReserveBlocks(
         Ext2RemoveBlockExtent(Vcb, NULL, Block, Number);
     }
 
-    /* without a journal, freed blocks can be reused before being trimmed */
-    if (Vcb->Journal.FreedBlocks && !IsVcbJournaling(Vcb)) {
+    /* free blocks can be reused before being trimmed */
+    if (Vcb->TrimEnabled) {
         Ext2TrimForget(Vcb, Block, Number);
     }
 

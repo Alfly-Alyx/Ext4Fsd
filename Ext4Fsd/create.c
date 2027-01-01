@@ -441,14 +441,14 @@ Ext2LookupFile (
 
                 /* make sure the parent is NULL */
                 if (!IsMcbDirectory(Parent)) {
-                    Status =  STATUS_NOT_A_DIRECTORY;
+                    Status =  STATUS_OBJECT_PATH_NOT_FOUND;
                     Ext2DerefMcb(Parent);
                     break;
                 }
 
                 if (IsMcbSymLink(Parent)) {
                     if (IsFileDeleted(Parent->Target)) {
-                        Status =  STATUS_NOT_A_DIRECTORY;
+                        Status =  STATUS_OBJECT_PATH_NOT_FOUND;
                         Ext2DerefMcb(Parent);
                         break;
                     } else {
@@ -857,7 +857,8 @@ Ext2OverwriteEa(
         XattrRefAcquired = TRUE;
 
         //
-        // Remove all existing EA entries.
+        // Remove the existing EA entries. The attributes that Windows doesn't
+        // know, as the access rights of Linux, are kept.
         //
         ext4_xattr_remove_user_items(&xattr_ref);
         xattr_ref.dirty = TRUE;
@@ -889,36 +890,28 @@ Ext2OverwriteEa(
                 &EaBuffer[EaBufferLength] :
                 (PCHAR)FullEa + FullEa->NextEntryOffset)) {
 
-            int ret;
             OEM_STRING EaName;
 
             EaName.MaximumLength = EaName.Length = FullEa->EaNameLength;
             EaName.Buffer = &FullEa->EaName[0];
 
-            Status = Ext2WinntError(ret =
-                ext4_fs_set_xattr(&xattr_ref,
+            if (FullEa->EaValueLength == 0) {
+                ext4_fs_remove_xattr(&xattr_ref,
+                    EXT4_XATTR_INDEX_USER,
+                    EaName.Buffer,
+                    EaName.Length);
+                continue;
+            }
+
+            Status = Ext2WinntError(
+                ext4_fs_replace_xattr(&xattr_ref,
                     EXT4_XATTR_INDEX_USER,
                     EaName.Buffer,
                     EaName.Length,
                     &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                    FullEa->EaValueLength,
-                    TRUE));
-            if (!NT_SUCCESS(Status) && ret != -ENODATA)
+                    FullEa->EaValueLength));
+            if (!NT_SUCCESS(Status))
                 __leave;
-
-            if (ret == -ENODATA) {
-                Status = Ext2WinntError(
-                    ext4_fs_set_xattr(&xattr_ref,
-                        EXT4_XATTR_INDEX_USER,
-                        EaName.Buffer,
-                        EaName.Length,
-                        &FullEa->EaName[0] + FullEa->EaNameLength + 1,
-                        FullEa->EaValueLength,
-                        FALSE));
-                if (!NT_SUCCESS(Status))
-                    __leave;
-
-            }
         }
     }
     __finally {
@@ -1608,10 +1601,10 @@ Openit:
 
                 } else {
 
-                    if ((LONGLONG)ext3_free_blocks_count(SUPER_BLOCK) <=
+                    if ((LONGLONG)ext3_free_blocks_count(SUPER_BLOCK) <
                             Ext2TotalBlocks(Vcb, &Irp->Overlay.AllocationSize, NULL)) {
-                        DbgBreak();
                         Status = STATUS_DISK_FULL;
+                        Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb);
                         __leave;
                     }
 
@@ -2178,6 +2171,15 @@ Ext2Create (IN PEXT2_IRP_CONTEXT IrpContext)
                 ExReleaseResourceLite(&Vcb->MainResource);
                 VcbResourceAcquired = FALSE;
                 Ext2JournalSync(Vcb, (Vcb->LockFile == IrpSp->FileObject));
+            }
+
+            /* the volume was locked by Ext2CreateVolume */
+            if (NT_SUCCESS(Status) && Vcb->LockFile == IrpSp->FileObject) {
+                if (VcbResourceAcquired) {
+                    ExReleaseResourceLite(&Vcb->MainResource);
+                    VcbResourceAcquired = FALSE;
+                }
+                Ext2TrimLocked(Vcb);
             }
         } else {
 

@@ -54,9 +54,7 @@ Ext2GetLinkCount(
 {
     ULONG   Count = S_ISDIR(Inode->i_mode) ? 1 : Inode->i_nlink;
 
-    /* the deletion of a symlink that was followed isn't the one of it's target */
-    if (Count && IsDeletePending(Fcb, Ccb) &&
-        (!Ccb || !Ccb->SymLink || Inode == &Ext2InodeMcb(Ccb->SymLink)->Inode)) {
+    if (Count && IsDeletePending(Fcb, Ccb)) {
         Count--;
     }
 
@@ -888,10 +886,15 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             if (AllocationSize.QuadPart > Fcb->Header.AllocationSize.QuadPart) {
 
+                LARGE_INTEGER OldSize = Fcb->Header.AllocationSize;
+
                 Status = Ext2ExpandFile(IrpContext, Vcb, Mcb, &AllocationSize); 
                 Fcb->Header.AllocationSize = AllocationSize;
                 NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
                 SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, OldSize.QuadPart);
+                }
 
             } else if (AllocationSize.QuadPart < Fcb->Header.AllocationSize.QuadPart) {
 
@@ -996,6 +999,9 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                              );
                 NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
                 SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, OldSize.QuadPart);
+                }
 
 
             } else if (NewSize.QuadPart == OldSize.QuadPart) {
@@ -1396,6 +1402,31 @@ Ext2TruncateFile(
     return status;
 }
 
+/* The volume was too full to make a file longer: give back the blocks that were
+   found, so that no commit keeps them after the end of the file */
+VOID
+Ext2FreeNewBlocks(
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          OldAllocation
+)
+{
+    LARGE_INTEGER   Size;
+
+    Size.QuadPart = CEILING_ALIGNED(ULONGLONG,
+                                    (ULONGLONG)Fcb->Header.FileSize.QuadPart,
+                                    (ULONGLONG)BLOCK_SIZE);
+    if (Size.QuadPart < OldAllocation) {
+        Size.QuadPart = OldAllocation;
+    }
+
+    if (Fcb->Header.AllocationSize.QuadPart > Size.QuadPart) {
+        Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
+        Fcb->Header.AllocationSize = Size;
+    }
+}
+
 NTSTATUS
 Ext2IsFileRemovable(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1603,6 +1634,7 @@ Ext2SetRenameInfo(
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
 
             DbgBreak();
+            TargetDcb = NULL;
 
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
@@ -1610,6 +1642,7 @@ Ext2SetRenameInfo(
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
@@ -1627,6 +1660,30 @@ Ext2SetRenameInfo(
         }
     } else {
         bMove = TRUE;
+    }
+
+    /* a directory can't be moved below itself: it would be cut off from the
+       tree with all it's files */
+    if (S_ISDIR(Mcb->Inode.i_mode)) {
+
+        PEXT2_MCB   Above;
+
+        Status = STATUS_SUCCESS;
+        ExAcquireResourceSharedLite(&Vcb->McbLock, TRUE);
+        for (Above = TargetMcb; Above; Above = Above->Parent) {
+            if (Above->Inode.i_ino == Mcb->Inode.i_ino) {
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
+            if (Above == Above->Parent) {
+                break;
+            }
+        }
+        ExReleaseResourceLite(&Vcb->McbLock);
+
+        if (!NT_SUCCESS(Status)) {
+            goto errorout;
+        }
     }
 
     if (!bFcbLockAcquired) {
@@ -1710,7 +1767,8 @@ Ext2SetRenameInfo(
                 goto errorout;
             }
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
@@ -1999,12 +2057,14 @@ Ext2SetLinkInfo(
         TargetDcb = (PEXT2_FCB)(TargetObject->FsContext);
         if (!TargetDcb || TargetDcb->Vcb != Vcb) {
             DbgBreak();
+            TargetDcb = NULL;
             Status = STATUS_INVALID_PARAMETER;
             goto errorout;
         }
 
         TargetMcb = TargetDcb->Mcb;
         FileName = TargetObject->FileName;
+        TargetDcb = NULL;   /* not referred yet, it is searched again below */
     }
 
     if (FsRtlDoesNameContainWildCards(&FileName)) {
@@ -2082,7 +2142,8 @@ Ext2SetLinkInfo(
                 goto errorout;
             }
 
-            if (Irp->RequestorMode != KernelMode && Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            /* also for the kernel: a filter can send the request of a program again */
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }

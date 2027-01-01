@@ -226,11 +226,13 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                    be used again after the device was removed and deleted */
                 IoSetDeviceToVerify( Thread, NULL );
 
-                /* nothing keeps that device. The one which the file was opened
-                   on exists as long as the file. */
+                /* The device of the file exists as long as the file. Use it, unless
+                   another one has to be verified, as the disk below a logical
+                   volume. */
                 if (IrpContext->ExceptionCode == STATUS_VERIFY_REQUIRED &&
                     IrpSp->FileObject != NULL &&
-                    IrpSp->FileObject->DeviceObject != NULL) {
+                    IrpSp->FileObject->DeviceObject != NULL &&
+                    IsFlagOn(IrpSp->FileObject->DeviceObject->Flags, DO_VERIFY_VOLUME)) {
                     RealDevice = IrpSp->FileObject->DeviceObject;
                 }
 

@@ -54,6 +54,12 @@
     <ClCompile Include="CheckVolume.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ResizeEngine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ResizeVolume.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="PartitionType.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -123,6 +129,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="CheckVolume.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ResizeEngine.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ResizeVolume.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PartitionType.h">

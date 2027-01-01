@@ -686,6 +686,10 @@ typedef struct _EXT2_JOURNAL {
     LONG                        DataWrites;
     KEVENT                      DataWritten;
 
+    // The disk refused a write or a flush: what it had accepted before could
+    // be lost, so nothing can be committed until the volume is mounted again
+    LONG                        WriteFailed;
+
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
 
@@ -718,6 +722,33 @@ typedef struct _EXT2_JOURNAL {
     ULONG                       BufferBlocks;
 
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
+
+//
+// EXT2_TRIM
+//
+// Requests to trim blocks, see ext3\trim.c
+//
+
+typedef struct _EXT2_TRIM {
+
+    // Free blocks to be trimmed, that can be allocated until then, and the
+    // requests in progress. Both are protected by Vcb->MetaBlock.
+    LARGE_MCB                   Pending;
+    LIST_ENTRY                  Requests;
+    ULONGLONG                   Blocks;         /* sum of the requests */
+
+    // Ext2TrimWorker will handle what is added to Pending
+    BOOLEAN                     Queued;
+    PIO_WORKITEM                WorkItem;
+    LONG                        Workers;
+
+    // No request can begin if this isn't 0
+    LONG                        Suspended;
+
+    // Set at the end of a request
+    KEVENT                      Done;
+
+} EXT2_TRIM, *PEXT2_TRIM;
 
 //
 // EXT2_VCB Volume Control Block
@@ -847,6 +878,10 @@ typedef struct _EXT2_VCB {
     // the volume is mounted, TrimFailed is set if the device refuses.
     BOOLEAN                     TrimEnabled;
     BOOLEAN                     TrimFailed;
+    EXT2_TRIM                   Trim;
+
+    // Last request of Disk Management, see resize.c
+    LARGE_INTEGER               ToolTime;
 
     // Streaming File Object
     PFILE_OBJECT                Volume;
@@ -939,6 +974,10 @@ typedef struct _EXT2_VCB {
 #define IsVcbJournaling(Vcb) ((Vcb)->Journal.State != EXT2_JOURNAL_NONE)
 /* Journal.Lock is held shared while blocks are freed or allocated */
 #define IsVcbUsingJournalLock(Vcb) (IsVcbJournaling(Vcb) || (Vcb)->TrimEnabled)
+/* Some free blocks can't be allocated, see Ext2JournalHideFreed */
+#define IsVcbHidingBlocks(Vcb) \
+    (((Vcb)->Journal.FreedBlocks && IsVcbJournaling(Vcb)) || \
+     !IsListEmpty(&(Vcb)->Trim.Requests))
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -2475,6 +2514,13 @@ Ext2TruncateFile (
     PEXT2_MCB Mcb,
     PLARGE_INTEGER AllocationSize );
 
+VOID
+Ext2FreeNewBlocks (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB Vcb,
+    IN PEXT2_FCB Fcb,
+    IN LONGLONG OldAllocation );
+
 NTSTATUS
 Ext2IsFileRemovable(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -2616,6 +2662,32 @@ Ext2PurgeFile (IN PEXT2_FCB Fcb,
 
 BOOLEAN
 Ext2IsHandleCountZero(IN PEXT2_VCB Vcb);
+
+//
+// Resize.c
+//
+
+VOID
+Ext2ResizeInitialize(VOID);
+
+VOID
+Ext2ResizeCleanup(PFILE_OBJECT FileObject);
+
+BOOLEAN
+Ext2IsResizeTool(PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2ResizeNtfsName(PIRP Irp, PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2ResizeRefusesTrim(PIRP Irp, ULONG IoControlCode);
+
+NTSTATUS
+Ext2ResizeServiceControl(IN PEXT2_IRP_CONTEXT IrpContext);
+
+BOOLEAN
+Ext2ResizeFsControl(IN PEXT2_IRP_CONTEXT IrpContext, IN ULONG Code,
+                    OUT PNTSTATUS Status);
 
 NTSTATUS
 Ext2LockVcb (IN PEXT2_VCB    Vcb,
@@ -3386,6 +3458,34 @@ Ext2TrimForget(
 
 VOID
 Ext2TrimWithoutJournal(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimInitialize(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimDestroy(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimHideRequests(
+    IN PEXT2_VCB    Vcb,
+    IN ULONG        First,
+    IN PRTL_BITMAP  Bitmap
+);
+
+VOID
+Ext2TrimWaitRequest(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimSuspend(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimResume(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimFinish(IN PEXT2_VCB Vcb);
+
+VOID
+Ext2TrimLocked(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext);

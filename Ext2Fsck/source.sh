@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# source.sh: makes the archive with the complete source code of e2fsck.exe.
+# source.sh: makes the archive with the complete source code of e2fsck.exe
+# and resize2fs.exe.
 #
 # The GNU General Public License requires that everybody who gets e2fsck.exe can
 # also get its source code. So the archive must be offered for download in the
@@ -29,11 +30,12 @@ mkdir -p "$DIR"
 git -C "$SRC" -c core.autocrlf=false archive --prefix=e2fsprogs/ \
     -o "$TMP/e2fsprogs.tar" $COMMIT
 tar -x -C "$DIR" -f "$TMP/e2fsprogs.tar"
-cp -R "$TOP/build.sh" "$TOP/source.sh" "$TOP/volume_io.c" "$TOP/compat" \
+cp -R "$TOP/build.sh" "$TOP/source.sh" "$TOP/volume_io.c" "$TOP/resize.c" \
+    "$TOP/compat" \
     "$TOP/licenses.txt" "$DIR"
 
 {
-    echo "e2fsck.exe was built with \"./build.sh x64\" and \"./build.sh x86\"."
+    echo "e2fsck.exe and resize2fs.exe were built with \"./build.sh x64\" and \"./build.sh x86\"."
     echo "The same versions of these programs give the same files."
     echo
     echo "e2fsprogs: commit $COMMIT"
@@ -49,7 +51,7 @@ cp -R "$TOP/build.sh" "$TOP/source.sh" "$TOP/volume_io.c" "$TOP/compat" \
     fi
     echo
     echo "SHA-256:"
-    (cd "$TOP/Release" && sha256sum x*/e2fsck.exe)
+    (cd "$TOP/Release" && sha256sum x*/e2fsck.exe x*/resize2fs.exe)
 } >"$DIR/BUILD-INFO.txt"
 
 tar -C "$TMP" -cf "$TMP/$NAME.tar" --sort=name --owner=0 --group=0 --numeric-owner \

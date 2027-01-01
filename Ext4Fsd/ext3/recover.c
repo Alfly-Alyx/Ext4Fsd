@@ -169,8 +169,14 @@ Ext2RecoverJournal(
             /* the free blocks and inodes counts are not always journaled */
             ext4_sum_free_counts(sb);
             Ext2UpdateVcbStat(IrpContext, Vcb);
-            sync_blockdev(bd);
-            ClearLongFlag(Vcb->Flags, VCB_JOURNAL_RECOVER);
+            if (sync_blockdev(bd) == 0) {
+                ClearLongFlag(Vcb->Flags, VCB_JOURNAL_RECOVER);
+            } else {
+                /* the volume stays read-only */
+                SetLongFlag(Vcb->SuperBlock->s_feature_incompat,
+                            EXT3_FEATURE_INCOMPAT_RECOVER);
+                rc = -10;
+            }
         }
     }
     else {

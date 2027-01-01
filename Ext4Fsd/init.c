@@ -505,6 +505,7 @@ DriverEntry (
     InitializeListHead(&(Ext2Global->VcbList));
     ExInitializeResourceLite(&(Ext2Global->Resource));
     Ext2LuksInitialize();
+    Ext2ResizeInitialize();
 
     /* query registry settings */
     Ext2QueryRegistrySettings(RegistryPath);

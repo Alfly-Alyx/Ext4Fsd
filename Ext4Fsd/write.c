@@ -1060,6 +1060,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
     PUCHAR              Buffer = NULL;
 
     LARGE_INTEGER       ByteOffset;
+    LONGLONG            OldFileSize = -1;
     ULONG               ReturnedLength = 0;
     ULONG               Length;
 
@@ -1422,26 +1423,25 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     Fcb->Header.AllocationSize.QuadPart = AllocationSize.QuadPart;
                     SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_WRITE);
                 }
-                ExReleaseResourceLite(&Fcb->PagingIoResource);
-                PagingIoResourceAcquired = FALSE;
-
-                if (ByteOffset.QuadPart >= Fcb->Header.AllocationSize.QuadPart) {
-                    if (NT_SUCCESS(Status)) {
-                        DbgBreak();
-                        Status = STATUS_UNSUCCESSFUL;
-                    }
-                    __leave;
-                }
 
                 /* not enough space: don't write only a part of the data, many
-                   programs don't notice that. Cleanup frees the new blocks. */
+                   programs don't notice that */
                 if (ByteOffset.QuadPart + Length > Fcb->Header.AllocationSize.QuadPart) {
                     if (NT_SUCCESS(Status)) {
                         Status = STATUS_DISK_FULL;
                     }
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, Last.QuadPart);
+                }
+                ExReleaseResourceLite(&Fcb->PagingIoResource);
+                PagingIoResourceAcquired = FALSE;
+
+                if (ByteOffset.QuadPart + Length > Fcb->Header.AllocationSize.QuadPart) {
                     __leave;
                 }
 
+                if (Nocache) {
+                    OldFileSize = Fcb->Header.FileSize.QuadPart;
+                }
                 Fcb->Header.FileSize.QuadPart = Fcb->Inode->i_size = ByteOffset.QuadPart + Length;
                 Ext2SaveInode(IrpContext, Vcb, Fcb->Inode);
 
@@ -1677,6 +1677,41 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
          */
         if (IrpContext->MajorFunction > IRP_MJ_MAXIMUM_FUNCTION)
             IrpContext->MajorFunction -= IRP_MJ_MAXIMUM_FUNCTION;
+
+        /* The disk refused the data: the file must not keep its new size, it
+           would show what deleted files have left in the new blocks. If the
+           volume has to be verified, the request will be done again later and
+           extends the file again. */
+        if (Irp && MainResourceAcquired && OldFileSize >= 0 &&
+            (IrpContext->ExceptionInProgress ?
+             IrpContext->ExceptionCode == STATUS_VERIFY_REQUIRED :
+             !NT_SUCCESS(Status) && Status != STATUS_CANT_WAIT)) {
+
+            LARGE_INTEGER   Size;
+
+            if (!PagingIoResourceAcquired) {
+                ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+                PagingIoResourceAcquired = TRUE;
+            }
+
+            Fcb->Header.FileSize.QuadPart = Fcb->Inode->i_size = OldFileSize;
+            if (Fcb->Header.ValidDataLength.QuadPart > OldFileSize) {
+                Fcb->Header.ValidDataLength.QuadPart = OldFileSize;
+            }
+            Size.QuadPart = CEILING_ALIGNED(ULONGLONG, (ULONGLONG)OldFileSize,
+                                            (ULONGLONG)BLOCK_SIZE);
+            __try {
+                Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
+                Fcb->Header.AllocationSize = Size;
+                Ext2SaveInode(IrpContext, Vcb, Fcb->Inode);
+                if (CcIsFileCached(FileObject)) {
+                    CcSetFileSizes(FileObject, (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                /* cleanup will free the blocks */
+                SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_WRITE);
+            }
+        }
 
         if (Irp) {
             if (PagingIoResourceAcquired) {

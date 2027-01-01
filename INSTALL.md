@@ -19,7 +19,8 @@ Put these files in a new directory `C:\Program Files\Ext2Fsd`. The projects of `
 | `Ext2Defrag.exe` | `Ext2Defrag` | defragments hard disks and trims SSDs |
 | `uext.dll` | `Ext2Fmt` | lets `format` and `chkdsk` of Windows use ext2, ext3 and ext4 |
 | `e2fsck.exe` | `Ext2Fsck/build.sh` | checks and repairs the volumes |
-| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renamed | licenses of `e2fsck.exe` and where to get its source code, keep it with the program |
+| `resize2fs.exe` | `Ext2Fsck/build.sh` | makes the volumes bigger or smaller, for `Ext2Mgr.exe` and, with `Ext2Srv.exe`, for Disk Management and diskpart |
+| `e2fsck-licenses.txt` | `Ext2Fsck/licenses.txt`, renamed | licenses of `e2fsck.exe` and `resize2fs.exe` and where to get their source code, keep it with the programs |
 | `extkey.dll` | `Ext2Key` | adds Unlock and Lock to the right-click menu |
 
 `Ext2Srv.exe` and `Ext2Mgr.exe` also need the [Visual C++ Redistributable for x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) of Microsoft. Install it first.
@@ -54,6 +55,7 @@ copy /y uext.dll %SystemRoot%\System32\uext2.dll
 copy /y uext.dll %SystemRoot%\System32\uext3.dll
 copy /y uext.dll %SystemRoot%\System32\uext4.dll
 copy /y e2fsck.exe %SystemRoot%\System32
+copy /y resize2fs.exe %SystemRoot%\System32
 if not exist %SystemRoot%\System32\uraw.dll copy uext.dll %SystemRoot%\System32\uraw.dll
 ```
 
@@ -72,12 +74,15 @@ This does two things:
 
 To optimize a volume yourself, run `Ext2Defrag.exe X:`. To leave a volume out of the task, run `Ext2Defrag.exe X: /exclude`. Without any option, the program shows all the others.
 
-### 5. The entry in the right-click menu (optional)
+### 5. The entries in the right-click menu (optional)
 
 ```bat
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /ve /d "Check and repair (ext2, ext3, ext4)..." /f
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /v Icon /d "%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe" /f
 reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /check %1" /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /ve /d "Change size (ext2, ext3, ext4)..." /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /v Icon /d "%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe" /f
+reg add "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize\command" /ve /d "\"%ProgramFiles%\Ext2Fsd\Ext2Mgr.exe\" /resize %1" /f
 ```
 
 ### 6. The Unlock and Lock entries (optional)
@@ -135,13 +140,14 @@ net stop Ext2Srv
 "%ProgramFiles%\Ext2Fsd\Ext2Srv.exe" /removeservice
 start /wait rundll32 setupapi.dll,InstallHinfSection DefaultUninstall 132 %ProgramFiles%\Ext2Fsd\Ext2Fsd.inf
 reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Check" /f
+reg delete "HKLM\Software\Classes\Drive\shell\Ext2Fsd.Resize" /f
 regsvr32 /u "%ProgramFiles%\Ext2Fsd\extkey.dll"
 reg delete "HKLM\Software\VolFormat\FileSystems\ext4" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext3" /f
 reg delete "HKLM\Software\VolFormat\FileSystems\ext2" /f
 reg delete "HKLM\Software\VolFormat\Checkers\ext2/ext3/ext4" /f
 fc /b %SystemRoot%\System32\uraw.dll %SystemRoot%\System32\uext4.dll >nul && del %SystemRoot%\System32\uraw.dll
-del %SystemRoot%\System32\uext2.dll %SystemRoot%\System32\uext3.dll %SystemRoot%\System32\uext4.dll %SystemRoot%\System32\e2fsck.exe
+del %SystemRoot%\System32\uext2.dll %SystemRoot%\System32\uext3.dll %SystemRoot%\System32\uext4.dll %SystemRoot%\System32\e2fsck.exe %SystemRoot%\System32\resize2fs.exe
 ```
 
 Then restart Windows and delete the directory `C:\Program Files\Ext2Fsd`. Windows only removes a loaded driver when it restarts, so do not install it again before that. VolFormat has its own entry in the list of installed apps.

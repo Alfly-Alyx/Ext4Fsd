@@ -68,6 +68,11 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
 {
     PEXT2_FCB   Fcb;
     PLIST_ENTRY List;
+    BOOLEAN     Resize = Ext2IsResizeTool(Vcb);
+    BOOLEAN     Zero = TRUE;
+
+    /* Ext2QueryUnusedFcb moves Fcbs to a list of its own thread */
+    ExAcquireResourceSharedLite(&Vcb->FcbLock, TRUE);
 
     for ( List = Vcb->FcbList.Flink;
             List != &Vcb->FcbList;
@@ -81,12 +86,16 @@ Ext2IsHandleCountZero(IN PEXT2_VCB Vcb)
         DEBUG(DL_INF, ( "Ext2IsHandleCountZero: Inode:%xh File:%S OpenHandleCount=%xh\n",
                         Fcb->Inode->i_ino, Fcb->Mcb->ShortName.Buffer, Fcb->OpenHandleCount));
 
-        if (Fcb->OpenHandleCount) {
-            return FALSE;
+        /* the windows of the Explorer have handles of directories */
+        if (Fcb->OpenHandleCount && !(Resize && IsDirectory(Fcb))) {
+            Zero = FALSE;
+            break;
         }
     }
 
-    return TRUE;
+    ExReleaseResourceLite(&Vcb->FcbLock);
+
+    return Zero;
 }
 
 NTSTATUS
@@ -103,7 +112,9 @@ Ext2LockVcb (IN PEXT2_VCB    Vcb,
             __leave;
         }
 
-        if (Vcb->OpenHandleCount > (ULONG)(FileObject ? 1 : 0)) {
+        /* Disk Management waits for the new size with an open volume */
+        if (Vcb->OpenHandleCount > (ULONG)(FileObject ? 1 : 0) &&
+            !Ext2IsResizeTool(Vcb)) {
             DEBUG(DL_INF, ( "Ext2LockVcb: There are still opened files.\n"));
 
             Status = STATUS_ACCESS_DENIED;
@@ -169,6 +180,8 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
 
+        Ext2TrimFinish(Vcb);
+
 #if (_WIN32_WINNT >= 0x0500)
         Ext2WaitForLazyWriter(Vcb);
 #endif
@@ -186,11 +199,12 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Status = Ext2LockVcb(Vcb, IrpSp->FileObject);
 
-        if (NT_SUCCESS(Status) && IsVcbJournaling(Vcb)) {
+        if (NT_SUCCESS(Status) && IsVcbUsingJournalLock(Vcb)) {
             /* the owner of the lock can read and write the disk */
             ExReleaseResourceLite(&Vcb->MainResource);
             VcbResourceAcquired = FALSE;
             Ext2JournalSync(Vcb, TRUE);
+            Ext2TrimLocked(Vcb);
         }
 
     } __finally {
@@ -2321,6 +2335,11 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
                      IoStackLocation)->Parameters.FileSystemControl.FsControlCode;
 #endif
 
+    /* Disk Management and diskpart */
+    if (Ext2ResizeFsControl(IrpContext, FsControlCode, &Status)) {
+        return Status;
+    }
+
     switch (FsControlCode) {
 
     case FSCTL_GET_REPARSE_POINT:
@@ -2908,6 +2927,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_VCB               Vcb = NULL;
     BOOLEAN                 VcbResourceAcquired = FALSE;
     BOOLEAN                 JournalLocked = FALSE;
+    BOOLEAN                 TrimSuspended = FALSE;
     ULONG                   ChangeCount = 0;
     PDEVICE_OBJECT          RealDevice;
 
@@ -2932,7 +2952,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                (Vcb->Identifier.Size == sizeof(EXT2_VCB)));
 
         /* If the verify fails, the system mounts the volume again at once. The
-           new Vcb must not recover the journal during a commit of this one. */
+           new Vcb must not recover the journal during a commit of this one, or
+           allocate the blocks that this one is trimming. */
+        Ext2TrimSuspend(Vcb);
+        TrimSuspended = TRUE;
         JournalLocked = Ext2LockVcbAfterCommit(Vcb);
         VcbResourceAcquired = TRUE;
 
@@ -3016,6 +3039,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (JournalLocked) {
             ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
+
+        if (TrimSuspended) {
+            Ext2TrimResume(Vcb);
         }
 
         if (VcbResourceAcquired) {
@@ -3107,6 +3134,7 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         VcbResourceAcquired = FALSE;
 
         Ext2JournalSync(Vcb, FALSE);
+        Ext2TrimFinish(Vcb);
         Ext2PurgeVolume(Vcb, TRUE);
         Ext2JournalSync(Vcb, TRUE);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
@@ -3150,6 +3178,9 @@ Ext2CheckDismount (
     INC_MEM_COUNT(PS_VPB, NewVpb, sizeof(VPB));
     memset(NewVpb, '_', VPB_SIZE);
     RtlZeroMemory(NewVpb, sizeof(VPB));
+
+    /* another Vcb could allocate the blocks that are being trimmed */
+    Ext2TrimSuspend(Vcb);
 
     ExAcquireResourceExclusiveLite(
         &Ext2Global->Resource, TRUE );
@@ -3226,6 +3257,9 @@ Ext2CheckDismount (
     }
 
     IoReleaseVpbSpinLock(Irql);
+
+    /* nothing is trimmed any more if the volume was dismounted */
+    Ext2TrimResume(Vcb);
 
     if (bJournalLocked) {
         ExReleaseResourceLite(&Vcb->Journal.Lock);

@@ -41,6 +41,7 @@ SOURCES=    ..\Ext4Fsd.rc   \
             ..\dirctl.c     \
             ..\except.c     \
             ..\read.c       \
+            ..\resize.c     \
             ..\misc.c       \
             ..\bitlocker.c  \
             ..\devctl.c     \
