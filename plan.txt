@@ -77,13 +77,12 @@ c2 next-lvm lvm next
 c2 next-lukswrite lukswrite next
 b1 indirect indirect next
 b1 bitlocker bitlocker next
+b1 bitlocker-other bitlocker next other
 b1 bitlocker-defrag bitlocker next defrag
 b1 fve2 fve2 next
-b2 indirect indirect next
 b2 bitlocker bitlocker next
-b2 bitlocker-defrag bitlocker next defrag
+b2 bitlocker-other bitlocker next other
 b2 fve2 fve2 next
-b2 indirect-control indirect all control
 g1 study-bdegrow bdegrow study
 g2 study-bdegrow bdegrow study
 g2 crypt rcrypt next

@@ -32,6 +32,7 @@ $list = if (Test-Path C:\t\control.txt) { @(,@('B1', 'NTFS', 'XtsAes128', 'ext4'
   @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B3', 'NTFS', 'XtsAes256', 'ext3', '/q'), @('B4', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('B5', 'FAT32', 'Aes128', 'ext3', '/q'), @('K4', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('G1', 'exFAT', 'XtsAes128', 'ext4', '/q'), @('G3', 'exFAT', 'XtsAes128', 'ext3', '/q'), @('T1', 'FAT32', 'XtsAes128', 'ext4', '/q'), @('T2', 'exFAT', 'Aes128', 'ext4', '/q'), @('G2', 'FAT32', 'XtsAes128', 'ext2', ''), @('B2', 'NTFS', 'Aes256', 'ext2', '') }
 if (Test-Path C:\t\defrag.txt) { $list = @('B1', 'NTFS', 'XtsAes128', 'ext4', '/q'), @('B3', 'NTFS', 'XtsAes256', 'ext4', '/q') }
 if (Test-Path C:\t\control.txt) { $list = @(,@('B1', 'NTFS', 'XtsAes128', 'ext4', '/q')) }
+if (Test-Path C:\t\only.txt) { $only = (Get-Content C:\t\only.txt) -split ' '; $list = @($list | ? { $_[0] -in $only }) }
 foreach ($c in $list) { $n = $c[0]; try { On $n
   Fmt "/fs:$($c[1]) /q /y"; check "$n $($c[1]) first" $rc 0
   if ($n -like 'G*') { $w = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption Win32_EncryptableVolume | ? DriveLetter -eq 'X:'
@@ -67,5 +68,5 @@ foreach ($c in $list) { $n = $c[0]; try { On $n
   if ($n -eq 'B1' -and !(Test-Path C:\t\control.txt)) { $e = [Uext]::Format('ext4', '\??\X:', 'x', $true); Note ('locked: uext4.dll returns 0x{0:X8}' -f $e); check 'locked volume refused' ($e -ne 0) True
     Unlock-BitLocker X: -Password $pw -EA Stop | Out-Null; Start-Sleep 2; $wrong = 0; foreach ($f in $h.Keys) { $g = try { Hash $f } catch { "$_" }; if ($g -ne $h[$f]) { $wrong++ } }; check 'locked volume unchanged, damaged files' $wrong 0; Relock }
   } catch { Note "ERROR $n $_ line $($_.InvocationInfo.ScriptLineNumber)"; $bad++ }
-  try { Off } catch { Note "off: $_" } }
+  try { Off } catch { Note "off: $_" }; Stuck }
 Note "failed: $bad"; Note ' FIN'

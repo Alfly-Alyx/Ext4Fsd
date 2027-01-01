@@ -63,7 +63,7 @@ foreach ($c in @('P1', 'ext4', ''), @('P3', 'ext3', ''), @('P2', 'ext2', '')) { 
   Edit { param($x) $x.Set($i, [Ext]::Links($good, 2)) }; check "$n writable, file with two names" (Writable) no
   Edit { param($x) $x.Set($i, $good) }; check "$n writable at the end" (Writable) yes
   } catch { Note "ERROR $n $_ line $($_.InvocationInfo.ScriptLineNumber)"; $bad++ }
-  try { Off } catch { Note "off: $_" } }
+  try { Off } catch { Note "off: $_" }; Stuck }
 # ordinary exFAT volumes, just used before they are formatted: exFAT must not write anything on top of the new file system when it leaves
 foreach ($c in @('E1', 'ext4'), @('E2', 'ext4'), @('E3', 'ext2')) { $n = $c[0]; try { On $n
   Fmt '/fs:exFAT /q /y'; check "$n exFAT" ([IO.DriveInfo]::new('X').DriveFormat) exFAT
@@ -74,5 +74,5 @@ foreach ($c in @('E1', 'ext4'), @('E2', 'ext4'), @('E3', 'ext2')) { $n = $c[0]; 
   check "$n after a new start of the disk" ([IO.DriveInfo]::new('X').DriveFormat) $c[1].ToUpper(); check "$n file" (Get-FileHash X:\new -EA 0).Hash $h; check "$n old files" (Test-Path X:\old) False
   $d = [Raw]::new("\\.\PhysicalDrive$($k.Number)", $false); $s = $d.Read((Get-Partition -DiskNumber $k.Number -PartitionNumber 1).Offset, 4096); $d.Dispose(); check "$n exFAT in the first sector" ([Text.Encoding]::ASCII.GetString($s, 3, 5) -eq 'EXFAT') False
   } catch { Note "ERROR $n $_ line $($_.InvocationInfo.ScriptLineNumber)"; $bad++ }
-  try { Off } catch { Note "off: $_" } }
+  try { Off } catch { Note "off: $_" }; Stuck }
 Note "failed: $bad"; Note ' FIN'

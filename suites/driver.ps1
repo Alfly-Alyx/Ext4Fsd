@@ -6,7 +6,10 @@ function Start-Ext2Fsd {
   foreach ($p in @{ AutoMount = 1; CheckingBitmap = 0; Ext3ForceWriting = 1; WritingSupport = 1 }.GetEnumerator()) { New-ItemProperty "$k\Parameters" $p.Key -Value $p.Value -PropertyType DWord -Force | Out-Null }
   New-ItemProperty "$k\Parameters" CodePage -Value utf8 | Out-Null
   Note "driver: $(sc.exe start Ext2Fsd | Select-String STATE, FAILED)" }
-function On($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d }; Note "=== $d disk $($k.Number)"
+# after a suite: a program still waits for a volume, stop Windows with a memory dump
+function Stuck { if (Get-Process diskpart, mountvol -EA 0) { Note 'FAIL a program still waits for the volume'; Note ' MON nmi'; Start-Sleep 600 } }
+# Windows gives another serial number for NVMe
+function On($d) { $script:k = Get-Disk | ? { "$($_.SerialNumber)".Trim() -eq $d -or ($d -eq 'K4' -and $_.BusType -eq 'NVMe') }; Note "=== $d disk $($k.Number)"
   Set-Disk $k.Number -IsOffline $false; Set-Disk $k.Number -IsReadOnly $false; Start-Sleep 2
   if ((mountvol X:\ /L 2>&1) -match 'Volume\{') { mountvol X: /D; Note 'X was still in use' }
   "select disk $($k.Number)", 'select partition 1', 'assign letter=X' | Set-Content C:\t\dp.txt; Note ((diskpart /s C:\t\dp.txt | Select-Object -Last 2) -join ' '); Start-Sleep 2
