@@ -52,9 +52,11 @@ static const WCHAR *const g_Text[2][E_COUNT] = {
       L"Making room for the header...",
       L"Encrypting the volume...",
       L"This step can't be stopped. Don't switch off the computer.",
-      L"%s is encrypted. To use it, choose \"Unlock\" in its menu and enter the passphrase.",
+      L"%s is encrypted. To use it, choose \"Unlock\" in its menu and enter the passphrase. "
+      L"If Windows offers to format it, refuse: that would erase all files.",
       L"The encryption of %s is interrupted. No file is lost, but the volume can't be used "
-      L"until it is finished: choose \"Unlock\" in its menu to continue.",
+      L"until it is finished: choose \"Unlock\" in its menu to continue. "
+      L"If Windows offers to format it, refuse.",
       L"Files or windows of %s are still open. Close them, then try again.",
       L"%s can't be encrypted here: it uses BitLocker, or its disk is not a usual one. "
       L"Nothing was changed.",
@@ -91,10 +93,12 @@ static const WCHAR *const g_Text[2][E_COUNT] = {
       L"Cette \x00e9tape ne peut pas \x00eatre arr\x00eat\x00e9" L"e. N'\x00e9teignez pas "
       L"l'ordinateur.",
       L"%s est chiffr\x00e9. Pour l'utiliser, choisissez \x00ab D\x00e9verrouiller \x00bb "
-      L"dans son menu et entrez le mot de passe.",
+      L"dans son menu et entrez le mot de passe. "
+      L"Si Windows propose de le formater, refusez : tous les fichiers seraient effac\x00e9s.",
       L"Le chiffrement de %s est interrompu. Aucun fichier n'est perdu, mais le volume est "
       L"inutilisable jusqu'\x00e0 la fin : choisissez \x00ab D\x00e9verrouiller \x00bb "
-      L"dans son menu pour reprendre.",
+      L"dans son menu pour reprendre. "
+      L"Si Windows propose de le formater, refusez.",
       L"Des fichiers ou des fen\x00eatres de %s sont encore ouverts. Fermez-les, puis "
       L"r\x00e9" L"essayez.",
       L"%s ne peut pas \x00eatre chiffr\x00e9 ici : il utilise BitLocker, ou son disque "
@@ -122,7 +126,7 @@ Text(int Id)
 }
 
 struct ENCRYPT {
-    HWND                    Window;
+    HWND                    Window;         /* none: the one of rundll32.exe is hidden, in a corner */
     ULONG                   Volume;         /* N of \Device\HarddiskVolumeN */
     WCHAR                   Drive;          /* 0 if it has no letter */
     WCHAR                   Name[160];
@@ -439,7 +443,7 @@ Encrypt(ENCRYPT *e)
 
 /* rundll32.exe extkey.dll,EncryptVolume N */
 extern "C" void CALLBACK
-EncryptVolumeW(HWND Window, HINSTANCE, LPWSTR Arguments, int)
+EncryptVolumeW(HWND, HINSTANCE, LPWSTR Arguments, int)
 {
     ENCRYPT    *e;
 
@@ -447,7 +451,6 @@ EncryptVolumeW(HWND Window, HINSTANCE, LPWSTR Arguments, int)
         return;
     e = (ENCRYPT *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*e));
     if (e) {
-        e->Window = Window;
         e->Volume = wcstoul(Arguments, NULL, 10);
         if (e->Volume) {
             e->Drive = VolumeLetter(e->Volume);
