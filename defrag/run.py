@@ -233,7 +233,7 @@ def explain(m, serial):
     for i in bad:
         if runs and runs[-1][1] == i - 1: runs[-1][1] = i
         else: runs.append([i, i])
-    for a, b in runs[:25]: say('  KB %d-%d' % (a, b), 'zero for Windows', sum(x == '0000' for x in want[a:b + 1]), 'zero on the disk', sum(x == '0000' for x in got[a:b + 1]), 'start', q[a * 1024:a * 1024 + 48].hex(), 'end', q[b * 1024 + 976:b * 1024 + 1024].hex())
+    for a, b in runs[:25]: say('  KB %d-%d' % (a, b), 'zero for Windows', sum(x == '0000' for x in want[a:b + 1]), 'zero on the disk', sum(x == '0000' for x in got[a:b + 1]), 'start', q[a * 1024:a * 1024 + 48].hex(), 'end', q[b * 1024 + 976:b * 1024 + 1024].hex(), 'data until byte', len(q[b * 1024:b * 1024 + 1024].rstrip(b'\0')))
     say(sh('filefrag', '-v', f).stdout[:3500]); return 'size %d/%d, %d KB wrong: %s' % (len(q), size, len(bad), runs[:12])
 def again(serial, l):
     """One file is moved, written, made longer and shorter, then the volume is dismounted, many times: is the file on the disk the one Windows has read?"""
