@@ -203,8 +203,17 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             /* the owner of the lock can read and write the disk */
             ExReleaseResourceLite(&Vcb->MainResource);
             VcbResourceAcquired = FALSE;
-            Ext2JournalSync(Vcb, TRUE);
-            Ext2TrimLocked(Vcb);
+            Status = Ext2JournalSync(Vcb, TRUE);
+
+            if (IsMemoryMissing(Status)) {
+                /* it would not see the last changes */
+                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                VcbResourceAcquired = TRUE;
+                Ext2UnlockVcb(Vcb, IrpSp->FileObject);
+            } else {
+                Status = STATUS_SUCCESS;
+                Ext2TrimLocked(Vcb);
+            }
         }
 
     } __finally {
@@ -3169,8 +3178,14 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Ext2JournalSync(Vcb, FALSE);
         Ext2TrimFinish(Vcb);
         Ext2RefuseWrites(Vcb);
-        Ext2PurgeVolume(Vcb, TRUE);
-        Ext2JournalSync(Vcb, TRUE);
+
+        /* the last changes would be lost if memory is missing */
+        Status = Ext2JournalPurge(Vcb);
+        if (IsMemoryMissing(Status)) {
+            DEBUG(DL_ERR, ( "Ext2Dismount: no memory for the last commit.\n"));
+            ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING);
+            __leave;
+        }
         Ext2StopWrites(Vcb);
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
         Ext2CryptForgetKeys(Vcb, NULL);
@@ -3394,6 +3409,30 @@ Ext2StopWrites (IN PEXT2_VCB Vcb)
     Ext2PurgeVolume(Vcb, FALSE);
 }
 
+/* Commit and purge everything before the volume is dismounted. If memory is missing,
+   returns an error and the volume can still be used: nothing was lost. */
+NTSTATUS
+Ext2JournalPurge(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG       Start = KeQueryInterruptTime();
+    NTSTATUS        Status;
+    BOOLEAN         bAgain = FALSE;
+
+    do {
+        Status = Ext2JournalSync(Vcb, bAgain);
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2PurgeVolume(Vcb, TRUE);
+        }
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2JournalSync(Vcb, TRUE);
+        }
+        bAgain = TRUE;
+    } while (IsMemoryMissing(Status) &&
+             KeQueryInterruptTime() - Start < 10 * 10 * 1000 * 1000);
+
+    return Status;
+}
+
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge )
@@ -3405,6 +3444,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
     ULONG           Tries = 0;
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS        Status = STATUS_SUCCESS;
 
     __try {
 
@@ -3443,7 +3484,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-                Ext2PurgeFile(Fcb, FlushBeforePurge);
+                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge);
+                if (IsMemoryMissing(IoStatus.Status)) {
+                    Status = IoStatus.Status;
+                }
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
@@ -3492,7 +3536,18 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
             ExReleaseResourceLite(&Vcb->PagingIoResource);
 
-            CcFlushCache(&Vcb->SectionObject, NULL, 0, NULL);
+            CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+
+            /* keep the pages that could not be written. The second error comes from
+               Ext2JournalStash, and the next commit needs these pages. */
+            if (IsMemoryMissing(IoStatus.Status) ||
+                (IsVcbJournaling(Vcb) &&
+                 IoStatus.Status == STATUS_FILE_LOCK_CONFLICT)) {
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: not purged: %xh\n",
+                                IoStatus.Status));
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
         }
 
         if (Vcb->SectionObject.ImageSectionObject) {
@@ -3521,7 +3576,7 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
         }
     }
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS
@@ -3541,6 +3596,11 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExAcquireSharedStarveExclusive(&Fcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+
+        /* the data would be lost, but it can still be written later */
+        if (IsMemoryMissing(IoStatus.Status)) {
+            return IoStatus.Status;
+        }
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
         /* what could not be written is thrown away below */

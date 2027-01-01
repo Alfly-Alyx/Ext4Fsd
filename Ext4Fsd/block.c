@@ -885,7 +885,7 @@ again:
 
     /* The next flush could succeed although the device lost what was in its
        cache */
-    if (!NT_SUCCESS(Status) && Status != STATUS_INSUFFICIENT_RESOURCES) {
+    if (!NT_SUCCESS(Status) && !IsMemoryMissing(Status)) {
         InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
     }
 

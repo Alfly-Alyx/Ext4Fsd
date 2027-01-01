@@ -662,6 +662,9 @@ typedef struct _EXT2_JOURNAL {
     LARGE_MCB                   Freed;
     ULONGLONG                   FreedBlocks;
 
+    // Some are missing in Freed, because there was no memory
+    BOOLEAN                     FreedUnknown;
+
     // Modified metadata that left the cache before being committed
     LIST_ENTRY                  Stash[EXT2_JOURNAL_HASH];
     ULONG                       StashCount;
@@ -714,6 +717,14 @@ typedef struct _EXT2_JOURNAL {
     struct ext4_super_block    *Super;
     BOOLEAN                     SkipSuper;
     ULONG                       BufferBlocks;
+
+    // A request that is always available, so that a commit can write what is in
+    // the buffers above when there is no memory left
+    PIRP                        Irp;
+    PMDL                        Mdl;
+
+    // Until when a commit tries again if memory is missing
+    ULONGLONG                   Deadline;
 
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
 
@@ -979,6 +990,13 @@ typedef struct _EXT2_VCB {
 #define IsVcbHidingBlocks(Vcb) \
     (((Vcb)->Journal.FreedBlocks && IsVcbJournaling(Vcb)) || \
      !IsListEmpty(&(Vcb)->Trim.Requests))
+
+/* Nothing is wrong with the disk, it can be tried again. MmFlushSection does it for
+   the same errors. */
+#define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
+                                 (Status) == STATUS_NO_MEMORY || \
+                                 (Status) == STATUS_WORKING_SET_QUOTA)
+
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -2682,6 +2700,9 @@ Ext2RefuseWrites (IN PEXT2_VCB Vcb);
 
 VOID
 Ext2StopWrites (IN PEXT2_VCB Vcb);
+
+NTSTATUS
+Ext2JournalPurge (IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
