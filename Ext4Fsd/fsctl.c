@@ -1981,6 +1981,16 @@ Ext2SetReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
         Irp = IrpContext->Irp;
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
+        /* a handle can stay open when the volume is dismounted */
+        if (!IsMounted(Vcb)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+        if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+            Status = STATUS_ACCESS_DENIED;
+            __leave;
+        }
+
         ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
         FcbLockAcquired = TRUE;
 
@@ -2223,6 +2233,16 @@ Ext2DeleteReparsePoint (IN PEXT2_IRP_CONTEXT IrpContext)
         Vcb = (PEXT2_VCB) DeviceObject->DeviceExtension;
         Mcb = IrpContext->Fcb->Mcb;
         Irp = IrpContext->Irp;
+
+        /* a handle can stay open when the volume is dismounted */
+        if (!IsMounted(Vcb)) {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            __leave;
+        }
+        if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+            Status = STATUS_ACCESS_DENIED;
+            __leave;
+        }
 
         ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
         FcbLockAcquired = TRUE;
@@ -3218,6 +3238,8 @@ Ext2CheckDismount (
 
     } else if (bForce) {
 
+        /* the files that are still open must not be written any more */
+        SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
         bSwapVpb = TRUE;
     }
 
