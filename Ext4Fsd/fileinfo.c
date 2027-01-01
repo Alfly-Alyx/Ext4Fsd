@@ -1558,6 +1558,7 @@ Ext2SetRenameInfo(
 
     BOOLEAN                 ReplaceIfExists;
     BOOLEAN                 bMove = FALSE;
+    BOOLEAN                 bAdded;
     BOOLEAN                 bTargetRemoved = FALSE;
 
     BOOLEAN                 bFcbLockAcquired = FALSE;
@@ -1780,23 +1781,40 @@ Ext2SetRenameInfo(
         }
     }
 
-    /* remove directory entry of old name */
+    /* Add the new name before the old one is removed: if something is refused or
+       if memory is missing, the file must keep a name. */
     LinkCount = Mcb->Inode.i_nlink;
+    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
+    bAdded = NT_SUCCESS(Status);
+
+    /* on a full volume, the new name can still fit in the place of the old one */
+    if (!bAdded && (bMove || Status != STATUS_DISK_FULL)) {
+        DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
+                       &FileName, Status));
+        goto errorout;
+    }
+
+    /* remove directory entry of old name */
     Status = Ext2RemoveEntry(IrpContext, Vcb, ParentDcb, Mcb);
     if (!NT_SUCCESS(Status)) {
         DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to remove entry %wZ with status %xh.\n",
                        &Mcb->FullName, Status));
         DbgBreak();
+        if (bAdded) {
+            struct dentry *OldEntry = Mcb->de;
+            Mcb->de = NewEntry;
+            Ext2RemoveEntry(IrpContext, Vcb, TargetDcb, Mcb);
+            Mcb->de = OldEntry;
+        }
         goto errorout;
     }
 
-    /* add new entry for new target name */
-    Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
-    if (!NT_SUCCESS(Status)) {
-        DEBUG(DL_REN, ("Ext2SetRenameInfo: Failed to add entry for %wZ with status: %xh.\n",
-                       &FileName, Status));
-        Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Ext2InodeMcb(Mcb)->Inode, &Mcb->ShortName, &NewEntry);
-        goto errorout;
+    if (!bAdded) {
+        Status = Ext2AddEntry(IrpContext, Vcb, TargetDcb, &Ext2InodeMcb(Mcb)->Inode, &FileName, &NewEntry);
+        if (!NT_SUCCESS(Status)) {
+            Ext2AddEntry(IrpContext, Vcb, ParentDcb, &Ext2InodeMcb(Mcb)->Inode, &Mcb->ShortName, &NewEntry);
+            goto errorout;
+        }
     }
 
     /* correct the inode number in ..  entry, but not in the target of a link */
