@@ -91,7 +91,7 @@ int kmem_cache_destroy(kmem_cache_t * kc)
 void* kmem_cache_alloc(kmem_cache_t *kc, int flags)
 {
     PVOID  ptr = NULL;
-    ptr = ExAllocateFromNPagedLookasideList(&(kc->la));
+    ptr = Ext2AllocateFromList(&(kc->la));
     if (ptr) {
         atomic_inc(&kc->count);
         atomic_inc(&kc->acount);
@@ -605,10 +605,16 @@ errorout:
 
 /* CcPinRead raises an exception if the disk can't be read or if memory is missing.
    The functions that use MetaBlock and MetaInode would not release them, and every
-   other request would wait for ever. They get no buffer instead, which they expect. */
+   other request would wait for ever. They get no buffer instead, which they expect.
+   If memory is missing, get_block_bh_pin tries again before. */
 static LONG
-Ext2PinFilter(IN PEXT2_VCB Vcb)
+Ext2PinFilter(IN PEXT2_VCB Vcb, IN BOOLEAN bWait, IN NTSTATUS Code, OUT PBOOLEAN Missing)
 {
+    *Missing = bWait && IsMemoryMissing(Code);
+    if (*Missing) {
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
     if (ExIsResourceAcquiredExclusiveLite(&Vcb->MetaBlock) ||
         ExIsResourceAcquiredExclusiveLite(&Vcb->MetaInode)) {
         return EXCEPTION_EXECUTE_HANDLER;
@@ -622,7 +628,8 @@ read_block_bh_pin(
     struct block_device *   bdev,
     sector_t                block,
     unsigned long           size,
-    int                     zero
+    int                     zero,
+    struct buffer_head **   new_bh
 ) 
 {
     PEXT2_VCB Vcb = bdev->bd_priv;
@@ -659,6 +666,9 @@ read_block_bh_pin(
     bh->b_size = size;
     bh->b_data = NULL;
 
+    /* the caller frees it if there is an exception */
+    *new_bh = bh;
+
 again:
 
     offset.QuadPart = (s64) bh->b_blocknr;
@@ -687,6 +697,7 @@ again:
         }
         set_buffer_uptodate(bh);
     }
+    *new_bh = NULL;
 
     if (bh->b_bcb)
         CcSetBcbOwnerPointer(bh->b_bcb, (PVOID)((ERESOURCE_THREAD)bh | 0x3));
@@ -731,13 +742,29 @@ get_block_bh_pin(
     int                     zero
 )
 {
-    struct buffer_head *bh;
+    PEXT2_VCB           Vcb = bdev->bd_priv;
+    struct buffer_head *bh, *new_bh;
+    ULONGLONG           start = 0;
+    BOOLEAN             wait = TRUE, missing;
 
-    __try {
-        bh = read_block_bh_pin(bdev, block, size, zero);
-    } __except (Ext2PinFilter((PEXT2_VCB)bdev->bd_priv)) {
-        bh = NULL;
-    }
+    do {
+        new_bh = NULL;
+        missing = FALSE;
+        __try {
+            __try {
+                bh = read_block_bh_pin(bdev, block, size, zero, &new_bh);
+            } __finally {
+                free_buffer_head(new_bh);
+            }
+        } __except (Ext2PinFilter(Vcb, wait, GetExceptionCode(), &missing)) {
+            bh = NULL;
+        }
+
+        /* the last time, the exception is given to the caller */
+        if (missing) {
+            wait = Ext2WaitForMemory(&start);
+        }
+    } while (missing);
 
     return bh;
 }

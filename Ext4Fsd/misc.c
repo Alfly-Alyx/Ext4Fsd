@@ -344,6 +344,76 @@ Ext2Sleep(ULONG ms)
     KeDelayExecutionThread(KernelMode, TRUE, &Timeout);
 }
 
+/* An operation that modifies several blocks can't stop in the middle because memory
+   is missing: only its first half would be written. So it waits, but not for ever,
+   since it can hold locks that are needed to free memory. An operation that was not
+   started yet is refused, see Ext2IsMemoryAvailable. */
+
+#define EXT2_MEMORY_WAIT    ((ULONGLONG)10 * 10 * 1000 * 1000)  /* 10 seconds */
+
+/* When was memory missing for the last time? */
+static LONGLONG Ext2MemoryMissed = 0;
+
+/* Something could not be allocated. Returns TRUE after a short time if it must be
+   tried again. Start is 0 the first time. */
+BOOLEAN
+Ext2WaitForMemory(IN OUT PULONGLONG Start)
+{
+    ULONGLONG   Now = KeQueryInterruptTime();
+
+    InterlockedExchange64(&Ext2MemoryMissed, (LONGLONG)Now);
+
+    if (KeGetCurrentIrql() > APC_LEVEL) {
+        return FALSE;
+    }
+
+    if (*Start == 0) {
+        *Start = Now;
+    } else if (Now - *Start >= EXT2_MEMORY_WAIT) {
+        return FALSE;
+    }
+
+    Ext2Sleep(50);
+
+    return TRUE;
+}
+
+/* Can an operation be started? Nothing is checked if memory was not missing during
+   the last seconds. */
+BOOLEAN
+Ext2IsMemoryAvailable(VOID)
+{
+    LONGLONG    Missed = InterlockedCompareExchange64(&Ext2MemoryMissed, 0, 0);
+    PVOID       Buffer;
+
+    if (Missed == 0 ||
+        KeQueryInterruptTime() - (ULONGLONG)Missed > EXT2_MEMORY_WAIT) {
+        return TRUE;
+    }
+
+    Buffer = Ext2AllocatePool(NonPagedPool, PAGE_SIZE, 'PM2E');
+    if (Buffer == NULL) {
+        return FALSE;
+    }
+    Ext2FreePool(Buffer, 'PM2E');
+
+    return TRUE;
+}
+
+/* For structures that are allocated in the middle of an operation */
+PVOID
+Ext2AllocateFromList(IN PNPAGED_LOOKASIDE_LIST List)
+{
+    PVOID       Entry;
+    ULONGLONG   Start = 0;
+
+    do {
+        Entry = ExAllocateFromNPagedLookasideList(List);
+    } while (Entry == NULL && Ext2WaitForMemory(&Start));
+
+    return Entry;
+}
+
 int Ext2LinuxError (NTSTATUS Status)
 {
     switch (Status) {

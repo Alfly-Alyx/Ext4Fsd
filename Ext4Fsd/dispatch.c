@@ -212,6 +212,37 @@ Ext2DeQueueRequest (IN PVOID Context)
 }
 
 
+/* When memory is missing, don't start what could not be finished */
+static BOOLEAN
+Ext2IsRefused (IN PEXT2_IRP_CONTEXT IrpContext)
+{
+    if (IrpContext->Irp == NULL || !IrpContext->IsTopLevel ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        return FALSE;
+    }
+
+    switch (IrpContext->MajorFunction) {
+
+    case IRP_MJ_WRITE:
+        if (IsFlagOn(IrpContext->MinorFunction, IRP_MN_COMPLETE) ||
+            IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+            return FALSE;
+        }
+        break;
+
+    case IRP_MJ_CREATE:
+    case IRP_MJ_SET_INFORMATION:
+    case IRP_MJ_SET_EA:
+    case IRP_MJ_SET_VOLUME_INFORMATION:
+        break;
+
+    default:
+        return FALSE;
+    }
+
+    return !Ext2IsMemoryAvailable();
+}
+
 NTSTATUS
 Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -219,6 +250,11 @@ Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 
     ASSERT((IrpContext->Identifier.Type == EXT2ICX) &&
            (IrpContext->Identifier.Size == sizeof(EXT2_IRP_CONTEXT)));
+
+    if (Ext2IsRefused(IrpContext)) {
+        Ext2CompleteIrpContext(IrpContext, STATUS_INSUFFICIENT_RESOURCES);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     switch (IrpContext->MajorFunction) {
 
