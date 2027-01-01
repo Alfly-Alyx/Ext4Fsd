@@ -3427,7 +3427,6 @@ Ext2StopWrites (IN PEXT2_VCB Vcb)
     Ext2PurgeVolume(Vcb, FALSE);
 }
 
-<<<<<<< HEAD
 /* Commit and purge everything before the volume is dismounted. If memory is missing,
    returns an error and the volume can still be used: nothing was lost. */
 NTSTATUS
@@ -3450,7 +3449,8 @@ Ext2JournalPurge(IN PEXT2_VCB Vcb)
              KeQueryInterruptTime() - Start < 10 * 10 * 1000 * 1000);
 
     return Status;
-=======
+}
+
 /* Without an offset and a length, CcPurgeCacheSection waits as long as a page of the
    file is locked in memory, for example while the file is sent to the network: the
    volume would stay locked forever. With them it returns FALSE. Try again during one
@@ -3484,7 +3484,6 @@ Ext2PurgeSection (
         }
         Offset.QuadPart += Length;
     } while (Offset.QuadPart < Size);
->>>>>>> n119
 }
 
 NTSTATUS
@@ -3498,12 +3497,9 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
     ULONG           Tries = 0;
-<<<<<<< HEAD
+    ULONG           PurgeTries = 0;
     IO_STATUS_BLOCK IoStatus = {0};
     NTSTATUS        Status = STATUS_SUCCESS;
-=======
-    ULONG           PurgeTries = 0;
->>>>>>> n119
 
     __try {
 
@@ -3542,14 +3538,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-<<<<<<< HEAD
-                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge);
+                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
                 if (IsMemoryMissing(IoStatus.Status)) {
                     Status = IoStatus.Status;
                 }
-=======
-                Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
->>>>>>> n119
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
