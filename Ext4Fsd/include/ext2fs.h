@@ -3344,6 +3344,22 @@ Ext2SplitSurrogates(
 VOID
 Ext2Sleep(ULONG ms);
 
+BOOLEAN
+Ext2WaitForMemory(IN OUT PULONGLONG Start);
+
+BOOLEAN
+Ext2IsMemoryAvailable(VOID);
+
+PVOID
+Ext2AllocateFromList(IN PNPAGED_LOOKASIDE_LIST List);
+
+/* Is this allocation done again by Ext2AllocatePool when memory is missing? Not the
+   large ones, nor those for the requests to the disk: they are done again by the
+   caller, by the cache manager or by the memory manager. */
+#define Ext2IsPoolWaiting(Size, Tag) ((Size) <= 64 * 1024 && \
+                                      (Tag) != EXT2_RWC_MAGIC && \
+                                      (Tag) != 'EK2E' && (Tag) != 'SJ2E')
+
 int Ext2LinuxError (NTSTATUS Status);
 NTSTATUS Ext2WinntError(int rc);
 

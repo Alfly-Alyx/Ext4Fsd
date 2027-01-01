@@ -139,7 +139,7 @@ Ext2AllocateFcb (
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->FcbLock));
 
-    Fcb = (PEXT2_FCB) ExAllocateFromNPagedLookasideList(
+    Fcb = (PEXT2_FCB) Ext2AllocateFromList(
               &(Ext2Global->Ext2FcbLookasideList));
 
     if (!Fcb) {
@@ -335,7 +335,7 @@ Ext2AllocateCcb (ULONG Flags, PEXT2_MCB SymLink)
 {
     PEXT2_CCB Ccb;
 
-    Ccb = (PEXT2_CCB) (ExAllocateFromNPagedLookasideList(
+    Ccb = (PEXT2_CCB) (Ext2AllocateFromList(
                            &(Ext2Global->Ext2CcbLookasideList)));
     if (!Ccb) {
         return NULL;
@@ -404,7 +404,7 @@ Ext2AllocateInode (PEXT2_VCB  Vcb)
 {
     PVOID inode = NULL;
 
-    inode = ExAllocateFromNPagedLookasideList(
+    inode = Ext2AllocateFromList(
                 &(Vcb->InodeLookasideList));
     if (!inode) {
         return NULL;
@@ -433,7 +433,7 @@ struct dentry * Ext2AllocateEntry()
 {
     struct dentry *de;
 
-    de = (struct dentry *)ExAllocateFromNPagedLookasideList(
+    de = (struct dentry *)Ext2AllocateFromList(
              &(Ext2Global->Ext2DentryLookasideList));
     if (!de) {
         return NULL;
@@ -504,7 +504,7 @@ Ext2AllocateExtent ()
 {
     PEXT2_EXTENT Extent;
 
-    Extent = (PEXT2_EXTENT)ExAllocateFromNPagedLookasideList(
+    Extent = (PEXT2_EXTENT)Ext2AllocateFromList(
                  &(Ext2Global->Ext2ExtLookasideList));
     if (!Extent) {
         return NULL;
@@ -1489,7 +1489,7 @@ Ext2AllocateMcb (
     }
 
     /* allocate Mcb from LookasideList */
-    Mcb = (PEXT2_MCB) (ExAllocateFromNPagedLookasideList(
+    Mcb = (PEXT2_MCB) (Ext2AllocateFromList(
                            &(Ext2Global->Ext2McbLookasideList)));
 
     if (Mcb == NULL) {

@@ -1273,7 +1273,7 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PVOID                buf )
 {
     struct buffer_head *bh = NULL;
-    BOOLEAN             rc;
+    BOOLEAN             rc = FALSE;
 
     __try {
 
@@ -2029,13 +2029,18 @@ Ext2PinBitmap(
     OUT PVOID              *Buffer
 )
 {
-    BOOLEAN     rc;
+    BOOLEAN     rc, bMissing;
+    ULONGLONG   Start = 0;
 
-    __try {
-        rc = CcPinRead(Vcb->Volume, Offset, Vcb->BlockSize, PIN_WAIT, Bcb, Buffer);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        rc = FALSE;
-    }
+    do {
+        bMissing = FALSE;
+        __try {
+            rc = CcPinRead(Vcb->Volume, Offset, Vcb->BlockSize, PIN_WAIT, Bcb, Buffer);
+        } __except (bMissing = IsMemoryMissing(GetExceptionCode()),
+                    EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
+        }
+    } while (bMissing && Ext2WaitForMemory(&Start));
 
     return rc;
 }
