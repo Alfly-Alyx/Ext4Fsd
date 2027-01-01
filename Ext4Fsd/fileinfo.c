@@ -1594,6 +1594,12 @@ Ext2SetRenameInfo(
                  0
              );
 
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
+
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
         if (!ReplaceIfExists) {
@@ -1918,6 +1924,12 @@ Ext2SetLinkInfo(
 
     Status = Ext2LookupFile(IrpContext, Vcb, &FileName,
                             TargetMcb, &ExistingMcb, 0);
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
+
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
         if (!ReplaceIfExists) {

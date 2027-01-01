@@ -1051,6 +1051,9 @@ typedef struct ext2_icb {
     // The exception code when an exception is in progress
     NTSTATUS            ExceptionCode;
 
+    // Why a part of a directory couldn't be read by ext3_find_entry
+    NTSTATUS            DirStatus;
+
 } EXT2_IRP_CONTEXT, *PEXT2_IRP_CONTEXT;
 
 
