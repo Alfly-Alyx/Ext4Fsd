@@ -474,6 +474,16 @@ Ext2SetEa (
 
 		Irp->IoStatus.Information = 0;
 
+		/* a handle can stay open when the volume is dismounted */
+		if (!IsMounted(Vcb)) {
+			Status = STATUS_VOLUME_DISMOUNTED;
+			__leave;
+		}
+		if (FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
+			Status = STATUS_ACCESS_DENIED;
+			__leave;
+		}
+
 		//
 		// Receive input parameter from caller
 		//
