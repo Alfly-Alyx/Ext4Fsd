@@ -39,8 +39,8 @@ $m = [M]::List((Pc)); Note "menu: $m"; check 'LVM without LUKS: no entry' ($m -m
 Online V1; $a = $k; Unlock (Pc) 'premier-mot1' 40; Online UV; $t = Menu (Pc)
 $v1 = (Names)['ubuntu-lv']; check 'V1 unlocked' ([bool]$v1) True; (Item $v1).InvokeVerb('extlukslock'); Start-Sleep 9; Set-Disk $a.Number -IsOffline $true; Start-Sleep 3
 Unlock (Pc) 'premier-mot1' 40; Test-Volumes UV @('usb'); $l = $at['usb']
-# the card is replaced by another one while the volume is written: first after 2 seconds without a card, as in a reader, then without a moment when there is none (run.sh shows what is written on the new one)
-foreach ($c in 'UY', 'UX') {
+# the card is replaced by another one while the volume is written: first without a moment when there is none, then after 2 seconds without a card, as in a reader (QEMU can stop on this eject: last) (run.sh shows what is written on the new one)
+foreach ($c in 'UX', 'UY') {
 $w = Start-Job { param($l) $r = New-Object byte[] 1048576; (New-Object Random 1).NextBytes($r); $ok = 0; $no = ''; $end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end) { try { $s = [IO.FileStream]::new("${l}:\card.bin", 'OpenOrCreate', 'Write', 'ReadWrite', 4096, 'WriteThrough'); for ($i = 0; $i -lt 50; $i++) { $s.Write($r, 0, $r.Length); $ok++ }; $s.Close() } catch { $no = "$_"; Start-Sleep -Milliseconds 300 } }; "written $ok times, last refusal: $no" } -ArgumentList $l
 Start-Sleep 12; if ($c -eq 'UY') { Note ' MON eject -f dUV'; Start-Sleep 2 }; Note " MON change dUV /mnt/w/$c.raw raw"; Start-Sleep 35; Note "$c while the card was replaced: $($w | Wait-Job -Timeout 120 | Receive-Job)"; $w | Remove-Job -Force
 check "$c other card: nothing of the volume" (Fs $l) none; check "$c other card: write" $(try { [IO.File]::WriteAllText("${l}:\other.txt", 'x'); 'written' } catch { 'refused' }) refused
