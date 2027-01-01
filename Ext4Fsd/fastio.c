@@ -901,6 +901,48 @@ Ext2FastIoUnlockAllByKey (
 }
 
 
+/* A write in two steps always needs an irp. Without these functions the default
+   ones of FsRtl can be used: they don't know the holes of a file, and they don't
+   see that the volume was dismounted between the two steps. */
+BOOLEAN NTAPI
+Ext2FastIoPrepareMdlWrite (
+    IN PFILE_OBJECT         FileObject,
+    IN PLARGE_INTEGER       FileOffset,
+    IN ULONG                Length,
+    IN ULONG                LockKey,
+    OUT PMDL               *MdlChain,
+    OUT PIO_STATUS_BLOCK    IoStatus,
+    IN PDEVICE_OBJECT       DeviceObject
+)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    UNREFERENCED_PARAMETER(FileOffset);
+    UNREFERENCED_PARAMETER(Length);
+    UNREFERENCED_PARAMETER(LockKey);
+    UNREFERENCED_PARAMETER(MdlChain);
+    UNREFERENCED_PARAMETER(IoStatus);
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    return FALSE;
+}
+
+
+BOOLEAN NTAPI
+Ext2FastIoMdlWriteComplete (
+    IN PFILE_OBJECT         FileObject,
+    IN PLARGE_INTEGER       FileOffset,
+    IN PMDL                 MdlChain,
+    IN PDEVICE_OBJECT       DeviceObject
+)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    UNREFERENCED_PARAMETER(FileOffset);
+    UNREFERENCED_PARAMETER(MdlChain);
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    return FALSE;
+}
+
 BOOLEAN
 Ext2FastIoQueryNetworkOpenInfo (
     IN PFILE_OBJECT         FileObject,

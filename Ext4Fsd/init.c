@@ -638,6 +638,8 @@ DriverEntry (
     FastIoDispatch->FastIoUnlockAll               = Ext2FastIoUnlockAll;
     FastIoDispatch->FastIoUnlockAllByKey          = Ext2FastIoUnlockAllByKey;
     FastIoDispatch->FastIoQueryNetworkOpenInfo    = Ext2FastIoQueryNetworkOpenInfo;
+    FastIoDispatch->PrepareMdlWrite               = Ext2FastIoPrepareMdlWrite;
+    FastIoDispatch->MdlWriteComplete              = Ext2FastIoMdlWriteComplete;
 
     FastIoDispatch->AcquireForModWrite            = Ext2AcquireFileForModWrite;
     FastIoDispatch->ReleaseForModWrite            = Ext2ReleaseFileForModWrite;
