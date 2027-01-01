@@ -8,6 +8,7 @@ public static class Agent {
   [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateFileW")] static extern IntPtr CreateRaw(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);
   [DllImport("kernel32", SetLastError=true, EntryPoint="WriteFile")] static extern bool WriteRaw(IntPtr h, IntPtr b, int n, out int w, IntPtr o);
   [DllImport("kernel32", SetLastError=true, EntryPoint="FlushFileBuffers")] static extern bool FlushRaw(IntPtr h);
+  [DllImport("kernel32", SetLastError=true, EntryPoint="ReadFile")] static extern bool ReadRaw(IntPtr h, IntPtr b, int n, out int r, IntPtr o);
   [DllImport("ntdll")] static extern uint NtClose(IntPtr h);
   static SerialPort port; static object wl = new object(); static Dictionary<string, FileStream> open = new Dictionary<string, FileStream>();
   static void Say(string s) { s = s.Replace("\r", " ").Replace("\n", " "); lock (wl) port.Write(s + "\n"); }
@@ -19,6 +20,10 @@ public static class Agent {
   static string Flush(string l) { using (var h = Vol(l)) return FlushFileBuffers(h) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
   static string Write(string f, int seed, int n, string mode) { var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); int from = mode == "hole" ? n / 2 : 0; s.Seek(from, SeekOrigin.Begin); s.Write(Data(seed, n), from, n - from);
     if (mode == "keep") { s.Flush(true); lock (open) open[f] = s; } else s.Close(); return "ok"; }
+  // a file written through the cache, closed (or still open), then a part of it read without the cache as an antivirus does: is the rest still there?
+  static string Mix(string f, int seed, int n, bool keep) { var d = Data(seed, n); int w; IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 2, 0, IntPtr.Zero); if (h == new IntPtr(-1)) return "create ERROR " + Marshal.GetLastWin32Error(); string o = "write " + E(WriteRaw(h, Buf(seed, n), n, out w, IntPtr.Zero)); if (!keep) NtClose(h);
+    IntPtr c = CreateRaw(f, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero), r = CreateRaw(f, 0x80000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); IntPtr m = Marshal.AllocHGlobal(32768 + 4096), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); o += ", read without the cache " + E(ReadRaw(r, b, 32768, out w, IntPtr.Zero)); var g = new byte[32768]; Marshal.Copy(b, g, 0, 32768); int bad = 0; for (int i = 0; i < g.Length; i++) if (g[i] != d[i]) bad++;
+    NtClose(r); NtClose(c); if (keep) NtClose(h); return o + " wrong bytes " + bad + ", read back " + (Same(File.ReadAllBytes(f), d) ? "same" : "DIFFERENT"); }
   static string E(bool ok) { return ok ? "ok" : "ERROR " + Marshal.GetLastWin32Error(); }
   // writes a file with the Windows functions and tells what each of them returned
   static string Raw(string f, int seed, int n, string mode) { var o = new StringBuilder(); var t = DateTime.Now; uint fl = mode == "through" ? 0x80000000 : mode == "nobuf" ? 0x20000000u : 0;
@@ -94,6 +99,7 @@ public static class Agent {
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "small": return Small(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
+      case "mix": return Mix(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "open");
       case "raw": return Raw(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "copy": return Copy(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]), a[5] == "nobuf" ? 0x20000000u : 0);
