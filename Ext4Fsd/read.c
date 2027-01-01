@@ -701,32 +701,45 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
         } else {
 
             ULONG   BytesRead = ReturnedLength;
-            PUCHAR  SystemVA  = Ext2GetUserBuffer(IrpContext->Irp);
+            PUCHAR  SystemVA;
+            ULONGLONG Start = 0;
+
+            /* the disk writes whole sectors to the buffer */
+            Status = Ext2LockUserBuffer(
+                         IrpContext->Irp,
+                         Length,
+                         IoWriteAccess );
+
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
+
+            /* without it, what has to be read as zeros would be left as it is */
+            do {
+                SystemVA = Ext2GetUserBuffer(IrpContext->Irp);
+            } while (!SystemVA && Ext2WaitForMemory(&Start));
+
+            if (!SystemVA) {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
 
             if (ByteOffset.QuadPart + BytesRead > Fcb->Header.ValidDataLength.QuadPart) {
 
                 if (ByteOffset.QuadPart >= Fcb->Header.ValidDataLength.QuadPart) {
-                    if (SystemVA) {
-                        SafeZeroMemory(SystemVA, Length);
-                    }
+                    SafeZeroMemory(SystemVA, Length);
                     Irp->IoStatus.Information = ReturnedLength;
                     Status = STATUS_SUCCESS;
                     __leave;
                 } else {
                     BytesRead = (ULONG)(Fcb->Header.ValidDataLength.QuadPart - ByteOffset.QuadPart);
-                    if (SystemVA) {
-                        SafeZeroMemory(SystemVA + BytesRead, Length - BytesRead);
-                    }
+                    SafeZeroMemory(SystemVA + BytesRead, Length - BytesRead);
+
+                    /* let this irp wait: the end of the last sector is zeroed
+                       again after the read, and an asynchronous request would
+                       only return what is before ValidDataLength */
+                    SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
                 }
-            }
-
-            Status = Ext2LockUserBuffer(
-                         IrpContext->Irp,
-                         BytesRead,
-                         IoReadAccess );
-
-            if (!NT_SUCCESS(Status)) {
-                __leave;
             }
 
             Status = Ext2ReadInode(
@@ -734,7 +747,7 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                          Vcb,
                          Fcb->Mcb,
                          ByteOffset.QuadPart,
-                         NULL,
+                         SystemVA,
                          BytesRead,
                          TRUE,
                          NULL );
@@ -749,6 +762,13 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
             if (Status == STATUS_PENDING) {
                 IrpContext->Irp = Irp = NULL;
                 __leave;
+            }
+
+            /* the disk can have old data in the sector with ValidDataLength */
+            if (BytesRead < ReturnedLength) {
+                SafeZeroMemory(SystemVA + BytesRead,
+                               min(Length, CEILING_ALIGNED(ULONG, BytesRead,
+                                   SECTOR_SIZE)) - BytesRead);
             }
         }
 
