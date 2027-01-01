@@ -1402,12 +1402,24 @@ Ext2ReserveBlocks(
     RTL_BITMAP              Bitmap, Search;
     PULONG                  Buffer = NULL;
     ULONG                   Group, Index, Length;
+    ULONGLONG               Kept = 0;
     NTSTATUS                Status;
 
     Group = (Block - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP;
     Index = (Block - EXT2_FIRST_DATA_BLOCK) % BLOCKS_PER_GROUP;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    /* The old blocks are only free after the next commit. Meanwhile, data that
+       is still in the cache can need blocks for the extent trees. */
+    if (IsFlagOn(SUPER_BLOCK->s_feature_incompat,
+                 EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+        Kept = min(TOTAL_BLOCKS / 50, 4096);
+    }
+    if (ext3_free_blocks_count(SUPER_BLOCK) < Kept + Number) {
+        Status = STATUS_DISK_FULL;
+        goto errorout;
+    }
 
     Status = Ext2LoadBlockBitmap(Vcb, Group, &gd, &gb, &bh, &Length);
     if (!NT_SUCCESS(Status)) {
