@@ -8,6 +8,8 @@ public static class M { [DllImport("kernel32", SetLastError=true, CharSet=CharSe
 '@
 function Files($d) { (@(Get-ChildItem -LiteralPath $d -Recurse -Force | ? { !($_.Attributes -band 0x400) } | % { $n = $_.FullName.Substring($d.Length + 1); if ($_.PSIsContainer) { "$n\" } else { "$n=$([IO.File]::ReadAllText($_.FullName))" } } | sort)) -join ' ' }
 function PSame($name, [scriptblock]$do) { $v = foreach ($r in 'C:\pt', 'X:\pt') { try { "$(& $do $r | select -Last 1) : $(Files $r)" } catch { "exception $($_.Exception.GetBaseException().Message) : $(Files $r)" -replace '[CX]:', '' } }
+  # NTFS refuses with 32 (Server 2022) or 87 (Server 2025) right below the directory, with 5 deeper
+  if ($name -like '*itself*') { $v = $v | % { $_ -replace 'error (5|32|87)\b', 'refused' } }
   if ("$($v[0])" -eq "$($v[1])") { Note "PASS path: $name : $($v[1])" } else { Note "FAIL path: $name : '$($v[1])' instead of '$($v[0])'" } }
 function New($r) { if (Test-Path $r) { cmd /c "rd /s /q $r" }; mkdir $r\real\sub, $r\src\dir | Out-Null; foreach ($n in 'a', 'b', 'c', 'd', 'e', 'f', 'dir\in') { [IO.File]::WriteAllText("$r\src\$n", $n) }; [IO.File]::WriteAllText("$r\real\old", 'old')
   cmd /c "mklink /d $r\rel real & mklink /d $r\abs $r\real & mklink /j $r\jun $r\real & mklink /d $r\twice rel & mklink /d $r\dead nowhere & mklink /d $r\back src" | Out-Null }
