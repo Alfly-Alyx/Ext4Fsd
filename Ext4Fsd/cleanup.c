@@ -402,7 +402,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             if (JournalAcquired) {
                 Ext2JournalEnd(Vcb);
                 JournalAcquired = FALSE;
-                FlushStatus = Ext2JournalSync(Vcb, FALSE);
+                FlushStatus = Ext2JournalSyncLog(Vcb);
             } else {
                 ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
                 VcbResourceAcquired = TRUE;
