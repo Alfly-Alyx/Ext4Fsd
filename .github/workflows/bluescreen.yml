@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: before, ref: 2293730db34b99b300e608f13d44bc3fab47d532 }, { n: n114, ref: next/114-blue-screens } ] } }
+    strategy: { matrix: { include: [ { n: flushfix, ref: 9675bae94b29075133baf60de78c52a8945375c1 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -56,8 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: before, t: flush }
-          - { n: n114, t: flush }
+          - { n: flushfix, t: flush }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
