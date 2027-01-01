@@ -37,6 +37,7 @@ e2 veracrypt veracrypt next full
 l1 convert convert crypt
 l2 convert convert crypt
 l3 next-menu convert next menu
+l4 bdelock bdelock nextlog
 v1 n114-vpb vpb n114
 v1 next-vpb vpb next
 v2 slow114-vpb vpb slow114

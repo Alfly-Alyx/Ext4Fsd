@@ -34,3 +34,5 @@ study   test/resize-study                   setup
 # once: stops Windows when the driver completes a request twice (blue screen 0x44 seen once with f4a3601), only for the test
 once119 f4a3601                            sys once
 oncenext 3b75e51                           sys once
+# log: writes to the debug port what each volume was asked for, only for the suite bdelock
+nextlog f9442d1                             sys uext log
