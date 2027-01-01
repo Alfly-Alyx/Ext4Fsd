@@ -1463,6 +1463,31 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             }
             PagingIoResourceAcquired = TRUE;
 
+            /* Only a part of a block is written, see Ext2ZeroNewBlocks below: the
+               lazy writer must not write the data of the same block between the
+               check and the zeros. Whole pages don't need this. */
+            if (((ByteOffset.LowPart | Length) & (BLOCK_SIZE - 1)) &&
+                !IsDirectory(Fcb)) {
+
+                ExReleaseResourceLite(&Fcb->PagingIoResource);
+                PagingIoResourceAcquired = FALSE;
+                if (ExIsResourceAcquiredExclusiveLite(&Fcb->PagingIoResource) ||
+                    !ExIsResourceAcquiredSharedLite(&Fcb->PagingIoResource)) {
+                    ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+                } else {
+                    ExAcquireResourceSharedLite(&Fcb->PagingIoResource, TRUE);
+                }
+                PagingIoResourceAcquired = TRUE;
+
+                if (FlagOn(Vcb->Flags, VCB_WRITES_STOPPED | VCB_DEVICE_REMOVED)) {
+                    Status = STATUS_TOO_LATE;
+                    __leave;
+                }
+
+                /* the lock is kept until the data is on the disk */
+                SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT);
+            }
+
             /* A page of a mapped file is written, but not those before it. They
                become valid too, so they must not have old data of the disk.
                Extents have a mark for the blocks that were never written, but
