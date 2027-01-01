@@ -658,12 +658,18 @@ typedef struct _EXT2_JOURNAL {
     // Protects the Stash
     ERESOURCE                   StashLock;
 
-    // Blocks freed since the last commit, protected by Vcb->MetaBlock
+    // Blocks freed since the metadata was last written to its final place,
+    // protected by Vcb->MetaBlock
     LARGE_MCB                   Freed;
     ULONGLONG                   FreedBlocks;
 
     // Some are missing in Freed, because there was no memory
     BOOLEAN                     FreedUnknown;
+
+    // Metadata that is committed but was only written to the log
+    LARGE_MCB                   Pending;
+    ULONG                       PendingBlocks;  /* used in the log */
+    BOOLEAN                     PendingSuper;   /* with the superblock */
 
     // Modified metadata that left the cache before being committed
     LIST_ENTRY                  Stash[EXT2_JOURNAL_HASH];
@@ -706,7 +712,7 @@ typedef struct _EXT2_JOURNAL {
     ULONG                       First;
     ULONG                       Last;
     ULONG                       Head;           /* next block to be used */
-    ULONG                       TailBlocks;     /* size of last transaction */
+    ULONG                       TailBlocks;     /* size of what the log had */
     ULONG                       Sequence;       /* next transaction */
 
     // Where the journal file is on the disk
@@ -826,6 +832,7 @@ typedef struct _EXT2_VCB {
 
     // Disk change count
     ULONG                       ChangeCount;
+    ULONGLONG                   VerifyTime;     /* last check of the media */
 
     // When Ext2IsNewMedia asked the device
     ULONGLONG                   MediaChecked;
@@ -1073,6 +1080,11 @@ typedef struct _EXT2_FCB {
 #define FCB_ALLOC_IN_WRITE          0x00000100
 #define FCB_ALLOC_IN_SETINFO        0x00000200
 #define FCB_LOST_WRITE              0x00000400  /* a lost write was reported */
+#define FCB_ALLOC_AHEAD             0x00000800  /* extents up to AllocationSize */
+
+/* blocks allocated in advance: from this offset in the file, at most this size */
+#define EXT2_ALLOC_AHEAD_MIN        (64 * 1024)
+#define EXT2_ALLOC_AHEAD_MAX        (1024 * 1024)
 
 #define FCB_DELETE_PENDING          0x80000000
 
@@ -1249,6 +1261,8 @@ typedef struct _EXT2_CCB {
 #define CCB_DELETE_ON_CLOSE         0x00000010
 #define CCB_MANAGE_VOLUME           0x00000020  /* opened by an administrator */
 #define CCB_WRITE_THROUGH           0x00000040
+#define CCB_METADATA_MODIFIED       0x00000080  /* by a request of this handle */
+#define CCB_SEARCH_DONE             0x00000100  /* the only entry was returned */
 
 #define CCB_ALLOW_EXTENDED_DASD_IO  0x80000000
 
@@ -2069,6 +2083,7 @@ unsigned ext4_init_block_bitmap(struct super_block *sb, struct buffer_head *bh,
 struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
                     ext4_group_t block_group, struct buffer_head **bh);
 ext4_fsblk_t ext4_count_free_blocks(struct super_block *sb);
+void ext4_sum_free_counts(struct super_block *sb);
 unsigned long ext4_count_free_inodes(struct super_block *sb);
 int ext4_check_descriptors(struct super_block *sb);
 
@@ -3483,6 +3498,9 @@ Ext2JournalSync(
     IN PEXT2_VCB    Vcb,
     IN BOOLEAN      bClean
 );
+
+NTSTATUS
+Ext2JournalSyncLog(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2JournalTryCommit(IN PEXT2_VCB Vcb);

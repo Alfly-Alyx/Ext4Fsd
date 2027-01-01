@@ -1455,6 +1455,9 @@ struct ext4_sb_info {
     int s_def_hash_version;
     int s_hash_unsigned;	/* 3 if hash should be unsigned, 0 if not */
     __le32	s_csum_seed;	/* crc32c(uuid) if csum_seed set */
+
+    __s64 s_free_blocks;	/* sums of the counts of all the groups */
+    __s64 s_free_inodes;
 };
 
 static inline struct ext4_sb_info *EXT4_SB(struct super_block *sb)

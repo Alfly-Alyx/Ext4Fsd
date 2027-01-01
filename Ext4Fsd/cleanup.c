@@ -350,7 +350,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                                            (PCC_FILE_SIZES)(&(Fcb->Header.AllocationSize)));
                         }
                     }
-                    ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE|FCB_ALLOC_IN_WRITE|FCB_ALLOC_IN_SETINFO);
+                    ClearLongFlag(Fcb->Flags, FCB_ALLOC_IN_CREATE|FCB_ALLOC_IN_WRITE|FCB_ALLOC_IN_SETINFO|FCB_ALLOC_AHEAD);
                     ExReleaseResourceLite(&Fcb->PagingIoResource);
                     FcbPagingIoResourceAcquired = FALSE;
                 }
@@ -469,8 +469,13 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         /* The group desc blocks are always pinned, so the lazy writer never
            writes them. Flush all the metadata now if the device could be
-           removed without notice. Vcb lock must not be acquired after Fcb's. */
+           removed without notice. Vcb lock must not be acquired after Fcb's.
+           Not for a handle which modified nothing: a filter driver opens the
+           directory of each new file, the changes would be written twice. */
         if (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) &&
+            (SymLinkDelete || FileDelete ||
+             IsFlagOn(Ccb->Flags, CCB_METADATA_MODIFIED) ||
+             IsFlagOn(FileObject->Flags, FO_FILE_MODIFIED)) &&
             !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) &&
             Vcb->MetadataDirty && !IsVcbReadOnly(Vcb)) {
 
@@ -487,7 +492,7 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
             }
 
             if (IsVcbJournaling(Vcb)) {
-                FlushStatus = Ext2JournalSync(Vcb, FALSE);
+                FlushStatus = Ext2JournalSyncLog(Vcb);
             } else {
                 ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
                 VcbResourceAcquired = TRUE;

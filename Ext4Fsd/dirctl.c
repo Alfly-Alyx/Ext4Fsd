@@ -591,6 +591,8 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
     ULONG                   EntrySize = 0;
 
     EXT2_FILLDIR_CONTEXT    fc = { 0 };
+    struct dentry          *Dentry = NULL;
+    ULONG                   Inode = 0;
 
     __try {
 
@@ -801,6 +803,15 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
                 L"*\0", 2);
         }
 
+        /* a filter driver asks for the entry of each file which is opened, by
+           it's name: don't read the whole directory for that */
+        if (FirstQuery || RestartScan) {
+            ClearLongFlag(Ccb->Flags, CCB_SEARCH_DONE);
+        } else if (IsFlagOn(Ccb->Flags, CCB_SEARCH_DONE) && !IndexSpecified) {
+            Status = STATUS_NO_MORE_FILES;
+            __leave;
+        }
+
         if (IndexSpecified) {
             Ccb->filp.f_pos = FileIndex;
         } else {
@@ -820,6 +831,27 @@ Ext2QueryDirectory (IN PEXT2_IRP_CONTEXT IrpContext)
         fc.efc_single = ReturnSingleEntry;
         fc.efc_fi = fi;
         fc.efc_status = STATUS_SUCCESS;
+
+        if ((FirstQuery || RestartScan) && !IndexSpecified && !Mcb->Crypt &&
+            Ccb->DirectorySearchPattern.Length > 0 &&
+            Ccb->DirectorySearchPattern.Buffer[0] != L'.' &&
+            !FsRtlDoesNameContainWildCards(&Ccb->DirectorySearchPattern) &&
+            NT_SUCCESS(Ext2ScanDir(IrpContext, Vcb, Mcb,
+                                   &Ccb->DirectorySearchPattern,
+                                   &Inode, &Dentry))) {
+
+            Ext2FillEntry(&fc, Dentry->d_name.name, Dentry->d_name.len,
+                          0, Inode, 0);
+            Ext2FreeEntry(Dentry);
+            Status = fc.efc_status;
+            if (fc.efc_start > 0) {
+                SetLongFlag(Ccb->Flags, CCB_SEARCH_DONE);
+                goto errorout;
+            }
+
+            /* the usual way, if this name is hidden or not the same */
+            fc.efc_status = STATUS_SUCCESS;
+        }
 
 #ifdef EXT2_HTREE_INDEX
 

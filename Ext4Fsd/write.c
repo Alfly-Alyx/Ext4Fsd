@@ -1725,6 +1725,7 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
             if ((ByteOffset.QuadPart + Length) > Fcb->Header.FileSize.QuadPart) {
 
                 LARGE_INTEGER AllocationSize, Last;
+                LONGLONG      Ahead;
 
                 /* if the request has to be done again, FileSize could already be
                    the new one: don't append the data after it */
@@ -1745,6 +1746,32 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                                           (ULONGLONG)AllocationSize.QuadPart,
                                           (ULONGLONG)BLOCK_SIZE);
 
+                /* A program that writes small blocks one after the other: as
+                   fastfat does, allocate up to 32 times more in advance. The
+                   blocks are marked as unwritten, and cleanup frees the rest.
+                   Not for indirect blocks, which don't have this mark. */
+                if (!Nocache && INODE_HAS_EXTENT(Fcb->Inode) &&
+                    ByteOffset.QuadPart >= EXT2_ALLOC_AHEAD_MIN &&
+                    ByteOffset.QuadPart <= Fcb->Header.FileSize.QuadPart) {
+
+                    if (IsFlagOn(Fcb->Flags, FCB_ALLOC_AHEAD) &&
+                        AllocationSize.QuadPart <= Last.QuadPart) {
+                        goto allocated;
+                    }
+
+                    Ahead = (AllocationSize.QuadPart - Last.QuadPart) * 32;
+                    if (Ahead > EXT2_ALLOC_AHEAD_MAX) {
+                        Ahead = EXT2_ALLOC_AHEAD_MAX;
+                    }
+                    if (Last.QuadPart + Ahead > AllocationSize.QuadPart &&
+                        Last.QuadPart + Ahead < (LONGLONG)Vcb->max_bytes &&
+                        ext3_free_blocks_count(SUPER_BLOCK) / 64 >
+                            (ULONGLONG)(Ahead >> BLOCK_BITS)) {
+                        AllocationSize.QuadPart = Last.QuadPart + Ahead;
+                        SetLongFlag(Fcb->Flags, FCB_ALLOC_AHEAD);
+                    }
+                }
+
                 /* tell Ext2ExpandFile to allocate unwritten extent or NULL blocks
                    for indirect files, otherwise we might get gabage data in holes */
                 IrpContext->MajorFunction += IRP_MJ_MAXIMUM_FUNCTION;
@@ -1763,6 +1790,9 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     }
                     Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, Last.QuadPart);
                 }
+
+            allocated:
+
                 ExReleaseResourceLite(&Fcb->PagingIoResource);
                 PagingIoResourceAcquired = FALSE;
 
