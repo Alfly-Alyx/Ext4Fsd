@@ -229,17 +229,25 @@ def memory(n):
             refused.append(r); time.sleep(2)
         rec('memory %d' % i, '%d files of 12 accepted, dismount %s after %.0f s, refused before: %s' % (len(files), r, time.time() - t, refused)); photo(s, 'dismounted', files); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
     rec('faults', faults()); rec('lost writes in the System log', ps(r'''$e = Get-WinEvent -FilterHashtable @{LogName='System'; Id=26,50,140,141} -EA SilentlyContinue; "$(@($e).Count) $(($e | select -First 5 | % { "$($_.ProviderName) $($_.Id) $($_.Message)" }) -join ' / ')"'''))
-def swap(n):
-    """Another disk in the same reader during a load, in even rounds while a request has no answer. What was waiting must not reach the new disk."""
-    for i in range(1, n + 1):
-        s, o = 'SWA%d' % i, 'SWB%d' % i; model = 'E3' if i % 3 == 0 else 'E4'; disk(s, model, 300 + i); disk(o, model, 400 + i); opts = ['-O', '^extents,^64bit,^metadata_csum'] if model == 'E3' else []
+def swap(rounds):
+    """Another disk in the same reader during a load. What was waiting must not reach the new disk. Each letter is a round:
+    i: at once, which only an emulated reader can do; g: one second without a disk; d: the same while a request has no answer; n: NTFS, at once; m: NTFS, one second."""
+    for i, w in enumerate(rounds, 1):
+        nt = w in 'nm'; s, o = ('NTFS%d' if nt else 'SWA%d') % i, 'SWB%d' % i; model = 'E3' if i % 3 == 0 else 'E4'; disk(s, 'NT' if nt else model, 300 + i); disk(o, model, 400 + i); opts = ['-O', '^extents,^64bit,^metadata_csum'] if model == 'E3' else []
         r = sh('env', 'PIECE=1', 'python3', 'mk.py', W + '/new', *opts); assert r.returncode == 0, r.stderr
         with open('%s/%s.raw' % (W, o), 'r+b') as g: g.seek(1 << 20); g.write(open(W + '/new', 'rb').read())
-        old = tree(o); k = plug(s, 'V'); j = start('load', 'V:', 25, 3, 0); time.sleep(4 + i % 4 * .41)
-        if i % 2 == 0: open('/tmp/drop', 'w').close(); time.sleep(3)
-        t = time.time(); mon('change d%s %s/%s.raw raw' % (k, W, o)); rec('swap %d' % i, 'load: ' + wait(j, 200, 'load, swap %d' % i)[:200])
+        first = open('%s/%s.raw' % (W, o), 'rb').read(); old = tree(o); k = plug(s, 'V'); j = start('load', 'V:', 25, 3, 0); time.sleep(4 + i % 4 * .41)
+        if w == 'd': open('/tmp/drop', 'w').close(); time.sleep(3)
+        if os.path.exists('/tmp/cmds'): os.remove('/tmp/cmds')
+        open('/tmp/trace', 'w').close(); time.sleep(.3); t = time.time()
+        if w in 'gdm': mon('eject -f d' + k); time.sleep(1)
+        mon('change d%s %s/%s.raw raw' % (k, W, o)); u = time.time(); time.sleep(.5); os.remove('/tmp/trace'); rec('swap %d %s' % (i, w), '%s, load: %s' % (model, wait(j, 200, 'load, swap %d' % i)[:400]))
+        c = [x.split() for x in open('/tmp/cmds').read().splitlines()] if os.path.exists('/tmp/cmds') else []; a = next((y for y, x in enumerate(c) if x[5] != '0' and float(x[0]) + float(x[1]) / 1e3 >= t - .01), len(c))
+        say('commands, swap %d, taken out at 0 and new disk before %.1f ms:' % (i, (u - t) * 1e3)); [print('    %9.2f ms' % ((float(x[0]) - t) * 1e3), *x[1:]) for x in c[max(0, a - 4):a + 16]]
         if os.path.exists('/tmp/drop'): os.remove('/tmp/drop')
-        time.sleep(8); rec('new disk in round %d' % i, do('exists', 'V', t=90)); pull(k); time.sleep(5); photo(s, 'old'); photo(o, 'new'); new = tree(o); d = [x for x in old if new.get(x) != old[x]]
+        time.sleep(8); rec('new disk in round %d' % i, do('exists', 'V', t=90)); pull(k); time.sleep(5)
+        now = open('%s/%s.raw' % (W, o), 'rb').read(); z = [y for y in range(0, len(now), 512) if now[y:y + 512] != first[y:y + 512]]; rec('sectors changed on the new disk, round %d' % i, '%d %s' % (len(z), [y // 512 for y in z[:12]]))
+        nt or photo(s, 'old'); photo(o, 'new'); new = tree(o); d = [x for x in old if new.get(x) != old[x]]
         rec('files of the new disk, round %d' % i, '%d, changed by the other volume: %d %s' % (len(old), len(d), d[:5]))
         for x in (s, o): os.remove('/dev/shm/d/%s.raw' % x)
 def tree(serial):
@@ -247,7 +255,9 @@ def tree(serial):
     p = '%s/%s.tree' % (W, serial); m = W + '/mt'; os.makedirs(m, exist_ok=True); part('%s/%s.raw' % (W, serial), p); x = sh('mount', '-o', 'loop', p, m); res = {}
     if x.returncode == 0:
         for d, _, fs in os.walk(m):
-            for f in fs: res[os.path.join(d, f)[len(m):]] = hashlib.md5(open(os.path.join(d, f), 'rb').read()).hexdigest()
+            for f in fs:
+                try: res[os.path.join(d, f)[len(m):]] = hashlib.md5(open(os.path.join(d, f), 'rb').read()).hexdigest()
+                except OSError as e: res[os.path.join(d, f)[len(m):]] = str(e)
         sh('umount', m)
     else: say('mount', serial, x.stderr)
     os.remove(p); return res
@@ -304,7 +314,7 @@ try:
     time.sleep(10); do('ping')
     if os.path.exists('stall-only'): 
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)
-        scenario('swaps', swap, 8)
+        scenario('swaps', swap, 'iignidgmignd')
         for g in range(20):
             if time.time() - T0 < 3900: scenario('resets %d' % (g + 1), reset, 12)
         raise SystemExit('end of the short run')
