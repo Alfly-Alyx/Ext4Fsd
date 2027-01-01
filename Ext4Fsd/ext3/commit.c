@@ -1218,9 +1218,12 @@ Ext2JournalCommitAll(
     if (Journal->PendingBlocks + Needed + 1 > Size) {
         BOOLEAN Started = FALSE;
 
-        /* it can be tried again if nothing was written */
+        /* It can be tried again if nothing was written. But if the log had
+           transactions that are still needed, its start could be lost: what is
+           added to it later would never be replayed. */
         Status = Ext2JournalWriteOversized(Vcb, &Started);
-        if (!NT_SUCCESS(Status) && (Started || Journal->WriteFailed)) {
+        if (!NT_SUCCESS(Status) &&
+            (Started || Journal->WriteFailed || Journal->PendingBlocks)) {
             Ext2JournalAbort(Vcb, Status);
         }
         return Status;
@@ -1298,7 +1301,12 @@ writehome:
         Status = Ext2JournalFlush(Vcb);
     }
     if (!NT_SUCCESS(Status)) {
-        Ext2JournalAbort(Vcb, Status);
+        /* if only memory was missing, the log still has everything and a later
+           commit does this again */
+        if (Journal->WriteFailed || !IsMemoryMissing(Status) || !bAdded ||
+            !Ext2JournalSetCommitted(Vcb)) {
+            Ext2JournalAbort(Vcb, Status);
+        }
         return Status;
     }
 
