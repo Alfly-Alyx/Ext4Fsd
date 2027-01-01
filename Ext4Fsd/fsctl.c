@@ -2643,8 +2643,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         /* the decrypted device, if it is a LUKS volume that the user unlocked */
         MountDeviceObject = TargetDeviceObject;
-        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
-                                 &TargetDeviceObject);
+        Status = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                   &TargetDeviceObject, &Luks);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
