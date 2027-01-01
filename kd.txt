@@ -1,5 +1,6 @@
 .reload
 .bugcheck
+kv 40
 !running -ti
 !locks
 !stacks 2 Ext2Fsd

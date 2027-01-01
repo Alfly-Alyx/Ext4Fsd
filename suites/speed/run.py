@@ -79,10 +79,10 @@ def one(g, fs, s, l, rep, mb, n, rn):
     M('write big, 1 MiB blocks', 'seqw', f, mb, 1024, 0); cold()
     M('read big, 1 MiB blocks' + (', cached' if OLD else ''), 'seqr', f, mb, 1024, 0); cold()
     M('read big, 1 MiB blocks, no cache', 'seqr', f, mb, 1024, 1)
-    if not OLD: cold(); M('read big, 4 KiB blocks', 'seqr', f, mb, 4, 0); cold()
+    if not OLD: cold(); M('read %d MB, 4 KiB blocks' % (mb // 8), 'seqr', f, mb // 8, 4, 0); cold()
     M('read 4 KiB at random, no cache', 'rndr', f, mb, rn, 1); M('write 4 KiB at random, no cache', 'rndw', f, mb, rn, 1); M('write 4 KiB at random', 'rndw', f, mb, rn, 0)
     M('overwrite big, 1 MiB blocks', 'seqw', f, mb, 1024, 0); do('del', f)
-    M('write big, 4 KiB blocks', 'seqw', f, mb // 2, 4, 0); do('del', f); M('write big, 1 MiB blocks, no cache', 'seqw', f, mb, 1024, 1); do('del', f); do('flush', l)
+    M('write %d MB, 4 KiB blocks' % (mb // 8), 'seqw', f, mb // 8, 4, 0); do('del', f); M('write big, 1 MiB blocks, no cache', 'seqw', f, mb, 1024, 1); do('del', f); do('flush', l)
     M('create small files', 'small', 'create', l + ':\\small', n, 4096); cold(); M('read small files' + (', cached' if OLD else ''), 'small', 'read', l + ':\\small', n, 4096); M('delete small files', 'small', 'delete', l + ':\\small', n, 4096)
 def kept(g, fs, s, l, what, mb, kb, count):
     """What reaches the disk while the file stays opened after the writes."""
@@ -147,6 +147,7 @@ def requests(serial, fs, what, *c):
             b = (int(m[2]) - 1048576) // 4096; o.append('%s %d+%d%s' % (m[1][0], b, int(m[3]) // 4096, ''.join(' ' + k for x, y, k in kinds if x <= b <= y)[:20]))
     print('REQUESTS;%s;%s;%s; %d; %s' % (NAME, fs, what, len(o), ' | '.join(o[:90])), flush=True)
 FS = ['ntfs', 'exfat', 'ext4', 'ext3', 'ext2']
+# This Windows shuts down after an hour (evaluation): everything has to be shorter.
 # group, file systems, options of the disk, MiB of the big file, small files, random transfers, rounds
 GROUPS = [('sata', FS, '', 512, 1000, 3000, 3), ('usb', FS, '', 512, 1000, 3000, 3), ('slow', FS[:3], ',throttling.iops-total=300,throttling.bps-total=120000000', 256, 300, 600, 2)]
 PROF = os.environ.get('MODE') == 'profile'

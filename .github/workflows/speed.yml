@@ -20,7 +20,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { include: [ { suite: pull, versions: "final" }, { suite: dataloss, versions: "final" }, { suite: journal, versions: "final" } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { suite: speed, versions: "final" } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -43,6 +43,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: "dump-*", path: d }
+      - shell: pwsh
+        run: |
+          $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
+          foreach ($z in Get-ChildItem d -Recurse -Filter *.zst -EA 0) { $o = $z.DirectoryName; "########## $($o.Substring($pwd.Path.Length))"
+            zstd -q -d $z.FullName -o $o\x.dmp; & $kd -z $o\x.dmp -y "$o;srv*C:\sym*https://msdl.microsoft.com/download/symbols" -i $o -cf kd.txt | Select-Object -First 6000; Remove-Item $o\x.dmp }
+          exit 0
+  lastdump:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "dump-*", path: d, run-id: 53079608881, github-token: "${{ github.token }}" }
       - shell: pwsh
         run: |
           $kd = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\kd.exe'
