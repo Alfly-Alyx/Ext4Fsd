@@ -344,11 +344,27 @@ Ext2CacheSuper(IN PEXT2_VCB Vcb)
 {
     LARGE_INTEGER       Offset;
     PVOID               Bcb = NULL, Buffer;
+    NTSTATUS            Status;
+    BOOLEAN             rc = FALSE;
+    ULONG               Tries;
 
+    /* This can be called in the middle of an operation, so an exception must not
+       leave it. If memory is missing, try again for ten seconds. */
     Offset.QuadPart = SUPER_BLOCK_OFFSET;
-    if (!CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
-                   &Bcb, &Buffer)) {
-        return FALSE;
+    for (Tries = 0; !rc; Tries++) {
+        __try {
+            rc = CcPinRead(Vcb->Volume, &Offset, sizeof(EXT2_SUPER_BLOCK), PIN_WAIT,
+                           &Bcb, &Buffer);
+            Status = STATUS_CANT_WAIT;
+        } __except (Status = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
+        }
+        if (!rc) {
+            if (Tries >= 200 || !IsMemoryMissing(Status)) {
+                return FALSE;
+            }
+            Ext2Sleep(50);
+        }
     }
 
     ext4_superblock_csum_set(&Vcb->sb);
