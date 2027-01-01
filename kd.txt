@@ -1,9 +1,13 @@
 .reload
 .bugcheck
-!analyze -v
-!thread
-dps @rsp L380
-!running -ti
-!locks
 !stacks 2 Ext2Fsd
+!process 0 17 mountvol.exe
+!process 0 17 diskpart.exe
+!process 0 17 vds.exe
+!stacks 2 fvevol
+!stacks 2 mountmgr
+!stacks 2 volmgr
+!locks
+.echo ==== powershell
+!process 0 17 powershell.exe
 q
