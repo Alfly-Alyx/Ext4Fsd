@@ -21,14 +21,16 @@ def part(f, o):
     with open(f, 'rb') as a, open(o, 'wb') as b: a.seek(1 << 20); b.write(a.read(48 << 20))
 def photo(serial, tag, files=()):
     """Copies the partition as it is on the disk now, and checks it with e2fsck and debugfs."""
-    p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p); r = sh('e2fsck', '-fn', p); res = []
+    p = '%s/%s.%s.img' % (W, serial, tag); part('%s/%s.raw' % (W, serial), p); res = []
+    with open(p, 'rb') as g: g.seek(1024 + 58); valid = g.read(1)[0] & 1
+    if 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout: res.append('journal-replayed(%d)' % sh('e2fsck', '-y', '-E', 'journal_only', p).returncode)   # as the next mount does
+    r = sh('e2fsck', '-fn', p)
     if r.returncode: open('%s/%s.%s.fsck' % (OUT, serial, tag), 'w').write(r.stdout + r.stderr)
     for path, seed, n in files:
         if os.path.exists(W + '/x'): os.remove(W + '/x')
         sh('debugfs', '-R', 'dump /%s %s/x' % (path, W), p); got = open(W + '/x', 'rb').read() if os.path.exists(W + '/x') else None
         res.append(path + ('=absent' if got is None else '=ok' if got == data(seed, n) else '=wrong(%d bytes)' % len(got)))
     if r.returncode: subprocess.run(['xz', '-1', '-kc', p], stdout=open('%s/%s.%s.img.xz' % (OUT, serial, tag), 'wb'))
-    with open(p, 'rb') as g: g.seek(1024 + 58); valid = g.read(1)[0] & 1
     os.remove(p); rec('photo %s %s' % (serial, tag), 'e2fsck=%d state=%s %s' % (r.returncode, 'clean' if valid else 'in-use', ' '.join(res)))
     if r.returncode and valid and NAME == 'mark' and serial != 'JBAD': rec('FAIL not marked', '%s %s' % (serial, tag))
 def rec(what, value): say('##', what, ':', value); results.append((what, value))
@@ -159,6 +161,11 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
+    if NAME == 'pull':    # only this one, many times, until Windows hangs
+        for i in range(30):
+            disk('BSY2', 'E2', 9); scenario('unplug %d while writing BSY2' % (i + 1), busy, 'BSY2', 'W')
+            if resets: break
+        raise SystemExit('done')
     for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
     for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
     scenario('damaged journal', journal, 'JBAD', 'J')
@@ -166,7 +173,7 @@ try:
     for s, l in (('BSY4', 'U'), ('BSY3', 'V'), ('BSY2', 'W')): scenario('unplug while writing ' + s, busy, s, l)
     for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
     for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
-except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
+except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = int(str(e) != 'done')
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
