@@ -28,7 +28,7 @@ resize  feature/resize                      setup
 # the complete version, and the same with what is still being tested
 all     test/all-prs                        setup key
 # next is a commit of test/next that verif.sh accepted, never the branch: it can change before the machine starts
-next    f9442d1                             setup key defrag
+next    2f6cd60                             setup key defrag
 # driver of the suite resize, never to be merged: it writes the requests of Windows to the debug port
 study   test/resize-study                   setup
 # once: stops Windows when the driver completes a request twice (blue screen 0x44 seen once with f4a3601), only for the test

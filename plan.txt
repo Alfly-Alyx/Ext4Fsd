@@ -88,6 +88,8 @@ b1 fve2 fve2 next
 b2 bitlocker bitlocker next
 b2 bitlocker-other bitlocker next other
 b2 fve2 fve2 next
+b3 bitlocker-trim bitlocker next trim
+b4 bitlocker-trim bitlocker next trim
 g1 study-bdegrow bdegrow study
 g2 study-bdegrow bdegrow study
 g2 crypt rcrypt next
