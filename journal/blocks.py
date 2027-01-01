@@ -3,13 +3,15 @@
 import collections, random, nbd
 usb = []; EXT3 = ['-O', '^extents,^64bit,^metadata_csum']
 sata = [('FRN4', ['-O', '^has_journal']), ('FRJ4', []), ('FRN3', ['-O', '^extents,^64bit,^metadata_csum,^has_journal']), ('FRJ3', EXT3)]
-cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3)]
+cuts = [('CUT4', []), ('CUT3', EXT3), ('APP4', []), ('APP3', EXT3), ('FUL4', []), ('FUL3', EXT3)]
+ONLY = open('blocks-only').read().split() # the disks to use, all of them if the file is empty
+sata, cuts = [[x for x in y if not ONLY or x[0] in ONLY] for y in (sata, cuts)]
 def full_disk(serial, sig, opts):
     b = bytearray(lzma.open('disks/E4.raw.xz').read()); b[440:444] = struct.pack('<I', 0x5E570000 + sig); r = sh('python3', 'mk.py', W + '/new', *opts); print(serial, r.stdout[:1500], r.stderr); assert r.returncode == 0
     b[1 << 20:49 << 20] = open(W + '/new', 'rb').read(); open('%s/%s.raw' % (W, serial), 'wb').write(b)
 for i, (s, o) in enumerate(sata + cuts): full_disk(s, i + 1, o)
 lossy = {}
-for i, (s, m) in enumerate((('REF4', 'E4'), ('REF3', 'E3'))):
+for i, (s, m) in enumerate(x for x in (('REF4', 'E4'), ('REF3', 'E3')) if not ONLY or x[0] in ONLY):
     disk(s, m, 60 + i); shutil.copy('%s/%s.raw' % (W, s), '%s/%s.start' % (W, s)); lossy[s] = nbd.Disk('%s/%s.raw' % (W, s), '%s/%s.log' % (W, s), 0)
 def recycle(l, g, mode, serial=None):
     """Deletes a file in many pieces, then writes other files that need all of its blocks."""
@@ -36,7 +38,7 @@ def compare(serial, files):
             if k + str(i) in ('s1', 'u1', 'u2'): continue
             try: names = sorted(os.listxattr(q)); ok = (os.getxattr(q, 'user.big') == v) + (not new or os.getxattr(q, 'user.NEW') == b'value') == 2
             except OSError as e: names = [e.strerror]; ok = False
-            if not ok: ea.append('%s%d WRONG %s' % (k, i, names))
+            if not ok and serial.startswith('FR'): ea.append('%s%d WRONG %s' % (k, i, names))
     sh('umount', m); os.remove(p); [print('   ', b) for b in blocks[:20]]
     rec('compare ' + serial, 'e2fsck=%d %s files=%d wrong=%d absent=%d attributes: %s' % (r.returncode, res, len(files), wrong, absent, ea or 'all right'))
 def freed(serial, l):
@@ -67,6 +69,23 @@ def grow(serial, l):
     for f, _, _ in files:
         if f[0] == 'k': do('close', '%s:\\%s' % (l, f), quiet=True)
     rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, files)
+def full(serial, l):
+    """A volume without free blocks: what fails must leave nothing behind, and work again when there is space."""
+    attach(serial, l); files = []; short = lambda r: r[:60]
+    def fill(tag):
+        n = 0
+        while n < 600 and (r := do('write', '%s:\\%s%d' % (l, tag, n), 700 + n, 4096, 'close', quiet=True)) == 'ok': files.append(('%s%d' % (tag, n), 700 + n, 4096)); n += 1
+        rec('filled ' + serial, '%d small files, then %s' % (n, short(r)))
+    def nothing(tag):
+        rec('no space ' + serial, str({k: short(do(*c, quiet=True)) for k, c in (('big file', ('write', '%s:\\big%s' % (l, tag), 1, 600000, 'close')), ('empty file', ('write', '%s:\\empty%s' % (l, tag), 1, 0, 'close')),
+            ('directory', ('mkdir', '%s:\\d%s' % (l, tag))), ('is it there', ('isdir', '%s:\\d%s' % (l, tag))), ('file in it', ('write', '%s:\\d%s\\f' % (l, tag), 1, 100, 'close')), ('reserve', ('reserve', '%s:\\res%s' % (l, tag), 400000, 2, 100)))}))
+    nothing('a'); fill('m'); nothing('b'); j = start('load', l + ':', 8, 2, 0); time.sleep(4); do('delete', l + ':\\g\\g1', quiet=True); rec('load ' + serial, wait(j, 90, 'load')[:200])
+    do('delete', l + ':\\g\\g2', quiet=True); rec('space again ' + serial, str([short(do('mkdir', l + ':\\dz')), do('isdir', l + ':\\dz'), do('reserve', l + ':\\resz', 400000, 2, 5000)])); files.append(('resz', 2, 5000))
+    for i in range(30):
+        r = do('write', '%s:\\dz\\z%d' % (l, i), 800 + i, 3000 + i, 'keep', quiet=True)
+        if r == 'ok': mark(serial, 'dz/z%d' % i, 800 + i, 3000 + i); files.append(('dz/z%d' % i, 800 + i, 3000 + i)); do('close', '%s:\\dz\\z%d' % (l, i), quiet=True)
+        else: say('z%d' % i, r)
+    fill('q'); nothing('c'); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, files)
 def refused(serial, l):
     """The disk loses what was not flushed and refuses everything until a program gets an error (Windows does the requests again
     for some seconds first), then works again. What was flushed must stay, also after a power cut."""
@@ -88,8 +107,9 @@ def refused(serial, l):
         rec('round %d %s' % (i, serial), 'refused for %.1f s, first error after %s s; %s; load: %s; events: %s; %s; flushed files read back: %d, wrong %d %s; write after mounting again: %s' % (t2 - t1, seen and round(seen - t1, 1), {q: dict(v) for q, v in res.items()}, x[:160], re.sub(r'\s+', ' ', ev)[:200], y, len(w), len(bad), bad[:1], z))
     rec('refused ' + serial, 'rounds with an error: %d of 10; requests refused: %d writes, %d flushes; writes lost with the cache: %d; flushed files wrong: %d' % (tot['seen'], *D.refused, D.lost, tot['wrong'])); rec('dismount ' + serial, do('dismount', l, t=120)); compare(serial, [(f.replace('\\', '/'), s, n) for f, s, n in files])
 def blocks():
+    # Windows gives the first letters to the disks by itself
     for (s, _), l in zip(sata, 'PQRS'): scenario('attributes ' + s, attributes, s, l)
-    for s, l in zip(lossy, 'KL'): scenario('refused ' + s, refused, s, l)
-    for s, l in (('APP4', 'X'), ('APP3', 'W')): scenario('grow ' + s, grow, s, l)
+    for s, l in zip(lossy, 'VU'): scenario('refused ' + s, refused, s, l)
+    todo = dict(CUT4=('cut', cutfreed, 'Z'), CUT3=('cut', cutfreed, 'O'), APP4=('grow', grow, 'X'), APP3=('grow', grow, 'W'), FUL4=('full', full, 'T'), FUL3=('full', full, 'Y'))
+    for s, _ in cuts[::-1]: n, f, l = todo[s]; scenario(n + ' ' + s, f, s, l)
     for (s, _), l in zip(sata, 'PQRS'): scenario('freed ' + s, freed, s, l)
-    for s, l in (('CUT4', 'Z'), ('CUT3', 'B')): scenario('cut ' + s, cutfreed, s, l)

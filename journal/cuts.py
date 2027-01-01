@@ -35,7 +35,7 @@ def test(p, name, files, mount):
     for q in (p, p + '.x'): os.path.exists(q) and os.remove(q)
     return r
 marks = json.load(open(W + '/marks.json')) if os.path.exists(W + '/marks.json') else {}
-for disk in ('CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('blocks-only') else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
+for disk in [d for d in ('FUL4', 'FUL3', 'CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('%s/%s.start' % (W, d))] if os.path.exists('blocks-only') else ('CUT4', 'CUT3', 'CUTC', 'CUTK'):
     try:
         log = '%s/%s.log' % (W, disk); info = [(i, n, fl) for i, _, n, fl, _ in entries(log)]
         if not info: print('##', NAME, disk, 'no writes'); continue
@@ -80,7 +80,7 @@ for disk in ('CUT4', 'CUT3', 'APP4', 'APP3', 'REF4', 'REF3') if os.path.exists('
         print('##', NAME, disk, 'writes=%d flushes=%d cuts=%d needing-recovery=%d | not clean after replay: %d (e2fsck %d, linux %d of %d) | linux mount failed: %d | flushed files lost: %d' % (len(info), len(flushes), len(res),
             sum(r['recover'] for r in res), len(bad), sum(r['how'] == 'e2fsck' for r in bad), sum(r['how'] == 'linux' for r in bad), sum(r['how'] == 'linux' for r in res), len(mnt), len(lost)))
         grown = collections.Counter(g for r in res for g in r.get('grown', [])); old = [r for r in res if r.get('old')]
-        if grown or loss: print('##', NAME, disk, 'cache lost %d times | images with a growing file: %s | old data in a file written through the cache: %d %s' % (len(loss), dict(grown), len(old), [r['old'][0] for r in old[:2]]))
+        if grown or loss: print('##', NAME, disk, 'cache lost %d times | images with a growing file: %s | files written through the cache with other data (on ext4 only zeros): %d %s' % (len(loss), dict(grown), len(old), [r['old'][0] for r in old[:2]]))
         for r in bad[:3]: print('   ', r['name'], 'recover=%s how=%s' % (r['recover'], r['how']), r.get('super')); print(r['text'])
         for r in lost[:5]: print('   ', r['name'], r['bad'])
         json.dump(res, open('out/cuts-%s.json' % disk, 'w'))

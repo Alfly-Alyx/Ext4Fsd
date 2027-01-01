@@ -13,7 +13,7 @@ public static class Agent {
   static SafeFileHandle Vol(string l) { var h = CreateFileW(@"\\.\" + l + ":", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h.IsInvalid) throw new Exception("open volume error " + Marshal.GetLastWin32Error()); return h; }
   static string Io(SafeFileHandle h, string n, uint c) { int r; return DeviceIoControl(h, c, null, 0, null, 0, out r, IntPtr.Zero) ? n + " ok" : n + " error " + Marshal.GetLastWin32Error(); }
   static string Flush(string l) { using (var h = Vol(l)) return FlushFileBuffers(h) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
-  static string Write(string f, int seed, int n, string mode) { var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); s.Write(Data(seed, n), 0, n);
+  static string Write(string f, int seed, int n, string mode) { var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); try { s.Write(Data(seed, n), 0, n); } catch (Exception) { try { s.Close(); } catch (Exception) { } throw; }
     if (mode == "keep") { s.Flush(true); lock (open) open[f] = s; } else s.Close(); return "ok"; }
   static string Why(byte[] x, int g, int n) { var y = Data(g, n); int first = 0, zero = 0; while (first < x.Length && first < n && x[first] == y[first]) first++; for (int i = first; i < x.Length; i++) if (x[i] == 0) zero++;
     string old = "no"; for (int k = 12; k <= 120 && old == "no"; k += 12) if (g >= k && x.Length > 0 && Same(x, Data(g - k, x.Length))) old = k + " rounds before"; return "length=" + x.Length + "/" + n + " first difference=" + first + " zeros after=" + zero + " older file=" + old; }
@@ -33,6 +33,7 @@ public static class Agent {
   [DllImport("kernel32", SetLastError=true)] static extern bool ReadFile(SafeFileHandle h, IntPtr b, int n, out int r, IntPtr ov);
   [DllImport("kernel32", SetLastError=true)] static extern bool WriteFile(SafeFileHandle h, IntPtr b, int n, out int r, IntPtr ov);
   [DllImport("kernel32", SetLastError=true)] static extern bool SetFilePointerEx(SafeFileHandle h, long p, IntPtr np, uint m);
+  [DllImport("kernel32", SetLastError=true)] static extern bool SetFileInformationByHandle(SafeFileHandle h, int c, ref long b, int n);
   [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr a, IntPtr n, uint t, uint p);
   static string NoCache(string f, int sec) { const int B = 65536; int reads = 0, writes = 0, wrong = 0, reopen = 0; double worst = 0; var err = new SortedDictionary<string, int>(); var seed = new int[64]; var mem = VirtualAlloc(IntPtr.Zero, (IntPtr)B, 0x3000, 4); var got = new byte[B];
     Action<string> fail = w => { string k = w + " error " + Marshal.GetLastWin32Error(); err[k] = err.ContainsKey(k) ? err[k] + 1 : 1; }; SafeFileHandle h = null; var end = DateTime.Now.AddSeconds(sec); int r, i = 0;
@@ -83,6 +84,8 @@ public static class Agent {
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
       case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";
       case "setea": return SetEa(a[1], a[2], a[3]);
+      case "isdir": return Directory.Exists(a[1]) ? "yes" : "no";
+      case "reserve": using (var s = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite)) { long z = long.Parse(a[2]); int n = int.Parse(a[4]); bool ok = SetFileInformationByHandle(s.SafeFileHandle, 5, ref z, 8); int e = Marshal.GetLastWin32Error(); s.Write(Data(int.Parse(a[3]), n), 0, n); return ok ? "ok" : "error " + e; }
       case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "race": return Race(a[1], int.Parse(a[2]));
