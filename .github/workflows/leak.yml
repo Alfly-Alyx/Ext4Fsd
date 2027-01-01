@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: next, ref: test/next } ] } }
+    strategy: { matrix: { include: [ { n: fix, ref: test/next, patch: fix.patch } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ nodrv, next ], part: [ 'NTFS refuses,NTFS forced' ] } }
+    strategy: { fail-fast: false, matrix: { n: [ fix ], part: [ part1, part2 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

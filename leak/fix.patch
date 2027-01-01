@@ -49,43 +49,11 @@ index 44230aa..9cef197 100644
  
      _endthread();
  }
-diff --git a/Ext4Fsd/block.c b/Ext4Fsd/block.c
-index e8f49ce..ff815ca 100644
---- a/Ext4Fsd/block.c
-+++ b/Ext4Fsd/block.c
-@@ -525,6 +525,7 @@ Ext2SubmitBlocks(
-                                      Irp );
- 
-                 if (!Mdl)  {
-+                    IoFreeIrp(Irp);
-                     Status = STATUS_INSUFFICIENT_RESOURCES;
-                     __leave;
-                 }
-@@ -638,7 +639,8 @@ Ext2SubmitBlocks(
-         } else {
- 
-             if (Ext2CanIWait()) {
--                if (MasterIrp) {
-+                if (bBugCheck) {
-+                    /* the irps were sent */
-                     Status = MasterIrp->IoStatus.Status;
-                 }
-                 if (pContext) {
-@@ -649,6 +651,9 @@ Ext2SubmitBlocks(
-                 if (bMasterCompleted) {
-                     IrpContext->Irp = NULL;
-                     Status = STATUS_PENDING;
-+                } else if (pContext) {
-+                    Ext2FreePool(pContext, EXT2_RWC_MAGIC);
-+                    DEC_MEM_COUNT(PS_RW_CONTEXT, pContext, sizeof(EXT2_RW_CONTEXT));
-                 }
-             }
-         }
 diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
-index 0e25176..661e859 100644
+index a3b229d..1478f26 100644
 --- a/Ext4Fsd/create.c
 +++ b/Ext4Fsd/create.c
-@@ -2072,6 +2072,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
+@@ -2077,6 +2077,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
                                       &(Vcb->ShareAccess), TRUE);
  
          if (!NT_SUCCESS(Status)) {
@@ -93,30 +61,6 @@ index 0e25176..661e859 100644
              goto errorout;
          }
      } else {
-diff --git a/Ext4Fsd/fileinfo.c b/Ext4Fsd/fileinfo.c
-index 1d311eb..088e96b 100644
---- a/Ext4Fsd/fileinfo.c
-+++ b/Ext4Fsd/fileinfo.c
-@@ -1658,7 +1658,9 @@ Ext2SetRenameInfo(
-             goto errorout;
-         }
- 
-+        /* not referred yet, errorout must not release it */
-         TargetMcb = TargetDcb->Mcb;
-+        TargetDcb = NULL;
-         FileName = TargetObject->FileName;
-         TargetDcb = NULL;   /* not referred yet, it is searched again below */
-     }
-@@ -2104,7 +2106,9 @@ Ext2SetLinkInfo(
-             goto errorout;
-         }
- 
-+        /* not referred yet, errorout must not release it */
-         TargetMcb = TargetDcb->Mcb;
-+        TargetDcb = NULL;
-         FileName = TargetObject->FileName;
-         TargetDcb = NULL;   /* not referred yet, it is searched again below */
-     }
 diff --git a/Ext4Fsd/fsctl.c b/Ext4Fsd/fsctl.c
 index 5fc2d5e..fcce520 100644
 --- a/Ext4Fsd/fsctl.c
@@ -148,7 +92,7 @@ index 71b91e3..64a85e6 100644
      }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index 5d11d64..6189080 100644
+index eaa7512..2e39524 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -493,6 +493,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
