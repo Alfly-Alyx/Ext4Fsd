@@ -215,6 +215,9 @@ $h = [Security.Cryptography.SHA256]::Create(); 'size ' + $n + ' sha=' + [BitConv
     m = re.search(r'sha=(\w+)', r)
     if m: WANT[serial]['other/b.bin'] = m[1]
     verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
+def grow(serial, l):
+    """Files are made shorter, then longer, while Windows writes them: no old data may appear."""
+    attach(serial, l); rec('grow ' + serial, do('grow', l, 180, t=400)); verify(serial, l); damage(serial, l); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after')
 def diag(serial, l):
     attach(serial, l); do('tail', l + ':\\other'); do('churn', l + ':\\big\\churn.bin', 45, 1, t=400)
     for k in range(2):
@@ -265,7 +268,7 @@ keys = [('USB4', 128, 'ext4', 4096, 'metadata_csum'), ('USB3', 128, 'ext3', 1024
 cuts = [('CUT4', 48, 'ext4', 4096, 'metadata_csum,64bit'), ('CUTK', 48, 'ext4', 1024, 'metadata_csum'), ('CUT3', 48, 'ext3', 1024, ''), ('CUT2', 48, 'ext2', 1024, ''), ('CUTN', 48, 'ext4', 4096, '^has_journal')]
 freeds = [('FR31', 48, 'ext3', 1024, ''), ('FR21', 48, 'ext2', 1024, ''), ('FR24', 128, 'ext2', 4096, ''), ('FR41', 48, 'ext4', 1024, '')]
 diags = [('DG%s' % c, 256, 'ext4', 4096, 'metadata_csum') for c in 'ABCDEF']
-NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'freed': (freeds, []), 'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
+NAME = re.sub(r'\d+$', '', NAME); GROUPS = {'grow': ([('GR24', 128, 'ext2', 4096, ''), ('GR31', 128, 'ext3', 1024, ''), ('GR44', 128, 'ext4', 4096, 'metadata_csum')], []), 'freed': (freeds, []), 'diag': (diags, []), 'hdd': (sata, []), 'busy': (more, []), 'cut': (keys, cuts), 'usbs': (keys, []), 'task': ([('TSK4', 128, 'ext4', 4096, 'metadata_csum'), ('TSK3', 128, 'ext3', 1024, '')], []), 'unplug': ([('USB2', 128, 'ext2', 4096, ''), ('USB4', 128, 'ext4', 4096, 'metadata_csum')], [])}; sata, cuts = GROUPS[NAME]
 for i, x in enumerate(sata + cuts): make(*x, i + 1)
 for x in cuts: shutil.copy('%s/%s.raw' % (W, x[0]), '%s/%s.start' % (W, x[0]))
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci', '-device', 'qemu-xhci,id=xhci',
@@ -302,6 +305,8 @@ try:
             if resets: break
     if NAME == 'busy':
         for x, l in zip(sata, L): scenario('busy ' + x[0], busy, x[0], l)
+    if NAME == 'grow':
+        for x, l in zip(sata, L): scenario('grow ' + x[0], grow, x[0], l)
     if NAME == 'freed':
         for x, l in zip(sata, L): scenario('freed ' + x[0], freed, x[0], l)
     if NAME == 'cut':

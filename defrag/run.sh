@@ -8,7 +8,7 @@ F=$(qemu-img info $W/win.vhd | sed -n 's/^file format: //p'); [ "$F" = raw ] && 
 qemu-img convert -f $F -O raw $W/win.vhd $W/win.raw && rm $W/win.vhd || exit 1
 L=$(losetup -fP --show $W/win.raw); udevadm settle; for i in {1..30}; do ls ${L}p* && break; sleep 1; done; P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; for i in {1..30}; do [ -b /dev/$P ] && break; sleep 1; done; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
-case $1 in freed0) cp sys/before.sys sys/Ext2Fsd.sys;; freed2) cp sys/master.sys sys/Ext2Fsd.sys;; esac # the driver without the correction, and the original one
+case $1 in freed0|grow0) cp sys/before.sys sys/Ext2Fsd.sys;; freed2|grow2) cp sys/master.sys sys/Ext2Fsd.sys;; esac # the driver without the correction, and the original one
 mkdir m/t; cp guest/* sys/Ext2Fsd.sys sys/Ext2Defrag.exe sys/volformat.com sys/test.cer m/t/; mkdir -p m/Windows/Panther; cp guest/unattend.xml m/Windows/Panther/; [ -d m/Windows/System32/Sysprep ] && cp guest/unattend.xml m/Windows/System32/Sysprep/
 umount m; losetup -d $L; sync
 fdisk -l $W/win.raw | grep -q "type: gpt" && cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd

@@ -113,6 +113,15 @@ public static class Agent {
         if (keep) { string to = l + ":\\other\\kept" + kind + ".bin"; File.Move(q, to); using (var h2 = System.Security.Cryptography.SHA256.Create()) kept += " kept" + kind + "=" + BitConverter.ToString(h2.ComputeHash(want)).Replace("-", "").ToLower(); } else if (want != null) File.Delete(q);
       } catch (Exception e) { count("EXCEPTION " + e.Message); } }
     string t = ""; foreach (var x in errs) t += "; " + x.Key + " x" + x.Value; return "files=" + files + " wrong=" + bad + where + " stuck=" + stuck + t + " |" + kept; }
+  // files are made shorter, then longer, while the lazy writer writes them: the new part must be zero, the rest must not change
+  static string Grow(string l, int sec) { Directory.CreateDirectory(l + ":\\other"); var end = DateTime.Now.AddSeconds(sec); int rounds = 0, old = 0, lost = 0, errors = 0; string where = ""; var all = new List<Thread>();
+    for (int t = 0; t < 12; t++) { int id = t; var th = new Thread(() => { string f = l + ":\\other\\grow" + id + ".bin"; var r = new Random(100 + id); try { while (DateTime.Now < end) { int size = r.Next(300000, 1500000); var b = Data(id, size); for (int i = 0; i < size; i++) b[i] |= 1;
+        using (var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 1)) { s.Write(b, 0, size);
+          for (int k = 0; k < 40 && DateTime.Now < end; k++) { int z = r.Next(3) == 0 ? r.Next(1, 40000) : r.Next(1, size); s.SetLength(z); s.SetLength(size); if (r.Next(2) == 0) Thread.Sleep(r.Next(4)); var c = new byte[size]; s.Position = 0; int n = 0, m; while (n < size && (m = s.Read(c, n, size - n)) > 0) n += m;
+            int o = 0, at = -1, w = 0; for (int i = 0; i < size; i++) if (i < z ? c[i] != b[i] : c[i] != 0) { if (i < z) w++; else o++; if (at < 0) at = i; }
+            lock (all) { rounds++; if (o > 0) old++; if (w > 0) lost++; if (at >= 0 && where.Length < 900) where += " [file " + id + " round " + k + " cut at " + z + " of " + size + ": " + o + " old bytes, " + w + " lost, first at " + at + "]"; }
+            s.Position = 0; s.Write(b, 0, size); if (r.Next(8) == 0) Thread.Sleep(r.Next(1200)); } } } } catch (Exception e) { lock (all) { errors++; where += " [" + e.Message + "]"; } } }); th.IsBackground = true; all.Add(th); }
+    foreach (var x in all) x.Start(); int stuck = 0; foreach (var x in all) if (!x.Join((sec + 120) * 1000)) stuck++; return "rounds=" + rounds + " old data=" + old + " lost data=" + lost + " errors=" + errors + " stuck=" + stuck + where; }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -130,6 +139,7 @@ public static class Agent {
       case "shuffle": return Shuffle(a[1], a[2], int.Parse(a[3]), int.Parse(a[4]), a[5] == "1");
       case "churn": return Churn(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "vanish": return Vanish(a[1], int.Parse(a[2]), int.Parse(a[3]));
+      case "grow": return Grow(a[1], int.Parse(a[2]));
       case "small": return Small(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
       case "ps": return Ps(a[1]);

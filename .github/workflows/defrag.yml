@@ -31,7 +31,7 @@ jobs:
           [IO.File]::WriteAllBytes("$pwd\up\test.cer", $c.Export('Cert'))
           Set-AuthenticodeSignature up\Ext2Fsd.sys -Certificate $c -HashAlgorithm SHA256 | fl Status, StatusMessage
           if ((Get-AuthenticodeSignature up\Ext2Fsd.sys).SignerCertificate -eq $null) { exit 1 }; dir up
-          foreach ($x in @('before', '26942dc'), @('master', 'origin/master')) { git fetch -q origin master test/next; git worktree add -f $x[0] $x[1]
+          foreach ($x in @('before', 'f1a3747'), @('master', 'origin/master')) { git fetch -q origin master test/next; git worktree add -f $x[0] $x[1]
             msbuild "$($x[0])\Ext4Fsd\Ext4Fsd.vcxproj" /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\$($x[0])\" /p:SignMode=Off /v:m /nologo; if ($LASTEXITCODE) { exit 1 }
             Copy-Item (Get-ChildItem $x[0] -Recurse -Filter Ext2Fsd.sys | ? FullName -match 'Release' | select -First 1).FullName "up\$($x[0]).sys"; Set-AuthenticodeSignature "up\$($x[0]).sys" -Certificate $c -HashAlgorithm SHA256 | fl Status }
       - shell: pwsh
@@ -55,7 +55,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { n: [ freed1, hdd, busy, cut, usbs ] } }
+    strategy: { fail-fast: false, matrix: { n: [ grow0, grow1, grow2, busy ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
