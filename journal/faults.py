@@ -9,7 +9,7 @@ def edit(f, *subs):
 def include(f, first=''):
     s = open(D + f, newline='').read(); i = [m.end() for m in re.finditer(r'#include[^\n]*\n', s)][-1]; open(D + f, 'w', newline='').write(s[:i] + first + '#include "faults.h"\r\n' + s[i:])
 edit('block.c', ('        pContext = Ext2AllocatePool(', '        pContext = (IrpContext->MajorFunction == IRP_MJ_WRITE && IsFlagOn(Vcb->Flags, VCB_REMOVABLE_MEDIA) && Ext2Fault(10, 30)) ? NULL : Ext2AllocatePool(')) # only on USB keys
-include('ext3/commit.c', '#define FAULTS_COMMIT\r\n'); include('block.c'); include('memory.c'); include('linux.c'); include('misc.c'); include('debug.c'); include('ext3/generic.c'); include('ext3/indirect.c')
+include('ext3/commit.c', '#define FAULTS_COMMIT\r\n'); include('block.c', '#define FAULTS_BLOCK\r\n'); include('memory.c'); include('linux.c'); include('misc.c'); include('debug.c'); include('ext3/generic.c'); include('ext3/indirect.c')
 s = open(D + 'fsctl.c', newline='').read(); a = '\r\nNTSTATUS\r\nExt2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)\r\n'; assert s.count(a) == 1; i = s.index('\r\n}\r\n', s.index(a)) + 5
 s = s[:i] + a + '{\r\n    NTSTATUS Status;\r\n    InterlockedIncrement(&Ext2Mounting); Status = Ext2MountVolumeOnce(IrpContext); InterlockedDecrement(&Ext2Mounting);\r\n    return Status;\r\n}\r\n' + s[i:]
 open(D + 'fsctl.c', 'w', newline='').write(s.replace(a, a.replace('Ext2MountVolume', 'Ext2MountVolumeOnce'), 1))

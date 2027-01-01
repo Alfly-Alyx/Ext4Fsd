@@ -1,7 +1,7 @@
 /* Only for the tests, never in the driver: memory is missing for 3 seconds out of 20, so often in the middle of an operation. Every fifth time
    it is for 15 seconds, and a part of the allocations succeeds. */
 #pragma once
-__declspec(selectany) volatile LONG Ext2Faults[13];
+__declspec(selectany) volatile LONG Ext2Faults[15];
 __declspec(selectany) volatile LONG Ext2FaultSeed;
 __declspec(selectany) volatile LONG Ext2Mounting; /* a volume that is not mounted can't be tested */
 static __inline BOOLEAN Ext2Fault(int Kind, ULONG Percent)
@@ -31,4 +31,8 @@ static __inline BOOLEAN Ext2FaultRaise(void) { ExRaiseStatus(STATUS_INSUFFICIENT
 #ifdef FAULTS_COMMIT
 #define CcCopyRead(...) (Ext2Fault(1, 50) ? Ext2FaultRaise() : (CcCopyRead)(__VA_ARGS__))
 #define Ext2AllocatePool(t, s, g) ((g) == 'SJ2E' && Ext2Fault(4, 50) ? NULL : (Ext2AllocatePool)(t, s, g))
+#endif
+#ifdef FAULTS_BLOCK
+#define IoMakeAssociatedIrp(...) (Ext2Fault(13, 30) ? NULL : (IoMakeAssociatedIrp)(__VA_ARGS__))
+#define IoAllocateMdl(...) (Ext2Fault(14, 30) ? NULL : (IoAllocateMdl)(__VA_ARGS__))
 #endif

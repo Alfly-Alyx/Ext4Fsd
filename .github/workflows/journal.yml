@@ -5,14 +5,14 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: eac3901aba2cc86bf3db6eefea66310f840396dc }, { n: memory, ref: eac3901aba2cc86bf3db6eefea66310f840396dc }, { n: shortage, ref: eac3901aba2cc86bf3db6eefea66310f840396dc } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 975286b0ef103fce157148d0c3078fbdddd9d378 }, { n: memold, ref: eac3901aba2cc86bf3db6eefea66310f840396dc }, { n: memory, ref: 975286b0ef103fce157148d0c3078fbdddd9d378 }, { n: shortage, ref: 975286b0ef103fce157148d0c3078fbdddd9d378 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
       - uses: actions/checkout@v4
-        if: matrix.n == 'memory' || matrix.n == 'shortage'
+        if: matrix.n != 'after'
         with: { path: ci }
-      - if: matrix.n == 'memory' || matrix.n == 'shortage'
+      - if: matrix.n != 'after'
         run: python ci/journal/faults.py . ${{ matrix.n }}
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
@@ -32,12 +32,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ after, memory, shortage ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ after, memold, memory, shortage ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ matrix.n }}", path: journal/sys }
-      - if: matrix.n == 'memory' || matrix.n == 'shortage'
+      - if: matrix.n != 'after'
         run: rm journal/stall-only
       - if: matrix.n == 'after'
         run: rm journal/stall-only; echo REF4 APP3 FUL3 LAT3 HOL3 CUT3 > journal/blocks-only
