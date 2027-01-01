@@ -2789,8 +2789,9 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             Vcb->SuperBlock->s_mtime = LinuxTime.LowPart;
             Vcb->SuperBlock->s_mtime_hi = (UCHAR)LinuxTime.HighPart;
 
+            /* VPB_MOUNTED is set by the I/O manager when it has finished the
+               mount, see Ext2CheckDismount */
             SetLongFlag(Vcb->Flags, VCB_MOUNTED);
-            SetFlag(Vcb->Vpb->Flags, VPB_MOUNTED);
             Vcb->Luks = Luks;
             if (Luks) {
                 Ext2LuksMounted(Luks);
@@ -3268,12 +3269,26 @@ Ext2CheckDismount (
 
     IoAcquireVpbSpinLock (&Irql);
 
+    /* the dismount was put off because the mount was not finished */
+    if (!IsMounted(Vcb) && !IsFlagOn(Vcb->Flags, VCB_NEW_VPB)) {
+        bForce = TRUE;
+    }
+
     DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb %p ioctl=%d Device %p\n",
                    Vpb, Vpb->ReferenceCount, Vpb->RealDevice));
 
     if (IsFlagOn(Vcb->Flags, VCB_BEING_CLOSED)) {
 
         /* another thread is already closing this volume */
+
+    } else if (!IsFlagOn(Vcb->Flags, VCB_NEW_VPB) &&
+               !IsFlagOn(Vpb->Flags, VPB_MOUNTED)) {
+
+        /* The I/O manager has not finished the mount: it still uses the Vpb of
+           the device and our device object (IopMountInitializeVpb). The reaper
+           dismounts the volume afterwards. */
+        ClearLongFlag(Vcb->Flags, VCB_MOUNTED);
+        SetLongFlag(Vcb->Flags, VCB_DISMOUNT_PENDING);
 
     } else if (Vpb->ReferenceCount <= UnCleanCount) {
 

@@ -3665,6 +3665,14 @@ Ext2QueryUnusedBH(PEXT2_VCB Vcb, PLIST_ENTRY head)
             (bh->b_ts_creat.QuadPart + (LONGLONG)10*1000*1000*180) > now.QuadPart) {
             InsertTailList(head, &bh->b_link);
             buffer_head_remove(&Vcb->bd, bh);
+
+            /* Unpin it with the lock: Ext2TearDownStream doesn't find this bh
+               any more, and CcUninitializeCacheMap stops Windows (0x34) if a
+               block is still pinned. */
+            if (bh->b_bcb) {
+                CcUnpinDataForThread(bh->b_bcb, (ERESOURCE_THREAD)bh | 0x3);
+                bh->b_bcb = NULL;
+            }
         } else {
             InsertHeadList(&Vcb->bd.bd_bh_free, &bh->b_link);
             break;
