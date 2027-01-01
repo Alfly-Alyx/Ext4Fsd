@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: fix, ref: test/next } ] } }
+    strategy: { matrix: { include: [ { n: master, ref: master } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ fix ], part: [ 'mount EXT4,owned,slash,refused,kept,held,usb busy' ] } }
+    strategy: { fail-fast: false, matrix: { n: [ master ], part: [ 'mount EXT4,owned,volshare EXT4,usb idle,usb busy,service' ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

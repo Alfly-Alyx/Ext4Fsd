@@ -227,6 +227,7 @@ def manager(): ps(DIR + 'Start-Process $d\\Ext2Mgr.exe'); time.sleep(20); screen
 SIZES = dict(EXT4=('ext4', 700, None, 'R'), NTFS=('ntfs', 700, None, 'N'), LUKS=('luks', 200, None, 'K'), DFEAT=('ext4', 300, unknown_feature, 'F'), DGRP=('ext4', 300, bad_groups, 'G'), DROOT=('ext4', 300, no_root, 'H'), DJNL=('ext4', 300, bad_journal, 'J'), WERR=('ext4', 300, None, 'W'), WERN=('ntfs', 300, None, 'P'), OWNR=('ext4', 200, None, 'Q'), USB=('ext4', 150, None, 'U'), USBN=('ntfs', 150, None, 'V'), USBD=('ext4', 150, None, 'X'), USBG=('ext4', 150, bad_groups, 'Y'), USBL=('luks', 150, None, 'Z'))
 os.makedirs(W + '/own/owned') # files of root, read only for the user that is set for this volume in go.ps1
 for i in range(2000): open(W + '/own/owned/f%d' % i, 'w').write('x')
+if NAME == 'master': SIZES = {x: v for x, v in SIZES.items() if not v[2]} # Windows stayed frozen with all these disks
 for i, (x, v) in enumerate(SIZES.items()): disk(x, v[0], v[1], i + 1, v[2])
 dm('WERR', W + '/WERR.raw', [(0, 300 * MB)]); dm('WERN', W + '/WERN.raw', [(0, 300 * MB)]); shutil.copyfile(W + '/USBD.raw', W + '/USBD.raw.new'); dm('USBD', W + '/USBD.raw', [(0, 150 * MB)])
 FIXED = [x for x in SIZES if not x.startswith('USB')]
@@ -267,5 +268,5 @@ try:
     if not code: ps('Stop-Computer -Force', 20)
 except Exception: pass
 try: q.wait(90)
-except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
+except subprocess.TimeoutExpired: q.kill()
 json.dump(results, open(OUT + '/results.json', 'w'), indent=1); print('\n==== RESULTS', NAME); [print(a, ':', b) for a, b in results if b != 'finished']; sys.exit(code)
