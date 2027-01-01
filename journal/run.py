@@ -203,13 +203,13 @@ foreach($i in 1..60) { [IO.File]::WriteAllText("V:\a\file$i", "text $i") }
 foreach($i in 1..10) { t "longer $i" { [IO.File]::Move("V:\a\file$i", "V:\a\$('a much longer name ' * 6)$i") } }
 foreach($i in 11..20) { t "capital $i" { [IO.File]::Move("V:\a\file$i", "V:\a\FILE$i") } }
 foreach($i in 21..30) { t "folder $i" { [IO.File]::Move("V:\a\file$i", "V:\b\file$i") } }
-foreach($i in 31..35) { t "replace $i" { [IO.File]::Replace("V:\a\file$i", "V:\a\file$($i+5)", $null) } }
+foreach($i in 31..35) { t "replace $i" { [IO.File]::Replace("V:\a\file$i", "V:\a\file$($i+5)", [NullString]::Value) } }
 t 'move folder' { [IO.Directory]::Move('V:\a\sub', 'V:\b\sub2') }; t 'rename folder' { [IO.Directory]::Move('V:\b\sub2', 'V:\b\Sub2') }
 $n=0; try { while ($n -lt 60000) { [IO.File]::WriteAllBytes("V:\full$n", (New-Object byte[] $(if ($n -lt 46) { 1MB } else { 1KB }))); $n++ } } catch { $m = $_.Exception.InnerException.Message }
 foreach($i in 41..60) { t "full $i" { [IO.File]::Move("V:\a\file$i", "V:\a\$('n' * 200)$i") } }
 $a = [IO.Directory]::GetFiles('V:\a').Count; $b = [IO.Directory]::GetFiles('V:\b').Count; $w = 0
 foreach($f in [IO.Directory]::GetFiles('V:\a') + [IO.Directory]::GetFiles('V:\b')) { if ([IO.File]::ReadAllText($f) -notmatch '^text \d+$') { $w++ } }
-"filled with $n files ($m); files in a: $a of 45, in b: $b of 10, wrong: $w, folder: $([IO.Directory]::GetDirectories('V:\b') -join ','); errors: $($e.Count) $(($e | select -First 4) -join ' / ')" """, 300))
+"filled with $n files ($m); files in a: $a of 45, in b: $b of 10, wrong: $w, folder: $([IO.Directory]::GetDirectories('V:\b') -join ','); errors: $($e.Count) $(($e | group { $_ -replace '^(.*?) ?\d* (.*)$','$1: $2' } | % { "$($_.Count) x $($_.Name)" }) -join ' / ')" """, 300))
     rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'after'); os.remove('/dev/shm/d/%s.raw' % s)
 def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused','file write','pool','list','irp','mdl'; if ($b) { (0..14 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
 def memory(n):
