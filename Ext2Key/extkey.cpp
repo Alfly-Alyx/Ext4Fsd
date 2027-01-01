@@ -6,7 +6,8 @@
  *                   directories, or that is encrypted itself (LUKS). The volumes
  *                   without a letter are in the menu of "This PC". The passphrase is
  *                   asked with the window of Windows, the key is made here and only
- *                   given to the driver: neither is ever written anywhere.
+ *                   given to the driver: neither is ever written anywhere. "Encrypt" is in
+ *                   encrypt.cpp.
  */
 
 #include <windows.h>
@@ -24,9 +25,10 @@ typedef unsigned char __u8;
 #define IRP_MJ_MAXIMUM_FUNCTION 0x1b
 #endif
 #include "../Ext4Fsd/include/common.h"
+#include "extkey.h"
 extern "C" {
 #include "keyfile.h"
-#include "luks.h"
+#include "luksconv.h"
 #include "lvm.h"
 }
 
@@ -64,7 +66,7 @@ enum { T_UNLOCK, T_LOCK, T_HELP_UNLOCK, T_HELP_LOCK, T_MESSAGE, T_CHECKING, T_RE
        T_NO_PASSPHRASE, T_BUSY, T_FAILED, T_LUKS_UNLOCK, T_LUKS_LOCK, T_HELP_LUKS_UNLOCK,
        T_HELP_LUKS_LOCK, T_LUKS_MESSAGE, T_LUKS_PLACE, T_LUKS_CONTENT, T_LUKS_UNKNOWN,
        T_LUKS_CIPHER, T_LUKS_DAMAGED, T_LUKS_BUSY, T_LVM_NONE, T_LVM_SKIPPED,
-       T_LVM_HIBERNATED, T_COUNT };
+       T_LVM_HIBERNATED, T_LUKS_ENCRYPT, T_HELP_LUKS_ENCRYPT, T_COUNT };
 
 static const WCHAR *const g_Text[2][T_COUNT] = {
     { L"Unlock...", L"Lock",
@@ -101,7 +103,9 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"This volume is unlocked. Some of its logical volumes (LVM) can't be read, because they "
       L"are on several disks or of an unknown kind: %u.",
       L"This volume is unlocked, but can only be read: Linux is hibernated, and what is changed "
-      L"now would damage it. To modify it, start Linux, then shut it down completely." },
+      L"now would damage it. To modify it, start Linux, then shut it down completely.",
+      L"Encrypt with " DRIVER_NAME,
+      L"Encrypts this volume with its files (LUKS), with a passphrase" },
     { L"D\x00e9verrouiller...", L"Verrouiller",
       L"Ouvre les dossiers chiffr\x00e9s de ce disque avec leur mot de passe",
       L"Referme les dossiers chiffr\x00e9s de ce disque",
@@ -141,7 +145,9 @@ static const WCHAR *const g_Text[2][T_COUNT] = {
       L"pas \x00eatre lus, car ils sont sur plusieurs disques ou d'un type inconnu : %u.",
       L"Ce volume est d\x00e9verrouill\x00e9, mais en lecture seule : Linux est en veille "
       L"prolong\x00e9" L"e, et ce qui serait modifi\x00e9 maintenant l'ab\x00eemerait. Pour le "
-      L"modifier, d\x00e9marrez Linux, puis arr\x00eatez-le compl\x00e8tement." }
+      L"modifier, d\x00e9marrez Linux, puis arr\x00eatez-le compl\x00e8tement.",
+      L"Chiffrer avec " DRIVER_NAME,
+      L"Chiffre ce volume avec ses fichiers (LUKS), avec un mot de passe" }
 };
 
 static const WCHAR *
@@ -406,7 +412,7 @@ VolumeNumber(WCHAR Drive, BOOL *Logical = NULL)
     return SendLuks(&Request, 0) == ERROR_SUCCESS ? Request.Volume : 0;
 }
 
-static WCHAR
+WCHAR
 VolumeLetter(ULONG Volume)
 {
     WCHAR Drive;
@@ -480,7 +486,7 @@ ReadLuks(void *Context, unsigned long long Offset, void *Data, size_t Size)
 }
 
 /* how the user can recognize a volume: letter, label, size and place */
-static void
+void
 DescribeLuks(ULONG Volume, WCHAR *Out, size_t Max)
 {
     WCHAR                   Name[64], Label[64] = L"", Bytes[32] = L"", Place[64] = L"";
@@ -525,6 +531,22 @@ DescribeLuks(ULONG Volume, WCHAR *Out, size_t Max)
         StringCchCatW(Out, Max, Place);
         StringCchCatW(Out, Max, L")");
     }
+}
+
+const WCHAR *
+EncryptTitle(void)
+{
+    return Text(T_LUKS_ENCRYPT);
+}
+
+BOOL
+IsExtDrive(WCHAR Drive)
+{
+    WCHAR Root[] = L"X:\\", Name[16];
+
+    Root[0] = Drive;
+    return GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, Name, ARRAYSIZE(Name)) &&
+           (!lstrcmpiW(Name, L"EXT2") || !lstrcmpiW(Name, L"EXT3") || !lstrcmpiW(Name, L"EXT4"));
 }
 
 /* files of fscrypt ***********************************************************/
@@ -672,7 +694,7 @@ TryPassphrase(WCHAR Drive, struct kf_policy *Policies, PBOOL Open, ULONG Count,
 
 /* ask the passphrase with the window of Windows, without the box to save it. The caller
    clears Secret */
-static BOOL
+BOOL
 AskPassphrase(HWND Window, const WCHAR *Title, const WCHAR *Message, WCHAR *User, DWORD Error,
               char *Secret, int Max)
 {
@@ -824,7 +846,7 @@ ShowLuksError(HWND Window, DWORD Error)
     ShowLuks(Window, Message, MB_OK | MB_ICONERROR);
 }
 
-static void
+void
 RefreshDrives(DWORD Letters, LONG Event)
 {
     WCHAR Root[] = L"X:\\";
@@ -927,6 +949,46 @@ UnlockLvm(EXT2_LUKS *Request, const struct lk_volume *Header, ULONG *Skipped, BO
     return Error;
 }
 
+/* encrypt.cpp, with the rights of an administrator */
+static void
+StartEncrypt(HWND Window, ULONG Volume)
+{
+    SHELLEXECUTEINFOW   Info = { sizeof(Info) };
+    WCHAR               Program[MAX_PATH], Library[MAX_PATH], Arguments[MAX_PATH + 40];
+    DWORD               Length = GetModuleFileNameW(g_Instance, Library, ARRAYSIZE(Library));
+
+    if (!Length || Length >= ARRAYSIZE(Library) ||
+        !GetSystemDirectoryW(Program, ARRAYSIZE(Program)) ||
+        FAILED(StringCchCatW(Program, ARRAYSIZE(Program), L"\\rundll32.exe")))
+        return;
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"\"%s\",EncryptVolume %u", Library, Volume);
+    Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    Info.hwnd = Window;
+    Info.lpVerb = L"runas";
+    Info.lpFile = Program;
+    Info.lpParameters = Arguments;
+    Info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&Info) && GetLastError() != ERROR_CANCELLED)
+        ShowLuksError(Window, GetLastError());
+}
+
+/* an encryption that was interrupted. Its record at the end of the volume can only be read by
+   an administrator */
+static BOOL
+IsEncrypting(ULONG Volume, int Error)
+{
+    struct lk_disk  Disk = { 0 };
+    int             State;
+
+    if (Error != LK_UNSUPPORTED)
+        return Error == LK_INVALID;
+    Disk.read = ReadLuks;
+    Disk.context = &Volume;
+    Disk.sector = 512;
+    return LuksState(Volume, &Disk.size) != EXT2_LUKS_NONE &&
+           lk_convert_state(&Disk, LK_SHIFT, &State) == LK_OK && State == LK_CONVERT_BEGUN;
+}
+
 static void
 UnlockLuks(HWND Window, ULONG Volume)
 {
@@ -948,6 +1010,11 @@ UnlockLuks(HWND Window, ULONG Volume)
     rc = lk_open_header(ReadLuks, &Volume, Header);
     if (rc == LK_OK && !Header->slots)
         rc = LK_UNSUPPORTED;
+    if (rc != LK_OK && IsEncrypting(Volume, rc)) {
+        StartEncrypt(Window, Volume);
+        HeapFree(GetProcessHeap(), 0, Header);
+        return;
+    }
     if (rc != LK_OK) {
         ShowLuks(Window, Text(rc == LK_UNSUPPORTED ? T_LUKS_CIPHER : T_LUKS_DAMAGED),
                  MB_OK | MB_ICONERROR);
@@ -1036,7 +1103,7 @@ LockLuks(HWND Window, ULONG Volume)
     }
 }
 
-enum { C_UNLOCK, C_LOCK, C_LUKS_UNLOCK, C_LUKS_LOCK };
+enum { C_UNLOCK, C_LOCK, C_LUKS_UNLOCK, C_LUKS_LOCK, C_LUKS_ENCRYPT };
 
 struct ITEM {
     int     Action;
@@ -1070,6 +1137,9 @@ CommandThread(LPVOID Context)
         case C_LUKS_LOCK:
             LockLuks(Command.Window, Command.Item.Volume);
             break;
+        case C_LUKS_ENCRYPT:
+            StartEncrypt(Command.Window, Command.Item.Volume);
+            break;
         }
         CoUninitialize();
     }
@@ -1079,7 +1149,8 @@ CommandThread(LPVOID Context)
 
 /* menu ***********************************************************************/
 
-static const char *const g_Verb[] = { "extunlock", "extlock", "extluksunlock", "extlukslock" };
+static const char *const g_Verb[] = { "extunlock", "extlock", "extluksunlock", "extlukslock",
+                                      "extluksencrypt" };
 
 class ExtKeyMenu : public IShellExtInit, public IContextMenu
 {
@@ -1241,7 +1312,12 @@ public:
         if (State == EXT2_LUKS_UNLOCKED)
             Add(Menu, Index, First, Last, C_LUKS_LOCK, Volume, Text(T_LUKS_LOCK));
         else if (Keys > 0)
-            Add(Menu, Index, First, Last, C_LOCK, 0, Text(T_LOCK));
+            Add(Menu, Index++, First, Last, C_LOCK, 0, Text(T_LOCK));
+        /* only a volume that is a partition */
+        if (State == EXT2_LUKS_NONE && Volume && IsExtDrive(m_Drive)) {
+            StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s...", Text(T_LUKS_ENCRYPT));
+            Add(Menu, Index, First, Last, C_LUKS_ENCRYPT, Volume, Name);
+        }
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_Count);
     }
 
@@ -1287,7 +1363,8 @@ public:
 
     STDMETHODIMP GetCommandString(UINT_PTR Id, UINT Type, UINT *, CHAR *Name, UINT Max)
     {
-        static const int Help[] = { T_HELP_UNLOCK, T_HELP_LOCK, T_HELP_LUKS_UNLOCK, T_HELP_LUKS_LOCK };
+        static const int Help[] = { T_HELP_UNLOCK, T_HELP_LOCK, T_HELP_LUKS_UNLOCK, T_HELP_LUKS_LOCK,
+                                    T_HELP_LUKS_ENCRYPT };
 
         if (Id >= m_Count)
             return E_INVALIDARG;
