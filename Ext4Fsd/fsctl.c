@@ -224,7 +224,11 @@ Ext2UnlockVcb ( IN PEXT2_VCB    Vcb,
 
         if (Vcb->LockFile == FileObject) {
             ClearFlag(Vcb->Flags, VCB_VOLUME_LOCKED);
-            Ext2ClearVpbFlag(Vcb->Vpb, VPB_LOCKED);
+            /* or Ext2CheckDismount has to be called, it gives the device a new
+               vpb */
+            if (!IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT)) {
+                Ext2ClearVpbFlag(Vcb->Vpb, VPB_LOCKED);
+            }
             DEBUG(DL_INF, ( "Ext2UnlockVcb: Volume unlocked.\n"));
             Status = STATUS_SUCCESS;
         } else {
@@ -277,6 +281,12 @@ Ext2UnlockVolume (
         VcbResourceAcquired = TRUE;
 
         Status = Ext2UnlockVcb(Vcb, IrpSp->FileObject);
+
+        if (NT_SUCCESS(Status) && IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT)) {
+            ExReleaseResourceLite(&Vcb->MainResource);
+            VcbResourceAcquired = FALSE;
+            Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        }
 
     } __finally {
 
@@ -397,7 +407,8 @@ Ext2InvalidateVolumes ( IN PEXT2_IRP_CONTEXT IrpContext )
                     Ext2CheckDismount(IrpContext, Vcb, TRUE);
 
                 } else {
-                    Ext2CheckDismount(IrpContext, Vcb, FALSE);
+                    Ext2CheckDismount(IrpContext, Vcb,
+                                      IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT));
                 }
             }
         }
@@ -2545,6 +2556,34 @@ Ext2IsVolumeMounted (IN PEXT2_IRP_CONTEXT IrpContext)
     return Status;
 }
 
+/* The owner of the lock dismounts the volume, and often writes to the disk then, as
+   format, chkdsk and BitLocker do. As FAT and NTFS, keep the locked Vpb on the device
+   until the volume is unlocked or the handle is closed: with a new Vpb, the next program
+   that looks at the volume would mount it again in the meantime. Returns FALSE if the
+   caller doesn't own the lock. */
+static BOOLEAN
+Ext2DismountLocked (IN PEXT2_VCB Vcb, IN PFILE_OBJECT FileObject)
+{
+    BOOLEAN bKept = FALSE;
+
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+    if (IsMounted(Vcb) && FileObject != NULL && Vcb->LockFile == FileObject &&
+        IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+        !FlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING | VCB_DEVICE_REMOVED)) {
+
+        /* a volume which was opened without sharing is only locked in the Vcb */
+        Ext2SetVpbFlag(Vcb->Vpb, VPB_LOCKED);
+        SetLongFlag(Vcb->Flags, VCB_LOCK_KEPT | VCB_DISMOUNT_PENDING);
+        ClearLongFlag(Vcb->Flags, VCB_MOUNTED);
+        bKept = TRUE;
+    }
+
+    ExReleaseResourceLite(&Vcb->MainResource);
+
+    return bKept;
+}
+
 NTSTATUS
 Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -2599,7 +2638,9 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Ext2RefuseWrites(Vcb);
         Ext2PurgeVolume(Vcb, TRUE);
         Ext2StopWrites(Vcb);
-        Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        if (!Ext2DismountLocked(Vcb, IrpContext->FileObject)) {
+            Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        }
 
         DEBUG(DL_INF, ( "Ext2Dismount: Volume dismount pending.\n"));
         Status = STATUS_SUCCESS;
@@ -2632,8 +2673,10 @@ Ext2CheckDismount (
     NewVpb = Ext2AllocatePool(NonPagedPool, VPB_SIZE, TAG_VPB);
     if (NewVpb == NULL) {
         DEBUG(DL_ERR, ( "Ex2CheckDismount: failed to allocate NewVpb.\n"));
-        /* still mounted */
-        ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
+        /* still mounted, or the reaper tries again when the last handle is closed */
+        if (IsMounted(Vcb)) {
+            ClearLongFlag(Vcb->Flags, VCB_DISMOUNTING | VCB_WRITES_STOPPED);
+        }
         return FALSE;
     }
     DEBUG(DL_DBG, ("Ext2CheckDismount: NewVpb allocated: %p\n", NewVpb));
@@ -2646,6 +2689,12 @@ Ext2CheckDismount (
 
     ExAcquireResourceExclusiveLite(
         &Vcb->MainResource, TRUE );
+
+    /* see Ext2DismountLocked */
+    if (IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT) &&
+        (bForce || !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED))) {
+        ClearLongFlag(Vcb->Flags, VCB_LOCK_KEPT | VCB_DISMOUNT_PENDING);
+    }
 
     if (IrpContext && 
         IrpContext->MajorFunction == IRP_MJ_CREATE &&
@@ -2660,7 +2709,11 @@ Ext2CheckDismount (
     DEBUG(DL_DBG, ("Ext2CheckDismount: Vpb %p ioctl=%d Device %p\n",
                    Vpb, Vpb->ReferenceCount, Vpb->RealDevice));
 
-    if (Vpb->ReferenceCount <= UnCleanCount) {
+    if (IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT)) {
+
+        /* the owner of the lock still needs it */
+
+    } else if (Vpb->ReferenceCount <= UnCleanCount) {
 
         if (!IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING)) {
 

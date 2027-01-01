@@ -187,6 +187,12 @@ Ext2PnpQueryRemove (
         VcbAcquired = ExAcquireResourceExclusiveLite(
                           &Vcb->MainResource, TRUE );
 
+        /* a program works on the disk */
+        if (IsFlagOn(Vcb->Flags, VCB_LOCK_KEPT)) {
+            Status = STATUS_ACCESS_DENIED;
+            __leave;
+        }
+
         /* the device must stay until everything is written */
         Status = Ext2FlushAll(IrpContext, Vcb);
         if (!NT_SUCCESS(Status)) {
