@@ -156,7 +156,7 @@ def folder(serial, l):
 def cut(serial, l):
     """Files are flushed one by one, then a load. cuts.py examines the log of the disk writes later."""
     attach(serial, l); do('mkdir', l + ':\\d')
-    for i in range(1, 25): do('write', l + ':\\d\\k%d' % i, 200 + i, 3777 * i, 'keep', quiet=True); mark(serial, 'd/k%d' % i, 200 + i, 3777 * i)
+    for i in range(1, 25): r = do('write', l + ':\\d\\k%d' % i, 200 + i, 3777 * i, 'keep', quiet=True); r.startswith('EXCEPTION') and say(i, r) or mark(serial, 'd/k%d' % i, 200 + i, 3777 * i)
     rec('small files ' + serial, do('small', l + ':\\small', 300, t=300))
     n = start('load', l + ':', 60, 6, 1); time.sleep(20); shutil.copy('%s/%s.raw' % (W, serial), '%s/R%s.raw' % (W, serial)); time.sleep(3); photo(serial, 'during-load'); rec('load ' + serial, wait(n, 200, 'load'))
     for i in range(1, 25): do('close', l + ':\\d\\k%d' % i, quiet=True)
@@ -208,6 +208,24 @@ $a = [IO.Directory]::GetFiles('V:\a').Count; $b = [IO.Directory]::GetFiles('V:\b
 foreach($f in [IO.Directory]::GetFiles('V:\a') + [IO.Directory]::GetFiles('V:\b')) { if ([IO.File]::ReadAllText($f) -notmatch '^text \d+$') { $w++ } }
 "filled with $n files ($m); files in a: $a of 45, in b: $b of 10, wrong: $w, folder: $([IO.Directory]::GetDirectories('V:\b') -join ','); errors: $($e.Count) $(($e | select -First 4) -join ' / ')" """, 300))
     rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'after'); os.remove('/dev/shm/d/%s.raw' % s)
+def faults(): return ps(r"""$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Faults; $n='request','cache read','pin','extent','stash','reserve used','commit waited','ABORTED','commit put off','dismount refused'; if ($b) { (0..9 | % { "$($n[$_])=$([BitConverter]::ToInt32($b, 4*$_))" }) -join ', ' } else { 'none' }""")
+def memory(n):
+    """A driver where memory is missing from time to time (faults.h). Once the dismount is accepted, everything must be on the disk."""
+    for i in range(1, n + 1):
+        if time.time() - T0 > 3600: break
+        s = 'MEM%d' % i; disk(s, 'E3' if i % 3 == 0 else 'E4', 600 + i); k = plug(s, 'V'); j = start('load', 'V:', 12, 3, 0); files = []; refused = []
+        for x in range(1, 13):
+            r = do('write', 'V:\\m%d' % x, x, 20000 * x, 'close', quiet=True)
+            if not r.startswith('EXCEPTION'): files.append(('m%d' % x, x, 20000 * x))
+            else: say('write', x, r)
+            time.sleep(.7)
+        rec('memory %d load' % i, wait(j, 200, 'load, memory %d' % i)[:300]); t = time.time()
+        for x in range(12):
+            r = do('dismount', 'V', t=120)
+            if r.count('ok') == 2: break
+            refused.append(r); time.sleep(2)
+        rec('memory %d' % i, '%d files of 12 accepted, dismount %s after %.0f s, refused before: %s' % (len(files), r, time.time() - t, refused)); photo(s, 'dismounted', files); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
+    rec('faults', faults())
 def swap(n):
     """Another disk in the same reader during a load, in even rounds while a request has no answer. What was waiting must not reach the new disk."""
     for i in range(1, n + 1):
@@ -286,6 +304,12 @@ try:
         scenario('swaps', swap, 8)
         for g in range(20):
             if time.time() - T0 < 3900: scenario('resets %d' % (g + 1), reset, 12)
+        raise SystemExit('end of the short run')
+    if NAME == 'memory':
+        for (s, _), l in zip(cuts, 'ZBXW'): scenario('cut ' + s, cut, s, l)
+        rec('faults during the loads', faults())
+        for (s, _), l in zip(cuts, 'KLMR'): scenario('recovery by the driver ' + s, replay, 'R' + s, l)
+        scenario('memory', memory, 30)
         raise SystemExit('end of the short run')
     if BLOCKS: blocks()
     else:

@@ -5,10 +5,15 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 10a51e72cca7ae33fb8d68074720317ca1ee5ce1 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: memory, ref: 386c7458cf174e04def5ed6353427d458ef593bc } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        if: matrix.n == 'memory'
+        with: { path: ci }
+      - if: matrix.n == 'memory'
+        run: python ci/journal/faults.py .
       - uses: microsoft/setup-msbuild@v2
       - shell: pwsh
         run: |
@@ -27,11 +32,13 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ after ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ memory ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ matrix.n }}", path: journal/sys }
+      - if: matrix.n == 'memory'
+        run: rm journal/stall-only
       - run: sudo -E LIMIT=100 bash run.sh ${{ matrix.n }}
         working-directory: journal
       - uses: actions/upload-artifact@v4
