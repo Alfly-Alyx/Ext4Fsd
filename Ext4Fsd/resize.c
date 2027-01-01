@@ -800,23 +800,30 @@ Ext2ResizeShrink(PIRP Irp, PEXT2_VCB Vcb, ULONG Length)
     switch (Info->ShrinkRequestType) {
 
     case ShrinkPrepare:
-    case ShrinkCommit:
-        if (Info->NewNumberOfSectors <= 0) {
-            return STATUS_INVALID_PARAMETER;
-        }
         Size = (ULONGLONG)Info->NewNumberOfSectors * SECTOR_SIZE;
-        if (Info->ShrinkRequestType == ShrinkCommit) {
-            return Ext2ResizeVolume(Irp, Vcb, Size - Size % 4096);
-        }
-        if (Size / BLOCK_SIZE > TOTAL_BLOCKS) {
+        InterlockedExchange64(&Vcb->ShrinkSize, 0);
+        if (Info->NewNumberOfSectors <= 0 ||
+            Size / BLOCK_SIZE > TOTAL_BLOCKS) {
             return STATUS_INVALID_PARAMETER;
         }
         /* resize2fs knows the real minimum, if this one is too careful */
-        return Size / BLOCK_SIZE < TOTAL_BLOCKS -
-               ext3_free_blocks_count(SUPER_BLOCK) ? STATUS_DISK_FULL :
-               STATUS_SUCCESS;
+        if (Size / BLOCK_SIZE < TOTAL_BLOCKS -
+            ext3_free_blocks_count(SUPER_BLOCK)) {
+            return STATUS_DISK_FULL;
+        }
+        InterlockedExchange64(&Vcb->ShrinkSize, (LONGLONG)(Size - Size % 4096));
+        return STATUS_SUCCESS;
+
+    case ShrinkCommit:
+        /* NewNumberOfSectors is 0 here, only ShrinkPrepare has the size */
+        Size = (ULONGLONG)InterlockedExchange64(&Vcb->ShrinkSize, 0);
+        if (Size == 0) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        return Ext2ResizeVolume(Irp, Vcb, Size);
 
     case ShrinkAbort:
+        InterlockedExchange64(&Vcb->ShrinkSize, 0);
         /* the partition was not changed after the file system was */
         if (Ext2Resize.Smaller == Vcb->RealDevice) {
             return Ext2ResizeVolume(Irp, Vcb, 0);
