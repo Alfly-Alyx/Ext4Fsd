@@ -2028,6 +2028,10 @@ Ext2CheckSetBlock(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb, LONGLONG Block)
         return FALSE;
     }
     bh = sb_getblk(&Vcb->sb, ext4_block_bitmap(&Vcb->sb, gd));
+    if (!bh) {
+        fini_bh(&gb);
+        return FALSE;
+    }
 
     if (group == Vcb->sbi.s_groups_count - 1) {
         Length = (ULONG)(TOTAL_BLOCKS % BLOCKS_PER_GROUP);
