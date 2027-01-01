@@ -32,11 +32,11 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ tails, mapold ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ tails, mapold, swaps ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: "sys-${{ (matrix.n == 'resets' || matrix.n == 'tails') && 'after' || matrix.n }}", path: journal/sys }
+        with: { name: "sys-${{ (matrix.n == 'swaps' || matrix.n == 'tails') && 'after' || matrix.n }}", path: journal/sys }
       - if: contains(fromJSON('["memold","memory","shortage","tails","mapold"]'), matrix.n)
         run: rm journal/stall-only
       - if: matrix.n == 'after'

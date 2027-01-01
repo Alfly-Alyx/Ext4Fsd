@@ -241,9 +241,10 @@ def swap(rounds):
         if os.path.exists('/tmp/cmds'): os.remove('/tmp/cmds')
         open('/tmp/trace', 'w').close(); time.sleep(.3); t = time.time()
         if w in 'gdmq': mon('eject -f d' + k); time.sleep(1)
-        mon('change d%s %s/%s.raw raw' % (k, W, o)); u = time.time(); time.sleep(.5); os.remove('/tmp/trace'); rec('swap %d %s' % (i, w), '%s, load: %s' % (model, wait(j, 200, 'load, swap %d' % i)[:400]))
+        mon('change d%s %s/%s.raw raw' % (k, W, o)); u = time.time(); time.sleep(.5); w in 'dq' or os.remove('/tmp/trace'); rec('swap %d %s' % (i, w), '%s, load: %s' % (model, wait(j, 200, 'load, swap %d' % i)[:400]))
+        if os.path.exists('/tmp/trace'): os.remove('/tmp/trace') # with a request that has no answer, all comes after the reset, 20 s later
         c = [x.split() for x in open('/tmp/cmds').read().splitlines()] if os.path.exists('/tmp/cmds') else []; a = next((y for y, x in enumerate(c) if x[5] != '0' and float(x[0]) + float(x[1]) / 1e3 >= t - .01), len(c))
-        say('commands, swap %d, taken out at 0 and new disk before %.1f ms:' % (i, (u - t) * 1e3)); [print('    %9.2f ms' % ((float(x[0]) - t) * 1e3), *x[1:]) for x in c[max(0, a - 4):a + 16]]
+        say('commands, swap %d, taken out at 0 and new disk before %.1f ms:' % (i, (u - t) * 1e3)); [print('    %9.2f ms' % ((float(x[0]) - t) * 1e3), *x[1:]) for x in c[max(0, a - 4):a + (60 if w in 'dq' else 16)]]
         if os.path.exists('/tmp/drop'): os.remove('/tmp/drop')
         time.sleep(8); rec('new disk in round %d' % i, do('exists', 'V', t=90)); pull(k); time.sleep(5)
         now = open('%s/%s.raw' % (W, o), 'rb').read(); z = [y for y in range(0, len(now), 512) if now[y:y + 512] != first[y:y + 512]]; rec('sectors changed on the new disk, round %d' % i, '%d %s' % (len(z), [y // 512 for y in z[:12]]))
@@ -278,6 +279,11 @@ def tails():
     def once(s, l, u):
         rec('tails %s %d' % (s, u), do('tails', l + ':\\t%d' % u, 50, 8, u, t=240)); rec('dismount %s' % s, do('dismount', l, t=120)); rec('on the disk, %s %d' % (s, u), sums(s, 't%d' % u)); s.startswith('NTF') or photo(s, 'tails%d' % u)
     for s, _ in sata: attach(s, {'TSA4': 'P', 'TSA3': 'Q', 'NTFSA': 'N'}[s])
+    for s, l in (('TSA4', 'P'), ('TSA3', 'Q')):
+        for h in ('write', 'read'): rec('longer without a write, %s %s' % (s, h), do('length', l + ':\\len-' + h, 169144, h, t=60))
+        rec('dismount ' + s, do('dismount', l, t=120)); photo(s, 'length'); p = W + '/len'; part('%s/%s.raw' % (W, s), p); sh('e2fsck', '-y', '-E', 'journal_only', p)
+        for h in ('write', 'read'): sh('debugfs', '-R', 'dump /len-%s %s.x' % (h, p), p); b = open(p + '.x', 'rb').read(); rec('on the disk, %s len-%s' % (s, h), '%d bytes, %s' % (len(b), 'ok' if b == data(3, 100000) + bytes(69144) else 'WRONG')); os.remove(p + '.x')
+        os.remove(p); rec('read again ' + s, do('read0', l + ':\\len-write', 169144))
     for u in range(3):
         for s, l in (('TSA4', 'P'), ('TSA3', 'Q'), ('NTFSA', 'N')): once(s, l, u)
     for s, m in (('TUS4', 'E4'), ('TUS3', 'E3'), ('NTFSU', 'NT')): disk(s, m, 700 + ord(s[-1])); k = plug(s, 'V'); once(s, 'V', 0); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
@@ -357,6 +363,7 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
+    if NAME == 'swaps': scenario('swaps', swap, 'qdqdqd'); raise SystemExit('end of the short run')
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
     if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); [scenario('cut ' + s, keycut, s, l) for (s, _), l in zip(keys, 'KL')]; raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 

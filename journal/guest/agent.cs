@@ -78,7 +78,8 @@ public static class Agent {
           if (m[k] == null) { s[k] = new FileStream(name(k), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 1); m[k] = new byte[0]; c += "new "; } else if (s[k] == null) { reopen(k); c += "open "; }
           int n = 4096 + r.Next(30000); var b = Data(r.Next(256), n); for (int i = 0; i < n; i++) b[i] |= 1; s[k].Position = 0; s[k].Write(b, 0, n); var w = m[k]; if (w.Length < n) Array.Resize(ref w, n); Buffer.BlockCopy(b, 0, w, 0, n);
           if (r.Next(4) == 0) { s[k].Flush(true); c += "flush "; } if (r.Next(4) == 0) { reopen(k); c += "reopen "; }
-          int cut = 1 + r.Next(w.Length - 1); s[k].SetLength(cut); Array.Resize(ref w, cut); c += "cut " + cut + " ";
+          FileStream o2 = null; Thread t2 = null; if (r.Next(3) == 0) { o2 = new FileStream(name(k), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1); o2.ReadByte(); int late = r.Next(3); t2 = new Thread(() => { Thread.SpinWait(late * 2000); o2.Close(); }); t2.Start(); c += "other closes "; }
+          int cut = 1 + r.Next(w.Length - 1); try { s[k].SetLength(cut); } finally { if (t2 != null) t2.Join(); } Array.Resize(ref w, cut); c += "cut " + cut + " ";
           if (r.Next(4) == 0) { Thread.Sleep(r.Next(20)); c += "wait "; } if (r.Next(6) == 0) { reopen(k); c += "reopen "; }
           int to = cut + 3 + r.Next(r.Next(2) == 0 ? 4096 : 20000); Array.Resize(ref w, to); if (r.Next(3) > 0) { s[k].SetLength(to); c += "length " + to + " "; } else { s[k].Position = to - 3; s[k].Write(b, 0, 3); Buffer.BlockCopy(b, 0, w, to - 3, 3); c += "write until " + to + " "; }
           m[k] = w; byte[] q = null; string phase = "open";
@@ -112,12 +113,14 @@ public static class Agent {
       case "write": return Write(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "close": { FileStream s; lock (open) { s = open[a[1]]; open.Remove(a[1]); } s.Close(); return "ok"; }
       case "read": return Same(File.ReadAllBytes(a[1]), Data(int.Parse(a[2]), int.Parse(a[3]))) ? "same" : "DIFFERENT";
+      case "read0": { var b = File.ReadAllBytes(a[1]); var w = Data(3, 100000); Array.Resize(ref w, int.Parse(a[2])); return b.Length + " " + (Same(b, w) ? "same" : "DIFFERENT"); }
       case "mkdir": Directory.CreateDirectory(a[1]); return "ok";
       case "exists": return Directory.Exists(a[1] + ":\\") ? "yes" : "no";
       case "format": return new DriveInfo(a[1]).DriveFormat;
       case "flush": return Flush(a[1]);
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "tails": return Tails(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
+      case "length": { var w = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); w.Write(Data(3, 100000), 0, 100000); w.Flush(); w.SetLength(long.Parse(a[2])); FileStream x = null; if (a[3] == "read") x = new FileStream(a[1], FileMode.Open, FileAccess.Read, FileShare.ReadWrite); Thread.Sleep(8000); w.Close(); if (x != null) { x.ReadByte(); Thread.Sleep(6000); x.Close(); } return new FileInfo(a[1]).Length.ToString(); } // longer without a write, open during a commit
       case "maps": return Maps(a[1], int.Parse(a[2]));
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
