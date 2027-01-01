@@ -352,6 +352,9 @@ Ext2WriteVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 if (!FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
                     Ext2JournalSync(Vcb, FALSE);
                     Status = Ext2PurgeVolume( Vcb, TRUE);
+                    if (!NT_SUCCESS(Status)) {
+                        __leave;
+                    }
                 }
 
                 SetFlag(Ccb->Flags, CCB_VOLUME_DASD_PURGE);
