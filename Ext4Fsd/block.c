@@ -148,6 +148,33 @@ Ext2IsSameMedia (IN PEXT2_VCB Vcb)
     return TRUE;
 }
 
+/* The same for a write or a flush that will be done again. The disk driver would
+   not refuse it if the media is changed just now and the request had the flag
+   SL_OVERRIDE_VERIFY_VOLUME, and it would go to the new media. So the volume is
+   marked as verified instead: a change that this function doesn't see marks it
+   again, and the request is refused. */
+BOOLEAN
+Ext2VerifySameMedia (IN PEXT2_VCB Vcb)
+{
+    PDEVICE_OBJECT  RealDevice = Vcb->Vpb->RealDevice;
+
+    /* After a failed commit, the volume has to be mounted again. The mark must
+       stay until then. */
+    if (IsFlagOn(Vcb->Flags, VCB_READ_ONLY) || !Ext2IsSameMedia(Vcb)) {
+        return FALSE;
+    }
+
+    ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+
+    /* was it changed before the mark was cleared? */
+    if (!Ext2IsSameMedia(Vcb)) {
+        SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 PMDL
 Ext2CreateMdl (
     IN PVOID Buffer,
@@ -595,13 +622,22 @@ Ext2ReadWriteBlocks(
     /* The irp was not completed if we could wait. As NTFS, don't fail because the
        device was only reset. */
     if (Status == STATUS_VERIFY_REQUIRED && Ext2CanIWait() &&
-        !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ) &&
-        Ext2IsSameMedia(Vcb)) {
+        !IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ)) {
 
-        IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
-        SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
-        Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
-        ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+        if (IrpContext->MajorFunction != IRP_MJ_READ) {
+
+            if (Ext2VerifySameMedia(Vcb)) {
+                IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
+                Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+            }
+
+        } else if (Ext2IsSameMedia(Vcb)) {
+
+            IrpContext->Irp->IoStatus.Status = STATUS_SUCCESS;
+            SetFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+            Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
+            ClearFlag(IrpContext->Flags, IRP_CONTEXT_FLAG_VERIFY_READ);
+        }
     }
 
     return Status;
