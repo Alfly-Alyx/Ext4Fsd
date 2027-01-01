@@ -1732,8 +1732,10 @@ Openit:
                                     }
                                 }
 
-                                /* what is still to be written stays */
-                                if (NT_SUCCESS(FlushIoStatus.Status)) {
+                                /* what is still to be written stays, and so
+                                   does the only copy of a lost page */
+                                if (NT_SUCCESS(FlushIoStatus.Status) &&
+                                    !Ext2IsStale(Fcb, 0, MAXLONGLONG)) {
                                     CcPurgeCacheSection(&Fcb->SectionObject,
                                                         NULL,
                                                         0,

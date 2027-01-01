@@ -394,7 +394,8 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                 /* purge cache if all remaining openings are non-cached, but not
                    what could not be written: it can still be written later */
                 if ((Fcb->NonCachedOpenCount > 0 &&
-                     NT_SUCCESS(FlushIoStatus.Status)) ||
+                     NT_SUCCESS(FlushIoStatus.Status) &&
+                     !Ext2IsStale(Fcb, 0, MAXLONGLONG)) ||
                     IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
                     if (ExAcquireResourceExclusiveLite(&(Fcb->PagingIoResource), TRUE)) {
                         ExReleaseResourceLite(&(Fcb->PagingIoResource));

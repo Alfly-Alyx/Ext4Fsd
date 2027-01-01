@@ -1752,6 +1752,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                     Irp->IoStatus.Status = Ext2CheckRefused(Vcb, Fcb,
                                                ByteOffset.QuadPart, Length,
                                                Irp->IoStatus.Status);
+
+                    /* the cache can have the only copy of them */
+                    if (NT_SUCCESS(Irp->IoStatus.Status) &&
+                        Ext2IsStale(Fcb, ByteOffset.QuadPart, Length)) {
+                        Irp->IoStatus.Status = Fcb->Refused.Status;
+                    }
                 }
 
                 if (!NT_SUCCESS(Irp->IoStatus.Status)) {
@@ -2041,7 +2047,21 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                             Status = Irp->IoStatus.Status;
                             __leave;
                         }
-                        CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);
+                        if (Ext2IsStale(Fcb, 0, MAXLONGLONG)) {
+                            LARGE_INTEGER   Zero;
+
+                            /* the cache can have the only copy of a lost page:
+                               drop only what follows the valid data */
+                            Zero.QuadPart = Fcb->Header.ValidDataLength.QuadPart &
+                                            ~((LONGLONG)PAGE_SIZE - 1);
+                            if (Ext2IsStale(Fcb, Zero.QuadPart, MAXLONGLONG - Zero.QuadPart)) {
+                                Status = Fcb->Refused.Status;
+                                __leave;
+                            }
+                            CcPurgeCacheSection(&Fcb->SectionObject, &Zero, 0, FALSE);
+                        } else {
+                            CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, FALSE);
+                        }
                     }
 
                     /* before the resource, since this can read from a file */
@@ -2262,6 +2282,8 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
     PIO_STACK_LOCATION IrpSp;
     PEXT2_FCBVCB    FcbOrVcb;
     PEXT2_CCB       Ccb;
+    PMDL            Mdl;
+    LONGLONG        Length = 0;
 
     __try {
 
@@ -2273,6 +2295,10 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
 
         Irp = IrpContext->Irp;
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
+
+        for (Mdl = Irp->MdlAddress; Mdl != NULL; Mdl = Mdl->Next) {
+            Length += MmGetMdlByteCount(Mdl);
+        }
 
         CcMdlWriteComplete(FileObject, &(IrpSp->Parameters.Write.ByteOffset), Irp->MdlAddress);
         Irp->MdlAddress = NULL;
@@ -2294,7 +2320,7 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
             IsFlagOn(FileObject->Flags, FO_WRITE_THROUGH) &&
             Ext2IsStale((PEXT2_FCB)FcbOrVcb,
                           IrpSp->Parameters.Write.ByteOffset.QuadPart,
-                          IrpSp->Parameters.Write.Length)) {
+                          Length)) {
             Irp->IoStatus.Information = 0;
             Status = FcbOrVcb->Refused.Status;
             __leave;
