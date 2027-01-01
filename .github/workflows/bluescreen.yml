@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: relold, ref: 9675bae94b29075133baf60de78c52a8945375c1 }, { n: relnew, ref: next/114-blue-screens } ] } }
+    strategy: { matrix: { include: [ { n: relold, ref: 9675bae94b29075133baf60de78c52a8945375c1 }, { n: relnew, ref: a022968aea0c038790ad5697a4cc84adfb91320a } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }

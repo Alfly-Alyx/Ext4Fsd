@@ -222,14 +222,16 @@ if ($r -le 3) { "round $r, ms: $(($l | select -First 12) -join ' ')" } }
 "rounds $r, flushes $n, errors $bad $last" """, 800)
     rec('flushes while files are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
 def t_release():
-    # Ext2ReleaseFcb of a folder, when a file in it was opened, while the thread of the driver frees the unused Fcbs. The
-    # driver of this test waits 50 ms before it takes FcbLock there
+    # Ext2ReleaseFcb of a folder, when a missing file in it was opened, while the thread of the driver frees the unused
+    # Fcbs. The driver of this test waits 50 ms before it takes FcbLock there. Its thread comes once a second and frees
+    # the Fcbs not used for 2 seconds, so each folder must be used again 2 to 3 seconds later: 34 to 48 folders in turn
     attach('EXT4', 'Q')
-    r = ps("""1..200 | % { [IO.Directory]::CreateDirectory("Q:\\d\\$_") | Out-Null; [IO.File]::WriteAllText("Q:\\d\\$_\\a.txt", "$_") }
-$n = 0; $bad = 0; $w = [Diagnostics.Stopwatch]::StartNew()
-while ($w.Elapsed.TotalSeconds -lt 600) { foreach ($i in 1..200) { $n++; try { if ([IO.File]::ReadAllText("Q:\\d\\$i\\a.txt") -ne "$i") { $bad++ } } catch { $bad++; $last = "$_" } } }
-"files opened $n, errors $bad $last" """, 1000)
-    rec('files opened while folders are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
+    r = ps("""1..48 | % { [IO.Directory]::CreateDirectory("Q:\\d\\$_") | Out-Null }
+$n = 0; $bad = 0; $ms = @(); foreach ($c in 34, 38, 42, 46, 36, 40, 44, 48) { $w = [Diagnostics.Stopwatch]::StartNew(); $k = 0
+while ($w.Elapsed.TotalSeconds -lt 60) { $k++; foreach ($i in 1..$c) { $n++; try { [IO.File]::Open("Q:\\d\\$i\\none", 'Open').Close(); $bad++ } catch { if ("$_" -notmatch 'find file') { $bad++; $last = "$_" } } } }
+$ms += "$c=$([int]($w.ElapsedMilliseconds / $k))" }
+"missing files opened $n, other answers $bad $last, ms for each turn of the folders: $($ms -join ' ')" """, 800)
+    rec('missing files opened while folders are freed', r); rec('read', do('read', 'Q:\\big3.264', 3, 1 << 20))
 def t_slow():
     attach('EXT4L', 'R'); attach('EXT3', 'P'); do('list', 'R:\\'); do('list', 'P:\\')
     for i, (d, l) in enumerate((('s2', 'R'), ('s0', 'P'))):
