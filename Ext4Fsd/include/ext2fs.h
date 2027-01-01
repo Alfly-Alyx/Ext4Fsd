@@ -610,6 +610,15 @@ extern PEXT2_GLOBAL Ext2Global;
 #define  FSRTL_ADVANCED_FCB_HEADER FSRTL_COMMON_FCB_HEADER
 #endif
 
+/* Data that will never be written. Each program that flushes is told once: Count
+   is compared with what its handle has seen, as Linux does. Told is the last one
+   that a program knows, a handle opened later is not told again. */
+typedef struct _EXT2_LOSSES {
+    LONG                        Count;
+    LONG                        Told;
+    NTSTATUS                    Status;         /* of the last one */
+} EXT2_LOSSES, *PEXT2_LOSSES;
+
 /* Parts of a file or of the volume that the disk refused to write, and that were
    not written since. Lock can be acquired by a completion routine. */
 #define EXT2_REFUSED_MAX        16
@@ -620,6 +629,8 @@ typedef struct _EXT2_REFUSED {
     ULONG                       Count;
     NTSTATUS                    Status;         /* of the last one */
     ULONGLONG                   Time;           /* of the last one */
+    BOOLEAN                     Forgotten;      /* nobody will write them */
+    EXT2_LOSSES                 Losses;
     struct {
         LONGLONG                Start;
         LONGLONG                End;
@@ -912,6 +923,9 @@ typedef struct _EXT2_VCB {
 
     // Flags for the volume
     ULONG                       Flags;
+
+    // Lost data of all files and of the volume, for the handles of the volume
+    EXT2_LOSSES                 Losses;
 
     // Metadata was modified since the last Ext2FlushVcb
     LONG                        MetadataDirty;
@@ -1283,6 +1297,10 @@ typedef struct _EXT2_CCB {
 
 	/* The EA index we are on */
 	ULONG           EaIndex;
+
+    /* Lost data that this handle was told about, see Ext2TellLoss */
+    LONG                LossSeen;
+    LONG                VolumeLossSeen;
 
 } EXT2_CCB, *PEXT2_CCB;
 
@@ -2725,6 +2743,25 @@ Ext2CheckRefused (
     IN PEXT2_FCB            Fcb,
     IN LONGLONG             Offset,
     IN LONGLONG             Length,
+    IN NTSTATUS             Status
+);
+
+VOID
+Ext2TrimRefused (
+    IN PEXT2_FCB            Fcb
+);
+
+BOOLEAN
+Ext2IsStale (
+    IN PEXT2_FCB            Fcb,
+    IN LONGLONG             Offset,
+    IN LONGLONG             Length
+);
+
+NTSTATUS
+Ext2TellLoss (
+    IN PEXT2_VCB            Vcb,
+    IN PFILE_OBJECT         FileObject,
     IN NTSTATUS             Status
 );
 

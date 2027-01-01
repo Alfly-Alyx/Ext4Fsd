@@ -224,17 +224,38 @@ Ext2NoteWrite (
                       Start + IrpSp->Parameters.Write.Length,
                       NT_SUCCESS(Status));
     if (!NT_SUCCESS(Status)) {
+        Xcb->Refused.Forgotten = FALSE;
         Xcb->Refused.Status = Status;
         Xcb->Refused.Time = KeQueryInterruptTime();
     }
     KeReleaseSpinLock(&Xcb->Refused.Lock, Irql);
 }
 
+/* the file was truncated: what was after its end is not missing any more */
+VOID
+Ext2TrimRefused (
+    IN PEXT2_FCB            Fcb
+)
+{
+    KIRQL                   Irql;
+
+    if (Fcb->Refused.Count == 0) {
+        return;
+    }
+
+    KeAcquireSpinLock(&Fcb->Refused.Lock, &Irql);
+    Ext2RefusedUpdate(&Fcb->Refused, CEILING_ALIGNED(LONGLONG,
+                          Fcb->Header.FileSize.QuadPart, (LONGLONG)PAGE_SIZE),
+                      MAXLONGLONG, TRUE);
+    KeReleaseSpinLock(&Fcb->Refused.Lock, Irql);
+}
+
 /*
  * The cache of Fcb, or of the volume without Fcb, was flushed with Status. Returns
  * an error if something in this range was refused and not written since. If nobody
  * has tried again for some time, it was forgotten: the data is lost. This is
- * reported, and it's not an obstacle any more for the next flush.
+ * reported, and it's not an obstacle any more for the next lock or dismount. The
+ * caller isn't always a program that wants to know: see Ext2TellLoss.
  */
 NTSTATUS
 Ext2CheckRefused (
@@ -250,19 +271,15 @@ Ext2CheckRefused (
     KIRQL                   Irql;
     ULONG                   i;
 
-    if (!NT_SUCCESS(Status) || Refused->Count == 0) {
+    if (!NT_SUCCESS(Status) || Refused->Count == 0 || Refused->Forgotten) {
         return Status;
     }
 
-    KeAcquireSpinLock(&Refused->Lock, &Irql);
-
-    /* the file was truncated */
     if (Fcb) {
-        Ext2RefusedUpdate(Refused, CEILING_ALIGNED(LONGLONG,
-                              Fcb->Header.FileSize.QuadPart, (LONGLONG)PAGE_SIZE),
-                          MAXLONGLONG, TRUE);
+        Ext2TrimRefused(Fcb);
     }
 
+    KeAcquireSpinLock(&Refused->Lock, &Irql);
     for (i = 0; i < Refused->Count; i++) {
         if (Offset < Refused->Range[i].End &&
             Refused->Range[i].Start < Offset + Length) {
@@ -274,7 +291,10 @@ Ext2CheckRefused (
     if (!NT_SUCCESS(Status) &&
         ((Fcb && Fcb->SectionObject.DataSectionObject == NULL) ||
          KeQueryInterruptTime() - Refused->Time > EXT2_REFUSED_TIME)) {
-        Refused->Count = 0;
+        Refused->Forgotten = TRUE;
+        Refused->Losses.Status = Vcb->Losses.Status = Status;
+        InterlockedIncrement(&Refused->Losses.Count);
+        InterlockedIncrement(&Vcb->Losses.Count);
         Lost = TRUE;
     }
 
@@ -285,6 +305,81 @@ Ext2CheckRefused (
     }
 
     return Status;
+}
+
+/* Is the content of the disk older than what was written to this range? */
+BOOLEAN
+Ext2IsStale (
+    IN PEXT2_FCB            Fcb,
+    IN LONGLONG             Offset,
+    IN LONGLONG             Length
+)
+{
+    PEXT2_REFUSED           Refused = &Fcb->Refused;
+    BOOLEAN                 Found = FALSE;
+    KIRQL                   Irql;
+    ULONG                   i;
+
+    if (Refused->Count == 0) {
+        return FALSE;
+    }
+    Ext2TrimRefused(Fcb);
+
+    KeAcquireSpinLock(&Refused->Lock, &Irql);
+    for (i = 0; i < Refused->Count; i++) {
+        if (Offset < Refused->Range[i].End &&
+            Refused->Range[i].Start < Offset + Length) {
+            Found = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&Refused->Lock, Irql);
+
+    return Found;
+}
+
+static NTSTATUS
+Ext2TellLosses (
+    IN PEXT2_LOSSES         Losses,
+    IN OUT PLONG            Seen,
+    IN NTSTATUS             Status
+)
+{
+    LONG                    Count = Losses->Count;
+
+    /* another error doesn't tell that data was lost */
+    if (*Seen == Count || (!NT_SUCCESS(Status) && Status != Losses->Status)) {
+        return Status;
+    }
+
+    *Seen = Losses->Told = Count;
+    return Losses->Status;
+}
+
+/*
+ * A program asks for a flush with FileObject, which ended with Status. If data was
+ * lost since this handle was opened, or before without any program being told, the
+ * flush fails once, even if the lazy writer or somebody else has found it first.
+ */
+NTSTATUS
+Ext2TellLoss (
+    IN PEXT2_VCB            Vcb,
+    IN PFILE_OBJECT         FileObject,
+    IN NTSTATUS             Status
+)
+{
+    PEXT2_FCBVCB            Xcb = (PEXT2_FCBVCB) FileObject->FsContext;
+    PEXT2_CCB               Ccb = (PEXT2_CCB) FileObject->FsContext2;
+
+    if (Xcb == NULL || Ccb == NULL) {
+        return Status;
+    }
+
+    if (Xcb->Identifier.Type == EXT2VCB) {
+        return Ext2TellLosses(&Vcb->Losses, &Ccb->VolumeLossSeen, Status);
+    }
+
+    Status = Ext2TellLosses(&Xcb->Refused.Losses, &Ccb->LossSeen, Status);
+    return Ext2TellLosses(&Vcb->Refused.Losses, &Ccb->VolumeLossSeen, Status);
 }
 
 /* CcFlushCache, but it does not succeed if the disk has refused something */
@@ -554,6 +649,7 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
         ASSERT(IsMounted(Vcb));
         FileObject = IrpContext->FileObject;
         if (IsVcbReadOnly(Vcb)) {
+            Status = Ext2TellLoss(Vcb, FileObject, STATUS_SUCCESS);
             /* what was modified before a failed commit is not on the disk. The
                owner of the volume lock writes to the disk itself. */
             if (Vcb->Journal.State == EXT2_JOURNAL_ABORTED &&
@@ -660,6 +756,8 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
                 Status = STATUS_VOLUME_DISMOUNTED;
             }
         }
+
+        Status = Ext2TellLoss(Vcb, FileObject, Status);
 
         DEBUG(DL_INF, ("Ext2Flush-post: total mcb records=%u\n",
                        FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));

@@ -1804,6 +1804,8 @@ Openit:
                 DbgBreak();
                 __leave;
             }
+            Ccb->LossSeen = Fcb->Refused.Losses.Told;
+            Ccb->VolumeLossSeen = Vcb->Refused.Losses.Told;
 
             if (DeleteOnClose)
                 SetLongFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
@@ -2088,6 +2090,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto errorout;
     }
+    Ccb->VolumeLossSeen = Vcb->Losses.Told;
 
     Status = STATUS_SUCCESS;
 
@@ -2445,6 +2448,7 @@ Ext2SupersedeOrOverWriteFile(
     Fcb->Header.AllocationSize.QuadPart =
         Fcb->Header.FileSize.QuadPart =
             Fcb->Header.ValidDataLength.QuadPart = 0;
+    Ext2TrimRefused(Fcb);
     CcSetFileSizes(FileObject,
                    (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
 

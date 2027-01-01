@@ -1071,6 +1071,7 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 BOOLEAN     bShorter = EndOfFile.QuadPart < Fcb->Header.FileSize.QuadPart;
 
                 Fcb->Header.FileSize.QuadPart = Mcb->Inode.i_size = EndOfFile.QuadPart;
+                Ext2TrimRefused(Fcb);
 
                 /* if the file grows again and the power is cut before the new
                    data is written, the old data would be back */

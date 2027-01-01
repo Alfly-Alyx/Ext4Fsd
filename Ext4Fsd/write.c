@@ -1397,7 +1397,8 @@ Ext2WriteThrough (
         Status = Ext2FlushDisk(Vcb);
     }
 
-    return Status;
+    /* what the lazy writer has lost */
+    return Ext2TellLoss(Vcb, IrpContext->FileObject, Status);
 }
 
 NTSTATUS
@@ -2223,7 +2224,12 @@ Ext2WriteFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         SetLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                         ClearLongFlag(Fcb->Flags, FCB_LOST_WRITE);
 
-                        if (Ccb != NULL && IrpContext->IsTopLevel &&
+                        /* written through, but the disk has refused it */
+                        if (!Nocache &&
+                            IsFlagOn(FileObject->Flags, FO_WRITE_THROUGH) &&
+                            Ext2IsStale(Fcb, ByteOffset.QuadPart, Length)) {
+                            Status = Fcb->Refused.Status;
+                        } else if (Ccb != NULL && IrpContext->IsTopLevel &&
                             IsFlagOn(Ccb->Flags, CCB_WRITE_THROUGH) &&
                             !IsFlagOn(IrpContext->MinorFunction, IRP_MN_MDL)) {
                             Status = Ext2WriteThrough(IrpContext, Vcb);
@@ -2280,6 +2286,17 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
                    VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
             Irp->IoStatus.Information = 0;
             Status = STATUS_TOO_LATE;
+            __leave;
+        }
+
+        /* written through, but the disk has refused it */
+        if (FcbOrVcb->Identifier.Type == EXT2FCB &&
+            IsFlagOn(FileObject->Flags, FO_WRITE_THROUGH) &&
+            Ext2IsStale((PEXT2_FCB)FcbOrVcb,
+                          IrpSp->Parameters.Write.ByteOffset.QuadPart,
+                          IrpSp->Parameters.Write.Length)) {
+            Irp->IoStatus.Information = 0;
+            Status = FcbOrVcb->Refused.Status;
             __leave;
         }
 
