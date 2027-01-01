@@ -107,6 +107,15 @@ public static class Agent {
           using (var h = System.Security.Cryptography.SHA256.Create()) man.Add(k + "_" + i + " " + BitConverter.ToString(h.ComputeHash(w)).Replace("-", "").ToLower());
         } catch (Exception e) { errors++; first += " " + what + ": " + e.Message; } }
     File.WriteAllLines(dir + "\\manifest", man.ToArray()); return "files=" + done + " wrong=" + bad + " errors=" + errors + (first.Length > 600 ? first.Substring(0, 600) : first); }
+  // files made longer by CreateFileMapping while other threads close, rename and write the same files
+  static string MapClose(string dir, int sec) { Directory.CreateDirectory(dir); const int F = 4; long maps = 0, closes = 0, moves = 0, other = 0; string first = ""; var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>(); var at = new string[10]; for (int i = 0; i < F; i++) File.WriteAllBytes(dir + "\\f" + i, Data(i, 5000));
+    for (int t = 0; t < 10; t++) { int id = t; var th = new Thread(() => { var r = new Random(id); while (DateTime.Now < end) { string f = dir + "\\f" + r.Next(F); try {
+          if (id < 4) { at[id] = "map"; using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1)) { long n = s.Length + 1 + r.Next(r.Next(2) == 0 ? 3000 : 60000); if (n > 1500000) { at[id] = "shorter"; s.SetLength(5000); continue; } using (var m = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(s, null, n, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.ReadWrite, null, HandleInheritability.None, true)) using (var v = m.CreateViewAccessor(0, n)) v.Write(n - 1, (byte)id); } Interlocked.Increment(ref maps); }
+          else if (id < 8) { at[id] = "open"; using (var s = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1)) { at[id] = "write"; s.Write(new byte[] { 1, 2, 3 }, 0, 3); if (r.Next(8) == 0) { at[id] = "flush"; s.Flush(true); } at[id] = "close"; } Interlocked.Increment(ref closes); }
+          else if (id == 8) { at[id] = "rename"; File.Move(f, f + "r"); File.Move(f + "r", f); Interlocked.Increment(ref moves); }
+          else { at[id] = "new"; File.WriteAllBytes(dir + "\\n" + r.Next(20), Data(1, 3000)); at[id] = "delete"; File.Delete(dir + "\\n" + r.Next(20)); }
+        } catch (Exception e) { lock (ts) if (other++ == 0) first = at[id] + ": " + e.Message; } at[id] = ""; } }); th.IsBackground = true; th.Start(); lock (ts) ts.Add(th); }
+    string stuck = ""; for (int i = 0; i < 10; i++) if (!ts[i].Join(Math.Max(1, (int)(end.AddSeconds(60) - DateTime.Now).TotalMilliseconds))) stuck += " " + i + ":" + at[i]; return "mappings=" + maps + " closes=" + closes + " renames=" + moves + " refused=" + other + " stuck threads:" + (stuck == "" ? " none" : stuck) + " first refused: " + first; }
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
@@ -120,6 +129,7 @@ public static class Agent {
       case "flush": return Flush(a[1]);
       case "dismount": using (var h = Vol(a[1])) { string o = Io(h, "lock", 0x90018); return o + ", " + Io(h, "dismount", 0x90020); }
       case "tails": return Tails(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]));
+      case "mapclose": return MapClose(a[1], int.Parse(a[2]));
       case "length": { var w = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); w.Write(Data(3, 100000), 0, 100000); w.Flush(); w.SetLength(long.Parse(a[2])); FileStream x = null; if (a[3] == "read") x = new FileStream(a[1], FileMode.Open, FileAccess.Read, FileShare.ReadWrite); Thread.Sleep(8000); w.Close(); if (x != null) { x.ReadByte(); Thread.Sleep(6000); x.Close(); } return new FileInfo(a[1]).Length.ToString(); } // longer without a write, open during a commit
       case "maps": return Maps(a[1], int.Parse(a[2]));
       case "load": return Load(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "1");

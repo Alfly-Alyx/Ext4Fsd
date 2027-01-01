@@ -308,6 +308,14 @@ def keycut(serial, l):
     n = start('load', l + ':', 10, 4, 1); files(84, 90); rec('load ' + serial, wait(n, 150, 'load')); rec('dismount ' + serial, do('dismount', l, t=120))
     photo(serial, 'dismounted', [(p, s, n) for _, p, s, n in marks.get(serial, [])]); pull(k); wait_gone(l)
     photo('R' + serial, 'before-recovery', old); k = plug('R' + serial, l); rec('write after recovery ' + serial, do('write', l + ':\\after', 9, 5000, 'close')); rec('dismount R' + serial, do('dismount', l, t=90)); photo('R' + serial, 'after-recovery', [('after', 9, 5000)] + old); pull(k); wait_gone(l)
+def mapclose():
+    """A file is locked while Windows makes it longer for a mapping. Other threads close, rename and write the same files."""
+    def once(s, l, n):
+        r = do('mapclose', l + ':\\mc', n, t=n + 90); rec('mappings and closes ' + s, r)
+        if 'threads: none' not in r: raise Hang('mappings and closes on ' + s)
+        rec('dismount ' + s, do('dismount', l, t=120)); s.startswith('NTF') or photo(s, 'mappings-and-closes')
+    for s, l in (('NTFSA', 'N'), ('TSA4', 'P'), ('TSA3', 'Q')): attach(s, l); once(s, l, 40)
+    for s, m in (('MCU4', 'E4'), ('MCU3', 'E3')): disk(s, m, 800 + int(s[-1])); k = plug(s, 'V'); once(s, 'V', 60); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
 def race(serial, l):
     attach(serial, l); rec('renames ' + serial, do('race', l + ':\\race', 60, t=120)); rec('dismount ' + serial, do('dismount', l, t=120)); photo(serial, 'after-renames')
 def gaps(t1, t2):
@@ -365,7 +373,7 @@ try:
     time.sleep(10); do('ping')
     if NAME == 'swaps': scenario('swaps', swap, 'qdqdqd'); raise SystemExit('end of the short run')
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
-    if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); [scenario('cut ' + s, keycut, s, l) for (s, _), l in zip(keys, 'KL')]; raise SystemExit('end of the short run')
+    if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); scenario('mappings and closes', mapclose); [scenario('cut ' + s, keycut, s, l) for (s, _), l in zip(keys, 'KL')]; raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
         if NAME == 'before': scenario('swaps', swap, 'iignidgmigndqq'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)
