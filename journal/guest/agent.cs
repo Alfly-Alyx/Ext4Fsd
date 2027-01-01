@@ -84,6 +84,10 @@ public static class Agent {
       case "nocache": return NoCache(a[1], int.Parse(a[2]));
       case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";
       case "setea": return SetEa(a[1], a[2], a[3]);
+      case "late": { var s = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite); lock (open) open[a[1]] = s; s.SetLength(long.Parse(a[3]) * 4096); int n = int.Parse(a[4]) * 4096; s.Write(Data(int.Parse(a[2]), n), 0, n); return "ok"; }
+      case "patch": { var s = new FileStream(a[1], FileMode.Open, FileAccess.ReadWrite); lock (open) open[a[1]] = s; s.Position = long.Parse(a[2]); int n = int.Parse(a[4]); s.Write(Data(int.Parse(a[3]), n), 0, n); return "ok"; }
+      case "sync": { FileStream s; lock (open) { s = open[a[1]]; open.Remove(a[1]); } try { s.Flush(true); if (long.Parse(a[2]) >= 0) s.SetLength(long.Parse(a[2])); return "ok"; } finally { try { s.Close(); } catch (Exception) { } } }
+      case "fill": { var t = DateTime.Now; int files = 0, blocks = 0; string e = ""; foreach (int z in new int[] { 64, 8, 1 }) while (true) { try { using (var s = new FileStream(a[1] + files, FileMode.Create)) s.Write(Data(files, z * 4096), 0, z * 4096); files++; blocks += z; } catch (Exception x) { e = x.Message; try { File.Delete(a[1] + files); } catch (Exception) { } break; } } return files + " files, " + blocks + " blocks in " + (int)(DateTime.Now - t).TotalMilliseconds + " ms, then " + e; }
       case "isdir": return Directory.Exists(a[1]) ? "yes" : "no";
       case "reserve": using (var s = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite)) { long z = long.Parse(a[2]); int n = int.Parse(a[4]); bool ok = SetFileInformationByHandle(s.SafeFileHandle, 5, ref z, 8); int e = Marshal.GetLastWin32Error(); s.Write(Data(int.Parse(a[3]), n), 0, n); return ok ? "ok" : "error " + e; }
       case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]));

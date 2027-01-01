@@ -11,6 +11,7 @@ try:
     for i in range(1, 9):
         open('%s/x/s%d' % (m, i), 'wb').write(data(i, 500)); os.setxattr('%s/x/s%d' % (m, i), 'user.big', big) # the same: one shared block
         open('%s/x/u%d' % (m, i), 'wb').write(data(20 + i, 500)); os.setxattr('%s/x/u%d' % (m, i), 'user.big', big[:-4] + b'%04d' % i)
+    with open(m + '/x/hole', 'wb') as f: f.write(b'start'); f.truncate(1000 * 4096)
     os.mkdir(m + '/p'); os.mkdir(m + '/g'); os.sync(); n = 0
     try:
         while True:
@@ -19,8 +20,8 @@ try:
             if n % 500 == 0: os.sync()
     except OSError as e: print('small files', n, e)
     os.sync()
-    for i in range(0, n + 1, 2):
-        if os.path.exists('%s/p/%d' % (m, i)): os.remove('%s/p/%d' % (m, i))
+    for i in range(n + 1):
+        if i // int(os.environ.get('PIECE', 1)) % 2 == 0 and os.path.exists('%s/p/%d' % (m, i)): os.remove('%s/p/%d' % (m, i))
     os.sync()
     for i in range(1, 10):
         with open('%s/g/g%d' % (m, i), 'wb') as f: f.write(data(100 + i, 4096 * (1500 if i == 9 else 400))); f.flush(); os.fsync(f.fileno())
