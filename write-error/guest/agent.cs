@@ -57,6 +57,11 @@ public static class Agent {
   static string Append(string f, int seed, int parts, int part, uint fl) { kept = CreateRaw(f, 0xC0000000, 3, IntPtr.Zero, 2, 0x80000000 | fl, IntPtr.Zero); if (kept == new IntPtr(-1)) return "create ERROR " + Marshal.GetLastWin32Error();
     IntPtr m = Marshal.AllocHGlobal(part + 4096), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); var d = Data(seed, parts * part); string o = "";
     for (int i = 0; i < parts; i++) { int w; Marshal.Copy(d, i * part, b, part); if (!WriteRaw(kept, b, part, out w, IntPtr.Zero)) o += " ERROR " + Marshal.GetLastWin32Error(); } return "written" + o; }
+  // many small writes through the handle that was kept: in place (same bytes) or at the end of the file
+  static string Small2(int count, int part, bool end) { int bad = 0, w; long p; IntPtr m = Marshal.AllocHGlobal(part + 4096), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); Marshal.Copy(Data(5, part), 0, b, part);
+    var t = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < count; i++) { if (!SetFilePointerEx(kept, 0, out p, end ? 2 : 0) || !WriteRaw(kept, b, part, out w, IntPtr.Zero)) bad++; }
+    return count + " writes in " + t.ElapsedMilliseconds + " ms, failed=" + bad; }
+  [DllImport("kernel32", SetLastError = true)] static extern bool SetFilePointerEx(IntPtr h, long d, out long p, int how);
   static string Old(int n) { int w; string o = "old handle: write " + E(WriteRaw(kept, Buf(62, n), n, out w, IntPtr.Zero)); return o + ", flush " + E(FlushRaw(kept)); }
   static string Load(string d, int sec, int nt, bool flushVol) {
     long ops = 0, bad = 0; double worst = 0; var err = new List<string>(); var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>();
@@ -96,6 +101,7 @@ public static class Agent {
       case "hot": return Hot(a[1], int.Parse(a[2]));
       case "hotstop": return HotStop();
       case "old": return Old(int.Parse(a[1]));
+      case "small2": return Small2(int.Parse(a[1]), int.Parse(a[2]), a[3] == "end");
       case "oldclose": return "0x" + NtClose(kept).ToString("x");
       case "volflush": return Flush(a[1]);
       case "ps": return Ps(a[1]);

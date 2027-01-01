@@ -195,6 +195,18 @@ def through(serial, l, kind):
         got = open(x, 'rb').read(); good = got == data(90 + i, 3 * part); tot.setdefault(mode, []).append(good); rec('round %d %s %s' % (i, mode, serial), '%s, photo %d ms later: %s, e2fsck=%d, replayed=%s' % (w, t * 1000, 'intact' if good else '%d of %d bytes%s' % (len(got), 3 * part, '' if len(got) != 3 * part else ', WRONG DATA'), sh('e2fsck', '-fn', p).returncode, rep))
         do('oldclose'); fs.append((f, 90 + i, 3 * part))
     rec('on the disk when the write has returned ' + serial, ', '.join('%s %d of %d' % (m, sum(v), len(v)) for m, v in tot.items())); end(serial, l, kind, fs)
+def flushes(serial):
+    """Number of times Windows asked this disk to empty its own cache."""
+    i = [x[0] for x in LIST].index(serial); return int(re.search(r'(?m)^s%d\b.*?flush_operations=(\d+)' % i, mon('info blockstats').replace('\r', ''))[1])
+def inplace(serial, l, kind):
+    """Small writes to a file opened for write-through: is the cache of the disk emptied before the answer, also when only data changes, and how long does it take?"""
+    attach(serial, l); fs = []
+    for i, (mode, part) in enumerate((('cached', 4096), ('nobuf', 4096))):
+        f = 'w%d' % i; do('append', l + ':\\' + f, 5, 1, part, mode); time.sleep(12)
+        for how in ('place', 'end', 'place'):
+            a = flushes(serial); w = do('small2', 200, part, how, t=600); b = flushes(serial); rec('small writes %s %s %s' % (how, mode, serial), '%s, disk cache emptied %d times' % (w, b - a)); time.sleep(7)
+        do('oldclose')
+    end(serial, l, kind, fs)
 def hot(serial, l, kind):
     """Forced dismounts while three files are written: nothing may reach the disk afterwards, and the blocks that are written exist already."""
     n = 16 * MB; attach(serial, l); moved = 0
@@ -221,10 +233,10 @@ if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m i
 if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N'), ('EHOT', 'ext4', [], hot, 'U'), ('THOT', 'ext3', [], hot, 'V'), ('JHOT', 'ext4-nojournal', [], hot, 'W'), ('NHOT', 'ntfs', [], hot, 'X')]
 if NAME in ('share', 'shareold'): LIST = [('ESHA', 'ext4', [], share, 'R'), ('TSHA', 'ext3', [], share, 'S'), ('NSHA', 'ntfs', [], share, 'N')]
 if NAME in ('thru', 'thruold'): LIST = [('ETHR', 'ext4', [], through, 'R'), ('JTHR', 'ext4-nojournal', [], through, 'S'), ('TTHR', 'ext3', [], through, 'T')]
-if NAME == 'thru': LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V')]
+if NAME in ('thru', 'thruold'): LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V'), ('NSHA', 'ntfs', [], share, 'W'), ('EINP', 'ext4', [], inplace, 'H'), ('JINP', 'ext4-nojournal', [], inplace, 'I'), ('TINP', 'ext3', [], inplace, 'J'), ('NINP', 'ntfs', [], inplace, 'K')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
-     '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
+     '-nic', 'user,model=e1000e,restrict=on' if NAME.startswith(('thru', 'share')) else 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
 if os.path.exists(W + '/v.fd'): c += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd', '-drive', 'if=pflash,format=raw,file=%s/v.fd' % W]
 def back(x): return '/dev/mapper/' + x if VAR == 'dm' else '%s/%s.raw' % (W, x) if VAR == 'plain' else 'blkdebug:%s/%s.conf:%s/%s.raw' % (W, x, W, x)
 for i, x in enumerate(LIST): c += ['-drive', 'if=none,id=s%d,format=raw,file=%s,cache=%s,werror=report,rerror=report' % (i, back(x[0]), 'none' if VAR == 'dm' else 'writeback'), '-device', 'ide-hd,bus=ahci%d.%d,drive=s%d,serial=%s' % (i // 6, i % 6, i, x[0])]
