@@ -1601,7 +1601,7 @@ Openit:
 
                 } else {
 
-                    if ((LONGLONG)ext3_free_blocks_count(SUPER_BLOCK) <
+                    if ((LONGLONG)Ext2AvailableBlocks(Vcb) <
                             Ext2TotalBlocks(Vcb, &Irp->Overlay.AllocationSize, NULL)) {
                         Status = STATUS_DISK_FULL;
                         Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb);

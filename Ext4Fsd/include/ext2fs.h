@@ -1899,6 +1899,15 @@ Ext2MapExtent(
     );
 
 NTSTATUS
+Ext2FillExtentHoles(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Start,
+    IN ULONG                End
+);
+
+NTSTATUS
 Ext2ExpandExtent(
     PEXT2_IRP_CONTEXT IrpContext,
     PEXT2_VCB         Vcb,
@@ -2194,6 +2203,9 @@ Ext2UpdateVcbStat(
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb
 );
+
+ULONGLONG
+Ext2AvailableBlocks(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2NewBlock(
@@ -3718,6 +3730,14 @@ Ext2ZeroCache (
     IN PLARGE_INTEGER End,
     IN BOOLEAN Wait,
     OUT PBOOLEAN Done );
+
+BOOLEAN
+Ext2IsRangeMapped (
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_MCB        Mcb,
+    IN LONGLONG         Offset,
+    IN ULONG            Length
+    );
 
 VOID
 Ext2FlushMappedData (
