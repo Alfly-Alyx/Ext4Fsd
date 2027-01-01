@@ -721,6 +721,9 @@ typedef struct _EXT2_VCB {
     // Last request of Disk Management, see resize.c
     LARGE_INTEGER               ToolTime;
 
+    // Size that Disk Management wants to shrink it to, 0: none
+    LONGLONG                    ShrinkSize;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
