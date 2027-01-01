@@ -48,7 +48,8 @@ typedef struct _FVE_AREA {
 /* FUNCTIONS ***************************************************************/
 
 /* read a part of the volume from the disk, below BitLocker. The device is only
-   opened for its attributes, so no file system is mounted on it */
+   opened for its attributes, so no file system is mounted on it. STATUS_NOT_SUPPORTED if
+   the volume isn't a part of one disk, which can't have BitLocker */
 static NTSTATUS
 Ext2ReadBelowVolume(PEXT2_VCB Vcb, ULONGLONG Offset, PVOID Buffer)
 {
@@ -67,8 +68,10 @@ Ext2ReadBelowVolume(PEXT2_VCB Vcb, ULONGLONG Offset, PVOID Buffer)
     Status = Ext2DiskIoControl(Vcb->TargetDeviceObject,
                                IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
                                NULL, 0, &Extents, &Size);
-    if (!NT_SUCCESS(Status))
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_IO_TIMEOUT)
         return Status;
+    if (!NT_SUCCESS(Status))
+        return STATUS_NOT_SUPPORTED;
     if (Extents.NumberOfDiskExtents != 1)
         return STATUS_NOT_SUPPORTED;
 
@@ -78,6 +81,8 @@ Ext2ReadBelowVolume(PEXT2_VCB Vcb, ULONGLONG Offset, PVOID Buffer)
         return Status;
     RtlInitUnicodeString(&Path, Name);
     Status = IoGetDeviceObjectPointer(&Path, FILE_READ_ATTRIBUTES, &FileObject, &Disk);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return STATUS_NOT_SUPPORTED;
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -95,6 +100,8 @@ Ext2ReadBelowVolume(PEXT2_VCB Vcb, ULONGLONG Offset, PVOID Buffer)
         }
         if (NT_SUCCESS(Status) && IoStatus.Information != FVE_HEADER_SIZE)
             Status = STATUS_END_OF_FILE;
+        else if (Status == STATUS_NOT_SUPPORTED)
+            Status = STATUS_UNSUCCESSFUL;       /* of the disk, it says nothing */
     } else {
         Status = STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -321,7 +328,7 @@ Ext2IsBitLockerFile(PEXT2_MCB Mcb, BOOLEAN Folder)
 }
 
 /* TRUE if the volume is encrypted by BitLocker, and if the file system could use the
-   places that BitLocker keeps for itself. They have to be in the list of bad blocks
+   places that BitLocker keeps for itself. Also if that can't be found out. They have to be in the list of bad blocks
    (inode 1), as "format" does it, or in the files where BitLocker keeps them after it
    has moved them. They are read again at every mount, because BitLocker can move them.
    Must be called before the journal is recovered */
@@ -333,27 +340,31 @@ Ext2IsBitLockerUnsafe(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
     struct inode    Inode = { 0 };
     ULONGLONG       Copies[FVE_COPIES], Start;
     ULONG           Table, Sectors, Folder, Budget = 4096, i;
-    BOOLEAN         Unsafe = FALSE;
+    BOOLEAN         Unsafe = TRUE;
+    NTSTATUS        Status;
 
     PAGED_CODE();
 
     Header = Ext2AllocatePool(NonPagedPool, FVE_HEADER_SIZE, 'BLVE');
     if (!Header)
-        return FALSE;
+        return TRUE;
 
-    /* not possible for a volume that isn't on a disk, which can't have BitLocker */
-    if (!NT_SUCCESS(Ext2ReadBelowVolume(Vcb, 0, Header)))
+    Status = Ext2ReadBelowVolume(Vcb, 0, Header);
+    if (!NT_SUCCESS(Status)) {
+        Unsafe = Status != STATUS_NOT_SUPPORTED;
         goto out;
+    }
 
     if (RtlEqualMemory(Header + 3, "-FVE-FS-", 8))
         Table = 176;
     else if (RtlEqualMemory(Header + 424, FveToGo, sizeof(FveToGo)) ||
              RtlEqualMemory(Header + 424, FveToGoUsed, sizeof(FveToGoUsed)))
         Table = 440;
-    else
+    else {
+        Unsafe = FALSE;
         goto out;
+    }
 
-    Unsafe = TRUE;
     RtlCopyMemory(Copies, Header + Table, sizeof(Copies));
     for (i = 0; i < FVE_COPIES; i++) {
         if (!Ext2SetFveArea(Vcb, &Areas[i], Copies[i], FVE_COPY_SIZE))

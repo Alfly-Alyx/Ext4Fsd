@@ -2490,7 +2490,8 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext)
 BOOLEAN
 Ext2IsMediaWriteProtected (
     IN PEXT2_IRP_CONTEXT   IrpContext,
-    IN PDEVICE_OBJECT TargetDevice
+    IN PDEVICE_OBJECT TargetDevice,
+    IN BOOLEAN        Unknown   /* the answer if the disk can't be asked now */
 )
 {
     PIRP            Irp;
@@ -2513,7 +2514,7 @@ Ext2IsMediaWriteProtected (
                                          &IoStatus );
 
     if (Irp == NULL) {
-        return FALSE;
+        return Unknown;
     }
 
     SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
@@ -2543,6 +2544,11 @@ Ext2IsMediaWriteProtected (
         return TRUE;
     }
 
+    /* other errors are those of disks that don't know the question */
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_IO_TIMEOUT) {
+        return Unknown;
+    }
+
     /*
      * Windows only write protects a partition with the read-only GPT attribute
      * if its type is "basic data". The attribute has the same value for Linux
@@ -2556,6 +2562,10 @@ Ext2IsMediaWriteProtected (
                                 0,
                                 &Info,
                                 &InfoSize );
+
+    if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_IO_TIMEOUT) {
+        return Unknown;
+    }
 
     return (BOOLEAN)(NT_SUCCESS(Status) &&
                      Info.PartitionStyle == PARTITION_STYLE_GPT &&
@@ -2633,8 +2643,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         /* the decrypted device, if it is a LUKS volume that the user unlocked */
         MountDeviceObject = TargetDeviceObject;
-        Luks = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
-                                 &TargetDeviceObject);
+        Status = Ext2LuksGetDevice(IoStackLocation->Parameters.MountVolume.Vpb->RealDevice,
+                                   &TargetDeviceObject, &Luks);
+        if (!NT_SUCCESS(Status)) {
+            __leave;
+        }
 
         dwBytes = sizeof(DISK_GEOMETRY);
         Status = Ext2DiskIoControl(
@@ -3041,7 +3054,8 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
                 Ext2MarkVerify(Vcb, TRUE);
             }
 
-            if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject)) {
+            if (Ext2IsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject,
+                    BooleanFlagOn(Vcb->Flags, VCB_WRITE_PROTECTED))) {
                 SetLongFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
             } else {
                 ClearLongFlag(Vcb->Flags, VCB_WRITE_PROTECTED);

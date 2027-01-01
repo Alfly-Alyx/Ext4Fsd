@@ -534,20 +534,22 @@ Ext2LuksFind(PDEVICE_OBJECT RealDevice)
     return Luks;
 }
 
-/* is it still the same volume? Another card can be in the reader */
-static BOOLEAN
+/* is it still the same volume? Another card can be in the reader: STATUS_WRONG_VOLUME. With
+   other errors it isn't known */
+static NTSTATUS
 Ext2LuksIsSame(PEXT2_LUKS_DEVICE Luks)
 {
-    BOOLEAN Same = TRUE;
-    PUCHAR  Buffer;
+    NTSTATUS    Status;
+    PUCHAR      Buffer;
 
     Buffer = Ext2AllocatePool(NonPagedPool, PAGE_SIZE, EXT2_LUKS_TAG);
-    if (Buffer) {
-        Same = NT_SUCCESS(Ext2LuksRead(Luks->LowerDevice, 0, Buffer, PAGE_SIZE)) &&
-               RtlEqualMemory(Buffer, Luks->Header, EXT2_LUKS_HEADER);
-        Ext2FreePool(Buffer, EXT2_LUKS_TAG);
-    }
-    return Same;
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = Ext2LuksRead(Luks->LowerDevice, 0, Buffer, PAGE_SIZE);
+    if (NT_SUCCESS(Status) && !RtlEqualMemory(Buffer, Luks->Header, EXT2_LUKS_HEADER))
+        Status = STATUS_WRONG_VOLUME;
+    Ext2FreePool(Buffer, EXT2_LUKS_TAG);
+    return Status;
 }
 
 /* Another file system can be mounted on the volume of the disk since, for the new media: it
@@ -588,32 +590,43 @@ Ext2LuksCheckMedia(PEXT2_LUKS_DEVICE Luks, PIRP Irp)
         return Status;
     if (Changes == Luks->Changes)
         return Luks->Changed ? STATUS_NO_SUCH_DEVICE : STATUS_SUCCESS;
+    Status = Ext2LuksIsSame(Luks);
+    if (!NT_SUCCESS(Status) && Status != STATUS_WRONG_VOLUME)
+        return Status;          /* asked again for the next write */
 
     /* the same one is back: the file system verifies it. Another one: nothing is written on it */
     Verify = !IsListEmpty(&Luks->Volumes) || Ext2LuksSetVerify(Luks);
     if (Verify && Irp->Tail.Overlay.Thread)
         IoSetHardErrorOrVerifyDevice(Irp, Luks->RealDevice);
-    Luks->Changed = !Ext2LuksIsSame(Luks);
+    Luks->Changed = !NT_SUCCESS(Status);
     KeMemoryBarrier();
     Luks->Changes = Changes;
     return Verify ? STATUS_VERIFY_REQUIRED : STATUS_NO_SUCH_DEVICE;
 }
 
-/* for a mount: with a reference, that the volume keeps in Vcb->Luks */
-PEXT2_LUKS_DEVICE
-Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice)
+/* for a mount: with a reference, that the volume keeps in Vcb->Luks. NULL without an error
+   if the volume wasn't unlocked */
+NTSTATUS
+Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice, PEXT2_LUKS_DEVICE *Out)
 {
     PEXT2_LUKS_DEVICE   Luks = Ext2LuksFind(RealDevice);
     ULONG               Changes;
+    NTSTATUS            Status;
+
+    *Out = NULL;
 
     if (Luks && !IsListEmpty(&Luks->Volumes)) {
         Ext2LuksDereference(Luks);      /* its logical volumes are mounted, not itself */
-        return NULL;
+        return STATUS_SUCCESS;
     }
-    if (Luks && !Ext2LuksIsSame(Luks)) {
-        Ext2LuksForget(Luks);
+    Status = Luks ? Ext2LuksIsSame(Luks) : STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status)) {
+        if (Status == STATUS_WRONG_VOLUME) {
+            Ext2LuksForget(Luks);
+            Status = STATUS_SUCCESS;
+        }
         Ext2LuksDereference(Luks);
-        Luks = NULL;
+        return Status;
     }
     if (Luks) {
         /* it's mounted again, nothing is left of the old mount */
@@ -623,7 +636,8 @@ Ext2LuksGetDevice(PDEVICE_OBJECT RealDevice, PDEVICE_OBJECT *TargetDevice)
         }
         *TargetDevice = Luks->Device;
     }
-    return Luks;
+    *Out = Luks;
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -1954,17 +1968,21 @@ Ext2LuksIsHeader(PDEVICE_OBJECT Device, ULONGLONG Size, PUCHAR Buffer, PNTSTATUS
 {
     ULONG Offset;
 
+    /* FALSE without an error only if everything was read */
     *Status = Ext2LuksRead(Device, 0, Buffer, PAGE_SIZE);
     if (!NT_SUCCESS(*Status))
         return FALSE;
     if (RtlEqualMemory(Buffer, "LUKS\xba\xbe", 6))
         return TRUE;
 
-    for (Offset = 0x4000; Offset <= 0x400000 && Offset < Size; Offset *= 2) {
-        if (!NT_SUCCESS(Ext2LuksRead(Device, Offset, Buffer, PAGE_SIZE)))
-            break;
-        if (RtlEqualMemory(Buffer, "SKUL\xba\xbe", 6) && Buffer[6] == 0 && Buffer[7] == 2)
-            return NT_SUCCESS(Ext2LuksRead(Device, 0, Buffer, PAGE_SIZE));
+    for (Offset = 0x4000; Offset <= 0x400000 && Offset + PAGE_SIZE <= Size; Offset *= 2) {
+        *Status = Ext2LuksRead(Device, Offset, Buffer, PAGE_SIZE);
+        if (!NT_SUCCESS(*Status))
+            return FALSE;
+        if (RtlEqualMemory(Buffer, "SKUL\xba\xbe", 6) && Buffer[6] == 0 && Buffer[7] == 2) {
+            *Status = Ext2LuksRead(Device, 0, Buffer, PAGE_SIZE);
+            return NT_SUCCESS(*Status);
+        }
     }
     return FALSE;
 }
@@ -2216,11 +2234,15 @@ Ext2LuksWorker(PVOID Context)
         goto errorout;
 
     Luks = Ext2LuksFind(File->DeviceObject);
-    if (Luks && !Ext2LuksIsSame(Luks)) {
+    Status = Luks ? Ext2LuksIsSame(Luks) : STATUS_SUCCESS;
+    if (Status == STATUS_WRONG_VOLUME) {
         Ext2LuksRemove(Luks, TRUE);
         Ext2LuksDereference(Luks);
         Luks = NULL;
+        Status = STATUS_SUCCESS;
     }
+    if (!NT_SUCCESS(Status))
+        goto errorout;
     if (IsLuks)
         Request->State = Luks ? EXT2_LUKS_UNLOCKED : EXT2_LUKS_LOCKED;
 
