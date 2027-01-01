@@ -231,16 +231,16 @@ def memory(n):
     rec('faults', faults()); rec('lost writes in the System log', ps(r'''$e = Get-WinEvent -FilterHashtable @{LogName='System'; Id=26,50,140,141} -EA SilentlyContinue; "$(@($e).Count) $(($e | select -First 5 | % { "$($_.ProviderName) $($_.Id) $($_.Message)" }) -join ' / ')"'''))
 def swap(rounds):
     """Another disk in the same reader during a load. What was waiting must not reach the new disk. Each letter is a round:
-    i: at once, which only an emulated reader can do; g: one second without a disk; d: the same while a request has no answer; n: NTFS, at once; m: NTFS, one second."""
+    i: at once, which only an emulated reader can do; g: one second without a disk; d: the same while a request has no answer; n: NTFS, at once; m: NTFS, one second; q: NTFS, like d."""
     for i, w in enumerate(rounds, 1):
-        nt = w in 'nm'; s, o = ('NTFS%d' if nt else 'SWA%d') % i, 'SWB%d' % i; model = 'E3' if i % 3 == 0 else 'E4'; disk(s, 'NT' if nt else model, 300 + i); disk(o, model, 400 + i); opts = ['-O', '^extents,^64bit,^metadata_csum'] if model == 'E3' else []
+        nt = w in 'nmq'; s, o = ('NTFS%d' if nt else 'SWA%d') % i, 'SWB%d' % i; model = 'E3' if i % 3 == 0 else 'E4'; disk(s, 'NT' if nt else model, 300 + i); disk(o, model, 400 + i); opts = ['-O', '^extents,^64bit,^metadata_csum'] if model == 'E3' else []
         r = sh('env', 'PIECE=1', 'python3', 'mk.py', W + '/new', *opts); assert r.returncode == 0, r.stderr
         with open('%s/%s.raw' % (W, o), 'r+b') as g: g.seek(1 << 20); g.write(open(W + '/new', 'rb').read())
         first = open('%s/%s.raw' % (W, o), 'rb').read(); old = tree(o); k = plug(s, 'V'); j = start('load', 'V:', 25, 3, 0); time.sleep(4 + i % 4 * .41)
-        if w == 'd': open('/tmp/drop', 'w').close(); time.sleep(3)
+        if w in 'dq': open('/tmp/drop', 'w').close(); time.sleep(3)
         if os.path.exists('/tmp/cmds'): os.remove('/tmp/cmds')
         open('/tmp/trace', 'w').close(); time.sleep(.3); t = time.time()
-        if w in 'gdm': mon('eject -f d' + k); time.sleep(1)
+        if w in 'gdmq': mon('eject -f d' + k); time.sleep(1)
         mon('change d%s %s/%s.raw raw' % (k, W, o)); u = time.time(); time.sleep(.5); os.remove('/tmp/trace'); rec('swap %d %s' % (i, w), '%s, load: %s' % (model, wait(j, 200, 'load, swap %d' % i)[:400]))
         c = [x.split() for x in open('/tmp/cmds').read().splitlines()] if os.path.exists('/tmp/cmds') else []; a = next((y for y, x in enumerate(c) if x[5] != '0' and float(x[0]) + float(x[1]) / 1e3 >= t - .01), len(c))
         say('commands, swap %d, taken out at 0 and new disk before %.1f ms:' % (i, (u - t) * 1e3)); [print('    %9.2f ms' % ((float(x[0]) - t) * 1e3), *x[1:]) for x in c[max(0, a - 4):a + 16]]
@@ -340,9 +340,9 @@ try:
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
     if NAME == 'tails': scenario('tails', tails); scenario('maps', maps); raise SystemExit('end of the short run')
     if os.path.exists('stall-only'): 
-        if NAME == 'before': scenario('swaps', swap, 'iignidgmignd'); raise SystemExit('end of the short run')
+        if NAME == 'before': scenario('swaps', swap, 'iignidgmigndqq'); raise SystemExit('end of the short run')
         for m in ('E4', 'E3'): scenario('names ' + m, names, m)
-        scenario('swaps', swap, 'iignidgmignd')
+        scenario('swaps', swap, 'iignidgmigndqq')
         for g in range(20):
             if time.time() - T0 < 3900: scenario('resets %d' % (g + 1), reset, 12)
         raise SystemExit('end of the short run')
