@@ -920,7 +920,8 @@ typedef struct _EXT2_VCB {
    the same errors. */
 #define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
                                  (Status) == STATUS_NO_MEMORY || \
-                                 (Status) == STATUS_WORKING_SET_QUOTA)
+                                 (Status) == STATUS_WORKING_SET_QUOTA || \
+                                 (Status) == STATUS_FILE_LOCK_CONFLICT)
 
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
