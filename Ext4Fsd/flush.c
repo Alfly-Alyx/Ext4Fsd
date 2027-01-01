@@ -280,6 +280,35 @@ Ext2FlushFiles(
     return Status;
 }
 
+/*
+ * Write everything before the volume is given to somebody else. If it fails, the
+ * data is still in the cache: the caller must refuse what was asked, so that it
+ * can be written later. Once nothing more can be written, there is nothing to wait
+ * for.
+ */
+NTSTATUS
+Ext2FlushAll(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb
+)
+{
+    NTSTATUS        Status, VolumeStatus;
+
+    Status = Ext2FlushFiles(IrpContext, Vcb, FALSE);
+    VolumeStatus = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+
+    if (!IsVcbWritable(Vcb)) {
+        return STATUS_SUCCESS;
+    }
+
+    /* the caller uses Ext2JournalSync for the metadata */
+    if (IsVcbJournaling(Vcb)) {
+        return Status;
+    }
+
+    return NT_SUCCESS(Status) ? VolumeStatus : Status;
+}
+
 NTSTATUS
 Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
 {

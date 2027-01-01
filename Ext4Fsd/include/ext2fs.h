@@ -1000,6 +1000,11 @@ typedef struct _EXT2_VCB {
                             IsFlagOn((Vcb)->Flags, VCB_RO_COMPAT_READ_ONLY) ||    \
                             IsFlagOn((Vcb)->Flags, VCB_WRITE_PROTECTED))
 
+/* What is in the cache can still be written */
+#define IsVcbWritable(Vcb) (!IsVcbReadOnly(Vcb) &&                      \
+                            !FlagOn((Vcb)->Flags, VCB_DISMOUNTING |     \
+                                    VCB_DISMOUNT_PENDING | VCB_DEVICE_REMOVED))
+
 
 #define IsExt3ForceWrite()   (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING))
 #define IsVcbForceWrite(Vcb) (IsFlagOn((Vcb)->Flags, VCB_FORCE_WRITING))
@@ -2698,6 +2703,12 @@ Ext2FlushVolume (
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb,
     IN BOOLEAN              bShutDown
+);
+
+NTSTATUS
+Ext2FlushAll (
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb
 );
 
 NTSTATUS

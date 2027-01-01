@@ -191,10 +191,13 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         VcbResourceAcquired = TRUE;
 
-        /* flush dirty data before locking the volume */
+        /* flush dirty data before locking the volume: its owner would not see
+           what could not be written, and could overwrite it */
         if (!IsVcbReadOnly(Vcb)) {
-            Ext2FlushFiles(IrpContext, Vcb, FALSE);
-            Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            Status = Ext2FlushAll(IrpContext, Vcb);
+            if (!NT_SUCCESS(Status)) {
+                __leave;
+            }
         }
 
         Status = Ext2LockVcb(Vcb, IrpSp->FileObject);
@@ -3452,18 +3455,19 @@ Ext2StopWrites (IN PEXT2_VCB Vcb)
 }
 
 /* Commit and purge everything before the volume is dismounted. If memory is missing,
-   returns an error and the volume can still be used: nothing was lost. */
+   or if the disk refuses the data, returns an error and the volume can still be
+   used: nothing was lost. */
 NTSTATUS
 Ext2JournalPurge(IN PEXT2_VCB Vcb)
 {
     ULONGLONG       Start = KeQueryInterruptTime();
-    NTSTATUS        Status;
+    NTSTATUS        Status, PurgeStatus = STATUS_SUCCESS;
     BOOLEAN         bAgain = FALSE;
 
     do {
         Status = Ext2JournalSync(Vcb, bAgain);
         if (!IsMemoryMissing(Status)) {
-            Status = Ext2PurgeVolume(Vcb, TRUE);
+            Status = PurgeStatus = Ext2PurgeVolume(Vcb, TRUE);
         }
         if (!IsMemoryMissing(Status)) {
             Status = Ext2JournalSync(Vcb, TRUE);
@@ -3471,6 +3475,10 @@ Ext2JournalPurge(IN PEXT2_VCB Vcb)
         bAgain = TRUE;
     } while (IsMemoryMissing(Status) &&
              KeQueryInterruptTime() - Start < 10 * 10 * 1000 * 1000);
+
+    if (!IsMemoryMissing(Status) && !NT_SUCCESS(PurgeStatus)) {
+        return PurgeStatus;
+    }
 
     return Status;
 }
@@ -3563,7 +3571,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         TRUE )) {
 
                 IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge, &PurgeTries);
-                if (IsMemoryMissing(IoStatus.Status)) {
+                /* a dismount waits only for memory: see Ext2JournalPurge */
+                if (!NT_SUCCESS(IoStatus.Status) && !IsMemoryMissing(Status)) {
                     Status = IoStatus.Status;
                 }
 
@@ -3618,12 +3627,16 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
 
             /* keep the pages that could not be written. The second error comes from
                Ext2JournalStash, and the next commit needs these pages. */
-            if (IsMemoryMissing(IoStatus.Status) ||
-                (IsVcbJournaling(Vcb) &&
-                 IoStatus.Status == STATUS_FILE_LOCK_CONFLICT)) {
+            if (!NT_SUCCESS(IoStatus.Status)) {
                 DEBUG(DL_ERR, ( "Ext2PurgeVolume: not purged: %xh\n",
                                 IoStatus.Status));
-                Status = STATUS_INSUFFICIENT_RESOURCES;
+                if (IsMemoryMissing(IoStatus.Status) ||
+                    (IsVcbJournaling(Vcb) &&
+                     IoStatus.Status == STATUS_FILE_LOCK_CONFLICT)) {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                } else if (!IsMemoryMissing(Status)) {
+                    Status = IoStatus.Status;
+                }
                 __leave;
             }
         }
@@ -3660,6 +3673,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     return Status;
 }
 
+/* If the data can't be written, it stays in the cache and the error is returned.
+   Without FlushBeforePurge, it is thrown away. */
 NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                 IN BOOLEAN  FlushBeforePurge,
@@ -3680,16 +3695,12 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
 
         /* the data would be lost, but it can still be written later */
-        if (IsMemoryMissing(IoStatus.Status)) {
-            return IoStatus.Status;
-        }
-        ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
-
-        /* what could not be written is thrown away below */
         if (!NT_SUCCESS(IoStatus.Status) &&
             !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
             Ext2ReportLostWrite(Fcb->Vcb, Fcb, IoStatus.Status);
+            return IoStatus.Status;
         }
+        ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
     }
 
     if (Fcb->SectionObject.ImageSectionObject) {

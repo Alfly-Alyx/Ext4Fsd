@@ -188,8 +188,12 @@ Ext2PnpQueryRemove (
         VcbAcquired = ExAcquireResourceExclusiveLite(
                           &Vcb->MainResource, TRUE );
 
-        Ext2FlushFiles(IrpContext, Vcb, FALSE);
-        Ext2FlushVolume(IrpContext, Vcb, FALSE);
+        /* the device must stay until everything is written. Ext2JournalPurge
+           tries again if memory is missing. */
+        Status = Ext2FlushAll(IrpContext, Vcb);
+        if (!NT_SUCCESS(Status) && !IsMemoryMissing(Status)) {
+            __leave;
+        }
 
         DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2LockVcb: Vcb=%xh FileObject=%xh ...\n",
                        Vcb, IrpContext->FileObject));
@@ -209,7 +213,7 @@ Ext2PnpQueryRemove (
         Ext2TrimLocked(Vcb);
 
         /* the last changes would be lost */
-        if (IsMemoryMissing(JournalStatus)) {
+        if (!NT_SUCCESS(JournalStatus) && IsVcbWritable(Vcb)) {
             ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
             Ext2UnlockVcb(Vcb, IrpContext->FileObject);
             ExReleaseResourceLite(&Vcb->MainResource);

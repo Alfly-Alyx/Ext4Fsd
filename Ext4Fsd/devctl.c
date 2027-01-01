@@ -465,8 +465,11 @@ Ext2ProcessVolumeProperty(
 
             if (Property->bReadonly) {
                 if (IsFlagOn(Vcb->Flags, VCB_INITIALIZED)) {
-                    Ext2FlushFiles(NULL, Vcb, FALSE);
-                    Ext2FlushVolume(NULL, Vcb, FALSE);
+                    /* it could not be written later */
+                    Status = Ext2FlushAll(NULL, Vcb);
+                    if (!NT_SUCCESS(Status)) {
+                        break;
+                    }
                 }
                 SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
 
