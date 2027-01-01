@@ -37,6 +37,12 @@ public static class Agent {
     o.Append(files + " copies, reported as failed=" + bad + worst + ", read back DIFFERENT:"); 
     for (int i = 1; i <= files; i++) try { if (!Same(File.ReadAllBytes(l + ":\\c" + i), Data(i, n))) o.Append(" c" + i); } catch (Exception e) { o.Append(" c" + i + "(" + e.Message + ")"); }
     return o.ToString(); }
+  // FSCTL_INVALIDATE_VOLUMES while a file is open and its data still in the cache, then writes with the old handle
+  static IntPtr kept; static IntPtr Buf(int seed, int n) { var b = Marshal.AllocHGlobal(n); Marshal.Copy(Data(seed, n), 0, b, n); return b; }
+  static string Inval(string l, string dev, int n) { int w, r; kept = CreateRaw(l + ":\\kept", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); if (kept == new IntPtr(-1)) return "open ERROR " + Marshal.GetLastWin32Error();
+    using (var v = Vol(l)) using (var d = CreateFileW(dev, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (d.IsInvalid) return "driver ERROR " + Marshal.GetLastWin32Error();
+      string o = "write " + E(WriteRaw(kept, Buf(61, n), n, out w, IntPtr.Zero)); return o + ", invalidate " + E(DeviceIoControl(d, 0x90054, BitConverter.GetBytes(v.DangerousGetHandle().ToInt64()), 8, null, 0, out r, IntPtr.Zero)); } }
+  static string Old(int n) { int w; string o = "old handle: write " + E(WriteRaw(kept, Buf(62, n), n, out w, IntPtr.Zero)); return o + ", flush " + E(FlushRaw(kept)); }
   static string Load(string d, int sec, int nt, bool flushVol) {
     long ops = 0, bad = 0; double worst = 0; var err = new List<string>(); var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>();
     for (int t = 0; t < nt; t++) { int id = t; var th = new Thread(() => { var r = new Random(id); string rep = d + "\\t" + id; int i = 0, row = 0; try { Directory.CreateDirectory(rep); } catch (Exception e) { lock (err) err.Add(e.Message); }
@@ -70,6 +76,9 @@ public static class Agent {
       case "hotplug": return Hotplug(a[1]);
       case "raw": return Raw(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "copy": return Copy(a[1], int.Parse(a[2]), int.Parse(a[3]));
+      case "inval": return Inval(a[1], a[2], int.Parse(a[3]));
+      case "old": return Old(int.Parse(a[1]));
+      case "oldclose": return "0x" + NtClose(kept).ToString("x");
       case "volflush": return Flush(a[1]);
       case "ps": return Ps(a[1]);
     } return "unknown command"; }

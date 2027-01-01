@@ -168,6 +168,13 @@ def refuse(serial, l, kind):
 def append(serial, l, kind):
     """Noncached writes that extend a file: the refused part must not become a part of it."""
     attach(serial, l); events(serial + ' before'); arm(serial); rec('nobuf ' + serial, do('raw', '%s:\\nobuf' % l, 54, FILE, 'nobuf', t=600)); end(serial, l, kind, [('nobuf', 54, FILE)])
+def invalidate(serial, l, kind):
+    """FSCTL_INVALIDATE_VOLUMES with an open file: the old mount must not write any more. kept must stay as it was before."""
+    n = 4 * MB; attach(serial, l); rec('before ' + serial, do('write', l + ':\\kept', 60, n, 'keep') + ', volume flush ' + do('volflush', l)); do('close', l + ':\\kept'); time.sleep(20); events(serial + ' before')
+    a = io(serial); rec('invalidate ' + serial, do('inval', l, '\\\\.\\GLOBALROOT\\' + ('Ntfs' if kind == 'ntfs' else 'Ext2Fsd'), n, t=300)); time.sleep(20); b = io(serial); rec('writes in the 20 s after it ' + serial, '%d, %d KiB' % (b[4] - a[4], (b[6] - a[6]) // 2))
+    rec('old ' + serial, do('old', n, t=300)); time.sleep(20); c = io(serial); rec('writes of the old handle ' + serial, '%d, %d KiB' % (c[4] - b[4], (c[6] - b[6]) // 2))
+    rec('mounted again ' + serial, do('format', l, t=120) + ', kept ' + do('read', l + ':\\kept', 60, n) + ', new file ' + do('write', l + ':\\new', 63, n, 'keep')); do('close', l + ':\\new')
+    rec('old close ' + serial, do('oldclose', t=120)); rec('new file ' + serial, do('read', l + ':\\new', 63, n)); end(serial, l, kind, [('kept', 60, n), ('new', 63, n)])
 def calls(serial, l, kind):
     attach(serial, l); events(serial + ' before'); arm(serial); fs = []
     for i, m in enumerate(('close', 'flush', 'close2', 'lazy')): rec('%s %s' % (m, serial), do('raw', '%s:\\%s' % (l, m), 50 + i, FILE, m.strip('2'), t=600)); fs.append((m, 50 + i, FILE)); time.sleep(20); events('%s %s' % (serial, m))
@@ -182,6 +189,7 @@ LIST = [('ECOPY', 'ext4', THREE, copies, 'R'), ('ECALL', 'ext4', DATA, calls, 'S
 if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
 if NAME == 'n119': LIST = [x for x in LIST if x[0] in ('ECOPY', 'EPROT', 'NPROT')]
 if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
+if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']

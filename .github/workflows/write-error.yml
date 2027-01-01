@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { matrix: { include: [ { n: append, ref: test/next }, { n: n119, ref: next/119-data-loss } ] } }
+    strategy: { matrix: { include: [ { n: inval, ref: test/next }, { n: invold, ref: ac86b250ce31441a6f86c6d7ab3e4a57640096f3 } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -31,8 +31,8 @@ jobs:
   vm:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
-    strategy: { fail-fast: false, matrix: { n: [ append, n119 ], rep: [ dm ] } }
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { n: [ inval, invold ], rep: [ dm ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
