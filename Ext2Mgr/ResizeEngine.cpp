@@ -378,7 +378,13 @@ static BOOL IsBitLocker(HANDLE Volume)
 
     if (!Control(Volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0,
                  &Extents, sizeof(Extents))) {
-        /* a volume of another program, or one with several parts */
+        /* not for a volume of another program, or one with several parts */
+        Bytes = GetLastError();
+        return Bytes != ERROR_MORE_DATA && Bytes != ERROR_INVALID_FUNCTION &&
+               Bytes != ERROR_NOT_SUPPORTED &&
+               Bytes != ERROR_INVALID_PARAMETER;
+    }
+    if (Extents.NumberOfDiskExtents != 1) {
         return FALSE;
     }
     _snprintf(Path, sizeof(Path), "\\\\.\\PhysicalDrive%lu",
