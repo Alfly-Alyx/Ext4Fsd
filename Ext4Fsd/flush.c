@@ -38,8 +38,8 @@ Ext2ReportLostWrite (
     UNICODE_STRING              Name;
     ULONG                       Length;
 
-    /* the locked range is still in the cache and will be written later */
-    if (Status == STATUS_FILE_LOCK_CONFLICT) {
+    /* the data is still in the cache and will be written later */
+    if (Status == STATUS_FILE_LOCK_CONFLICT || IsMemoryMissing(Status)) {
         return;
     }
 

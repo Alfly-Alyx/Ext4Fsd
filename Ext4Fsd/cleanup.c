@@ -378,8 +378,10 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
                 }
 
-                /* purge cache if all remaining openings are non-cached */
-                if (Fcb->NonCachedOpenCount > 0 ||
+                /* purge cache if all remaining openings are non-cached, but not
+                   what could not be written because memory was missing */
+                if ((Fcb->NonCachedOpenCount > 0 &&
+                     !IsMemoryMissing(FlushIoStatus.Status)) ||
                     IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING)) {
                     if (ExAcquireResourceExclusiveLite(&(Fcb->PagingIoResource), TRUE)) {
                         ExReleaseResourceLite(&(Fcb->PagingIoResource));

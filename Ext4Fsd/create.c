@@ -1674,8 +1674,9 @@ Openit:
 
                             if (Fcb->NonCachedOpenCount == Fcb->OpenHandleCount) {
 
+                                IO_STATUS_BLOCK FlushIoStatus = {0};
+
                                 if (!IsVcbReadOnly(Vcb)) {
-                                    IO_STATUS_BLOCK FlushIoStatus = {0};
 
                                     CcFlushCache(&Fcb->SectionObject, NULL, 0, &FlushIoStatus);
                                     ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
@@ -1686,10 +1687,13 @@ Openit:
                                     }
                                 }
 
-                                CcPurgeCacheSection(&Fcb->SectionObject,
-                                                    NULL,
-                                                    0,
-                                                    FALSE );
+                                /* what is still to be written stays */
+                                if (!IsMemoryMissing(FlushIoStatus.Status)) {
+                                    CcPurgeCacheSection(&Fcb->SectionObject,
+                                                        NULL,
+                                                        0,
+                                                        FALSE );
+                                }
                             }
                         }
                     }
