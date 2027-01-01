@@ -225,16 +225,16 @@ def photo(serial, name, seed, n):
 def kept(serial, l, kind):
     """The disk refuses a part of a file which is still in the cache, when somebody locks the volume, opens it alone, writes to it, opens the file without the cache, or asks for the removal of the disk. It accepts again later: nothing may be lost, and what is accepted must be on the disk (but not nobuf)."""
     n = attach(serial, l); fs = []; size = 4 * MB; wrong = []; dev = ps("(Get-CimInstance Win32_DiskDrive | ? Index -eq %s).PNPDeviceID" % n, 200); events(serial + ' before')
-    for i, how in enumerate(('lock', 'lock', 'lock', 'lock', 'alone', 'alone', 'direct', 'direct', 'nobuf', 'remove')):
-        f = 'k%d_%s' % (i, how); arm(serial); r = do('keep', how, l, '%s:\\%s' % (l, f), 30 + i, size, dev, t=300); a = photo(serial, f, 30 + i, size); arm(serial, 0); fs.append((f, 30 + i, size)); rec('%s, refused writes %s' % (f, serial), r + '; ' + a)
+    for i, how in enumerate(('lock', 'lock', 'lock', 'lock', 'alone', 'alone', 'direct', 'direct', 'nobuf', 'part', 'part', 'part', 'remove')):
+        f = 'k%d_%s' % (i, how); x = '%d,%d' % (30 + i, size) if how == 'part' else dev; arm(serial); r = do('keep', how, l, '%s:\\%s' % (l, f), 30 + i, size, x, t=300); a = photo(serial, f, 30 + i, size); arm(serial, 0); fs.append((f, 30 + i, size)); rec('%s, refused writes %s' % (f, serial), r + '; ' + a)
         t1 = time.time()
         while True: # the driver remembers what was refused, until Windows writes it again
-            q = do('ask', how, l, '%s:\\%s' % (l, f), dev, t=300)
+            q = do('ask', how, l, '%s:\\%s' % (l, f), '%d,%d' % (30 + i, size) if how == 'part' else dev, t=300)
             if time.time() - t1 > 90 or not re.search('ERROR|error|refused', q): break
             time.sleep(3)
         q += ' after %d s' % (time.time() - t1); b = photo(serial, f, 30 + i, size); rec('%s, accepted again %s' % (f, serial), q + '; ' + b + ('; file ' + do('read', '%s:\\%s' % (l, f), 30 + i, size, t=300) if how != 'remove' else ''))
         for x, y in ((r.split(': ', 1)[-1], a), (q, b)):
-            if how != 'nobuf' and not re.search('ERROR|error|refused', x) and y.startswith('NOT'): wrong.append(f)
+            if how not in ('nobuf', 'part') and not re.search('ERROR|error|refused', x) and y.startswith('NOT'): wrong.append(f)
     rec('accepted before the file was on the disk ' + serial, ' '.join(wrong) or 'never'); time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
 def through(serial, l, kind):
     """A disk that loses its power right after a write to a file opened for write-through: is the file there, with its size and its data?"""

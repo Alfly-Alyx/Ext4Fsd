@@ -88,6 +88,9 @@ public static class Agent {
   // the disk refuses some writes: what does each of these requests do with the data which is still in the cache?
   static string Ask(string how, string l, string f, string id) { int r; uint share = how == "alone" ? 0u : 3u;
     if (how == "nobuf") { IntPtr h = CreateRaw(f, 0x80000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); if (h == new IntPtr(-1)) return "open " + E(false); IntPtr m = Marshal.AllocHGlobal(8192), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); string o = "open ok, read " + E(ReadRaw(h, b, 4096, out r, IntPtr.Zero)); NtClose(h); return o; }
+    if (how == "part") { // one sector in a page of each 64 KiB, with the same data: the flush before it is partial, then the page is purged
+      int seed = int.Parse(id.Split(',')[0]), n = int.Parse(id.Split(',')[1]), bad = 0, last = 0; IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); if (h == new IntPtr(-1)) return "open " + E(false); IntPtr m = Marshal.AllocHGlobal(8192), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); var d = Data(seed, n);
+      for (int i = 512; i < n; i += 65536) { long p; Marshal.Copy(d, i, b, 512); if (!SetFilePointerEx(h, i, out p, 0) || !WriteRaw(h, b, 512, out r, IntPtr.Zero)) { bad++; last = Marshal.GetLastWin32Error(); } } NtClose(h); return bad == 0 ? "ok" : "ERROR " + last + ", " + bad + " of " + n / 65536; }
     if (how == "remove") { uint i; int why = 0; var s = new StringBuilder(300); int c = CM_Locate_DevNodeW(out i, id, 0); if (c != 0) return "no device " + c; c = CM_Query_And_Remove_SubTreeW(i, out why, s, 300, 1); return c == 0 ? "ACCEPTED" : "refused " + c + " veto " + why + " " + s; }
     for (int k = 0; ; k++) { string o; using (var v = CreateFileW(@"\\.\" + l + ":", 0xC0000000, share, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (v.IsInvalid) o = "open " + E(false);
         else if (how == "direct") { var b = new byte[512]; o = "open ok, read " + E(ReadVol(v, b, 512, out r, IntPtr.Zero)); long p; SetVol(v, 0, out p, 0); o += ", write " + E(WriteVol(v, b, 512, out r, IntPtr.Zero)); }
@@ -97,7 +100,7 @@ public static class Agent {
   [DllImport("kernel32", SetLastError=true, EntryPoint="WriteFile")] static extern bool WriteVol(SafeFileHandle h, byte[] b, int n, out int w, IntPtr o);
   [DllImport("kernel32", SetLastError=true, EntryPoint="SetFilePointerEx")] static extern bool SetVol(SafeFileHandle h, long d, out long p, int how);
   static string Keep(string how, string l, string f, int seed, int n, string id) { int w; var b = Buf(seed, n); IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 2, 0, IntPtr.Zero); if (h == new IntPtr(-1)) return "create " + E(false);
-    string o = "write " + E(WriteRaw(h, b, n, out w, IntPtr.Zero)); NtClose(h); return o + ", " + how + ": " + Ask(how, l, f, id); }
+    string o = "write " + E(WriteRaw(h, b, n, out w, IntPtr.Zero)); NtClose(h); if (how == "part") Thread.Sleep(12000); return o + ", " + how + ": " + Ask(how, l, f, id); }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] : "error " + Marshal.GetLastWin32Error(); } }
   static string Do(string[] a) {
