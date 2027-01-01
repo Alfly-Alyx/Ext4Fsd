@@ -36,7 +36,25 @@ Ext2PinIndex(
     OUT PULONG *        Data
 )
 {
-    if (!CcPinRead(Volume, Offset, Length, PIN_WAIT, (PVOID *)Bcb, (PVOID *)Data)) {
+    BOOLEAN     rc = FALSE, bMissing;
+    ULONG       Tries = 0;
+
+    /* If memory is missing, don't stop in the middle of an operation: try again for
+       ten seconds before the exception is given to the caller. */
+    do {
+        bMissing = FALSE;
+        __try {
+            rc = CcPinRead(Volume, Offset, Length, PIN_WAIT, (PVOID *)Bcb, (PVOID *)Data);
+        } __except ((bMissing = (Tries < 200 &&
+                                 (GetExceptionCode() == STATUS_INSUFFICIENT_RESOURCES ||
+                                  GetExceptionCode() == STATUS_NO_MEMORY))) ?
+                    EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+            Tries++;
+            Ext2Sleep(50);
+        }
+    } while (bMissing);
+
+    if (!rc) {
         return FALSE;
     }
     CcSetBcbOwnerPointer(*Bcb, (PVOID)((ERESOURCE_THREAD)Bcb | 0x3));
