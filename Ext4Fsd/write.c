@@ -2050,6 +2050,7 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
     PFILE_OBJECT    FileObject;
     PIRP            Irp;
     PIO_STACK_LOCATION IrpSp;
+    PEXT2_FCBVCB    FcbOrVcb;
 
     __try {
 
@@ -2065,6 +2066,16 @@ Ext2WriteComplete (IN PEXT2_IRP_CONTEXT IrpContext)
         CcMdlWriteComplete(FileObject, &(IrpSp->Parameters.Write.ByteOffset), Irp->MdlAddress);
         Irp->MdlAddress = NULL;
         Status = STATUS_SUCCESS;
+
+        /* The file wasn't locked while its pages were filled. If the volume was
+           dismounted meanwhile, they can have missed the last flush. */
+        FcbOrVcb = (PEXT2_FCBVCB) FileObject->FsContext;
+        if (FcbOrVcb->Identifier.Type == EXT2FCB &&
+            FlagOn(((PEXT2_FCB)FcbOrVcb)->Vcb->Flags,
+                   VCB_DISMOUNTING | VCB_DEVICE_REMOVED)) {
+            Irp->IoStatus.Information = 0;
+            Status = STATUS_TOO_LATE;
+        }
 
     } __finally {
 
