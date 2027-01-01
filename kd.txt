@@ -3,5 +3,4 @@
 !running -ti
 !locks
 !stacks 2 Ext2Fsd
-!irpfind
 q
