@@ -262,6 +262,12 @@ def tree(serial):
         sh('umount', m)
     else: say('mount', serial, x.stderr)
     os.remove(p); return res
+def parts(b):
+    """As Parts in agent.cs."""
+    for i in range(0, len(b), 512):
+        z = 0
+        for c in b[i:i + 512]: z = (z * 31 + c + 1) & 0xffff
+        yield '%04x' % z
 def sums(serial, d):
     """What Linux finds on the disk, compared with the sums that the program has left in the folder."""
     p = '%s/%s.tree' % (W, serial); m = W + '/mt'; os.makedirs(m, exist_ok=True); part('%s/%s.raw' % (W, serial), p); x = sh('ntfs-3g', '-o', 'ro', p, m) if serial.startswith('NTF') else sh('mount', '-o', 'loop', p, m)
@@ -269,8 +275,9 @@ def sums(serial, d):
     bad = []; n = 0
     try:
         for l in open('%s/%s/manifest' % (m, d)):
-            f, h = l.split(); b = open('%s/%s/%s' % (m, d, f), 'rb').read(); n += 1
-            if hashlib.sha256(b).hexdigest() != h: bad.append('%s (%d bytes)' % (f, len(b)))
+            f, h, *t = l.split(); b = open('%s/%s/%s' % (m, d, f), 'rb').read(); n += 1
+            if hashlib.sha256(b).hexdigest() != h:
+                q = [i for i, v in enumerate(parts(b)) if not t or t[0][4 * i:4 * i + 4] != v]; bad.append('%s (%d bytes%s)' % (f, len(b), ', wrong sectors %s, %s' % (q[:12], [b[512 * i:512 * i + 8].hex() for i in q[:3]]) if t else ''))
     except (OSError, ValueError) as e: bad.append(str(e))
     finally: sh('umount', m); os.remove(p)
     return '%d files, wrong: %d %s' % (n, len(bad), bad[:5])
@@ -286,7 +293,7 @@ def tails():
         os.remove(p); rec('read again ' + s, do('read0', l + ':\\len-write', 169144))
     for u in range(3):
         for s, l in (('TSA4', 'P'), ('TSA3', 'Q'), ('NTFSA', 'N')): once(s, l, u)
-    for s, m in (('TUS4', 'E4'), ('TUS3', 'E3'), ('NTFSU', 'NT')): disk(s, m, 700 + ord(s[-1])); k = plug(s, 'V'); once(s, 'V', 0); pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
+    for s, m in (('TUS4', 'E4'), ('TUS3', 'E3'), ('NTFSU', 'NT')): disk(s, m, 700 + ord(s[-1])); k = plug(s, 'V'); [once(s, 'V', u) for u in range(4 if s == 'TUS3' else 1)]; pull(k); wait_gone('V'); os.remove('/dev/shm/d/%s.raw' % s)
 def maps():
     """Files that are made longer by a program which maps them."""
     for s, l in (('NTFSA', 'N'), ('TSA4', 'P'), ('TSA3', 'Q')):

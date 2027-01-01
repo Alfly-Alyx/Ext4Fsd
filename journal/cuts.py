@@ -33,7 +33,11 @@ def test(p, name, files, mount):
                 if e >= 0: r.setdefault('old', []).append('%s length %d, wrong from %d: %s%s' % (path, len(got), e, got[e:e + 6].hex(), ', its own old data' if got[e:e + 6] == o[e:e + 6] else ''))
             elif got:
                 r.setdefault('grown', []).append(path.split('/')[-1][0]); w = data(seed, -n)
-                if got != w[:len(got)]: k = next((q for q in range(min(len(got), -n)) if got[q] != w[q]), -n); (r['bad'] if 'nocache' in path else r.setdefault('old', [])).append('%s length %d, wrong from %d: %s' % (path, len(got), k, got[k:k + 6].hex()))
+                if got != w[:len(got)] and 'nocache' not in path: # zeros are what the program reads before the data is written. Anything else is the data of somebody else
+                    k = next((q for a in range(0, len(got), 512) if got[a:a + 512] != w[a:a + 512] and any(got[a:a + 512]) for q in range(a, min(a + 512, len(got))) if got[q] and got[q] != w[q:q + 1][0]), -1) if len(got) <= -n else -n
+                    if k >= 0: r.setdefault('old', []).append('%s length %d, wrong from %d: %s' % (path, len(got), k, got[k:k + 6].hex()))
+                    else: r['zeros'] = 1
+                elif got != w[:len(got)]: k = next((q for q in range(min(len(got), -n)) if got[q] != w[q]), -n); r['bad'].append('%s length %d, wrong from %d: %s' % (path, len(got), k, got[k:k + 6].hex()))
             continue
         if got != data(seed, n): r['bad'].append(path + (' absent' if got is None else ' wrong'))
     for q in (p, p + '.x'): os.path.exists(q) and os.remove(q)
@@ -85,7 +89,7 @@ for disk in [d for d in ('SHR4', 'SHR3', 'SHR2', 'APP2', 'HOL3', 'SPL4', 'LAT4',
         print('##', NAME, disk, 'writes=%d flushes=%d cuts=%d needing-recovery=%d | not clean after replay: %d (e2fsck %d, linux %d of %d) | linux mount failed: %d | flushed files lost: %d' % (len(info), len(flushes), len(res),
             sum(r['recover'] for r in res), len(bad), sum(r['how'] == 'e2fsck' for r in bad), sum(r['how'] == 'linux' for r in bad), sum(r['how'] == 'linux' for r in res), len(mnt), len(lost)))
         grown = collections.Counter(g for r in res for g in r.get('grown', [])); old = [r for r in res if r.get('old')]
-        if grown or loss: print('##', NAME, disk, 'cache lost %d times | images with a growing file: %s | files written through the cache with other data (on ext4 only zeros): %d %s' % (len(loss), dict(grown), len(old), [r['old'][0] for r in old[:2]]))
+        if grown or loss: print('##', NAME, disk, 'cache lost %d times | images with a growing file: %s | files written through the cache with other data: %d %s, with only zeros where nothing was written yet: %d' % (len(loss), dict(grown), len(old), [r['old'][0] for r in old[:2]], sum(r.get('zeros', 0) for r in res)))
         for r in bad[:3]: print('   ', r['name'], 'recover=%s how=%s' % (r['recover'], r['how']), r.get('super')); print(r['text'])
         for r in lost[:5]: print('   ', r['name'], r['bad'])
         json.dump(res, open('out/cuts-%s.json' % disk, 'w'))
