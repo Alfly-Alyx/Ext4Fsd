@@ -808,6 +808,12 @@ typedef struct _EXT2_VCB {
 #define IsExt3ForceWrite()   (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING))
 #define IsVcbForceWrite(Vcb) (IsFlagOn((Vcb)->Flags, VCB_FORCE_WRITING))
 #define CanIWrite(Vcb)       (IsExt3ForceWrite() || (!IsVcbReadOnly(Vcb) && IsVcbForceWrite(Vcb)))
+/* Nothing is wrong with the disk, it can be tried again. MmFlushSection does it for
+   the same errors. */
+#define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
+                                 (Status) == STATUS_NO_MEMORY || \
+                                 (Status) == STATUS_WORKING_SET_QUOTA)
+
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block

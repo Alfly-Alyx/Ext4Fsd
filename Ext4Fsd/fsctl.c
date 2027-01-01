@@ -2911,6 +2911,11 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExAcquireSharedStarveExclusive(&Fcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+
+        /* the data would be lost, but it can still be written later */
+        if (IsMemoryMissing(IoStatus.Status)) {
+            return IoStatus.Status;
+        }
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
         /* what could not be written is thrown away below */
