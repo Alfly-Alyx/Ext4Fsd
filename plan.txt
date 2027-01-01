@@ -47,6 +47,7 @@ v2 slow114-vpb vpb slow114
 v2 n114-vpb vpb n114
 v2 next-vpb vpb next
 v2 slowold-vpb vpb slowold
+v5 slownext-vpb vpb slownext
 p1 all-repair repair all
 p1 all-repair-limited repair all limited
 p1 all-ext234 ext234 all

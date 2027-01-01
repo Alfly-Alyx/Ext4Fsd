@@ -14,6 +14,7 @@ n114    next/114-blue-screens               sys
 # the same with a pause between the mount and the I/O manager (suite vpb): with the fix for 0xA, and before it
 slow114 next/114-blue-screens               sys slow
 slowold ce76998                             sys slow
+slownext efb8640                            sys slow
 # 0x34 under Windows 10 (suite vpb): which block is still pinned when the volume is closed, before and after 9d9522f
 probe114 a022968                            sys probe
 fix114  9d9522f                             sys probe
