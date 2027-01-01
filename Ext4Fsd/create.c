@@ -720,6 +720,11 @@ Ext2ScanDir (
                               dir_entry->name_len);
             }
             *dentry = de;
+
+        } else if (!NT_SUCCESS(IrpContext->DirStatus)) {
+
+            /* otherwise a second entry with the same name could be created */
+            Status = IrpContext->DirStatus;
         }
 
     } __finally {

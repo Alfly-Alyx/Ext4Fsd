@@ -2099,7 +2099,8 @@ int ext3_is_dir_empty(struct ext2_icb *icb, struct inode *inode)
             ext3_warning(inode->i_sb, __FUNCTION__,
                          "bad directory (dir #%lu) - no data block",
                          inode->i_ino);
-        return 1;
+        /* it may not be deleted if it couldn't be read */
+        return !err || err == -EIO;
     }
     de = (struct ext3_dir_entry_2 *) bh->b_data;
     de1 = ext3_next_entry(de);
@@ -2126,6 +2127,8 @@ int ext3_is_dir_empty(struct ext2_icb *icb, struct inode *inode)
                 if (err)
                     ext3_error(sb, __FUNCTION__, "error %d reading directory"
                                " #%lu offset %u", err, inode->i_ino, offset);
+                if (err && err != -EIO)
+                    return 0;
                 offset += sb->s_blocksize;
                 continue;
             }
@@ -2210,6 +2213,15 @@ static inline int search_dirblock(struct buffer_head * bh,
  * The returned buffer_head has ->b_count elevated.  The caller is expected
  * to brelse() it when appropriate.
  */
+/* A name isn't missing if a block of its directory couldn't be read. A block
+   that doesn't exist at all (-EIO of ext3_bread) is no error. */
+static void ext3_dir_error(struct ext2_icb *icb, int err)
+{
+    if (icb && err)
+        icb->DirStatus = (err == -ENOMEM) ? STATUS_INSUFFICIENT_RESOURCES :
+                                            STATUS_UNEXPECTED_IO_ERROR;
+}
+
 struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
                                                   struct dentry *dentry,
                                                   struct ext3_dir_entry_2 ** res_dir)
@@ -2225,10 +2237,12 @@ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
 				   buffer */
     int num = 0;
     ext3_lblk_t  nblocks;
-    int i, err;
+    int i, err = 0;
     int namelen = dentry->d_name.len;
 
     *res_dir = NULL;
+    if (icb)
+        icb->DirStatus = STATUS_SUCCESS;
     if (namelen > EXT3_NAME_LEN)
         return NULL;
 
@@ -2242,8 +2256,11 @@ struct buffer_head * ext3_find_entry (struct ext2_icb *icb,
          * return.  Otherwise, fall back to doing a search the
          * old fashioned way.
          */
-        if (bh || (err != ERR_BAD_DX_DIR))
+        if (bh || (err != ERR_BAD_DX_DIR)) {
+            if (!bh && err != -ENOENT)
+                ext3_dir_error(icb, err);
             return bh;
+        }
         dxtrace(printk("ext4_find_entry: dx failed, "
                        "falling back\n"));
     }
@@ -2272,8 +2289,11 @@ restart:
                     break;
                 }
                 num++;
+                err = 0;
                 bh = ext3_bread(icb, dir, b++, &err);
                 bh_use[ra_max] = bh;
+                if (!bh && err != -EIO)
+                    ext3_dir_error(icb, err);
             }
         }
         if ((bh = bh_use[ra_ptr++]) == NULL)
