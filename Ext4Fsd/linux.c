@@ -91,7 +91,7 @@ int kmem_cache_destroy(kmem_cache_t * kc)
 void* kmem_cache_alloc(kmem_cache_t *kc, int flags)
 {
     PVOID  ptr = NULL;
-    ptr = ExAllocateFromNPagedLookasideList(&(kc->la));
+    ptr = Ext2AllocateFromList(&(kc->la));
     if (ptr) {
         atomic_inc(&kc->count);
         atomic_inc(&kc->acount);
@@ -603,12 +603,33 @@ errorout:
     return 0;
 }
 
-struct buffer_head *
-get_block_bh_pin(
+/* CcPinRead raises an exception if the disk can't be read or if memory is missing.
+   The functions that use MetaBlock and MetaInode would not release them, and every
+   other request would wait for ever. They get no buffer instead, which they expect.
+   If memory is missing, get_block_bh_pin tries again before. */
+static LONG
+Ext2PinFilter(IN PEXT2_VCB Vcb, IN BOOLEAN bWait, IN NTSTATUS Code, OUT PBOOLEAN Missing)
+{
+    *Missing = bWait && IsMemoryMissing(Code);
+    if (*Missing) {
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    if (ExIsResourceAcquiredExclusiveLite(&Vcb->MetaBlock) ||
+        ExIsResourceAcquiredExclusiveLite(&Vcb->MetaInode)) {
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static struct buffer_head *
+read_block_bh_pin(
     struct block_device *   bdev,
     sector_t                block,
     unsigned long           size,
-    int                     zero
+    int                     zero,
+    struct buffer_head **   new_bh
 ) 
 {
     PEXT2_VCB Vcb = bdev->bd_priv;
@@ -645,6 +666,9 @@ get_block_bh_pin(
     bh->b_size = size;
     bh->b_data = NULL;
 
+    /* the caller frees it if there is an exception */
+    *new_bh = bh;
+
     /* this block can't be seen by Ext2FlushVcb until it's in bd_bh_root */
     ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
 
@@ -678,6 +702,8 @@ again:
             }
             set_buffer_uptodate(bh);
         }
+
+        *new_bh = NULL;
 
         if (bh->b_bcb)
             CcSetBcbOwnerPointer(bh->b_bcb, (PVOID)((ERESOURCE_THREAD)bh | 0x3));
@@ -714,6 +740,41 @@ again:
 
     /* we get it */
 errorout:
+
+    return bh;
+}
+
+struct buffer_head *
+get_block_bh_pin(
+    struct block_device *   bdev,
+    sector_t                block,
+    unsigned long           size,
+    int                     zero
+)
+{
+    PEXT2_VCB           Vcb = bdev->bd_priv;
+    struct buffer_head *bh, *new_bh;
+    ULONGLONG           start = 0;
+    BOOLEAN             wait = TRUE, missing;
+
+    do {
+        new_bh = NULL;
+        missing = FALSE;
+        __try {
+            __try {
+                bh = read_block_bh_pin(bdev, block, size, zero, &new_bh);
+            } __finally {
+                free_buffer_head(new_bh);
+            }
+        } __except (Ext2PinFilter(Vcb, wait, GetExceptionCode(), &missing)) {
+            bh = NULL;
+        }
+
+        /* the last time, the exception is given to the caller */
+        if (missing) {
+            wait = Ext2WaitForMemory(&start);
+        }
+    } while (missing);
 
     return bh;
 }
@@ -835,6 +896,39 @@ void __bforget(struct buffer_head *bh)
 {
     clear_buffer_dirty(bh);
     __brelse(bh);
+}
+
+/* These blocks were freed: whoever still holds one of their buffers must not
+   write it when it's released, since the block can belong to another file. */
+void forget_freed_blocks(struct block_device *bdev, sector_t block,
+                         unsigned long count)
+{
+    struct rb_node     *node, *first = NULL;
+    struct buffer_head *bh;
+
+    ExAcquireSharedStarveExclusive(&bdev->bd_bh_lock, TRUE);
+
+    /* find the first buffer that is not before the freed blocks */
+    node = bdev->bd_bh_root.rb_node;
+    while (node) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block) {
+            first = node;
+            node = node->rb_left;
+        } else {
+            node = node->rb_right;
+        }
+    }
+
+    for (node = first; node; node = rb_next(node)) {
+        bh = container_of(node, struct buffer_head, b_rb_node);
+        if (bh->b_blocknr >= block + count) {
+            break;
+        }
+        clear_buffer_dirty(bh);
+    }
+
+    ExReleaseResourceLite(&bdev->bd_bh_lock);
 }
 
 void __lock_buffer(struct buffer_head *bh)

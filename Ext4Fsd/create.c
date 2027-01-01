@@ -712,6 +712,11 @@ Ext2ScanDir (
                               dir_entry->name_len);
             }
             *dentry = de;
+
+        } else if (!NT_SUCCESS(IrpContext->DirStatus)) {
+
+            /* otherwise a second entry with the same name could be created */
+            Status = IrpContext->DirStatus;
         }
 
     } __finally {
@@ -1584,10 +1589,10 @@ Openit:
 
                 } else {
 
-                    if ((LONGLONG)ext3_free_blocks_count(SUPER_BLOCK) <=
+                    if ((LONGLONG)Ext2AvailableBlocks(Vcb) <
                             Ext2TotalBlocks(Vcb, &Irp->Overlay.AllocationSize, NULL)) {
-                        DbgBreak();
                         Status = STATUS_DISK_FULL;
+                        Ext2DeleteFile(IrpContext, Vcb, Fcb, Mcb);
                         __leave;
                     }
 

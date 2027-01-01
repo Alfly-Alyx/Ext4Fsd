@@ -398,6 +398,9 @@ Ext2ReadWriteBlockAsyncCompletionRoutine (
         } else {
 
             pContext->MasterIrp->IoStatus.Information = 0;
+            pContext->MasterIrp->IoStatus.Status = Ext2PagingWriteStatus(
+                pContext->MasterIrp, IsFlagOn(pContext->Flags, EXT2_RW_CONTEXT_WRITE),
+                pContext->MasterIrp->IoStatus.Status);
         }
 
         if (pContext->Vcb) {
@@ -434,6 +437,7 @@ Ext2SubmitBlocks(
     NTSTATUS            Status = STATUS_SUCCESS;
     BOOLEAN             bMasterCompleted = FALSE;
     BOOLEAN             bBugCheck = FALSE;
+    ULONGLONG           Start = 0;
 
     ASSERT(MasterIrp);
 
@@ -508,21 +512,26 @@ Ext2SubmitBlocks(
 
             for (Extent = Chain; Extent != NULL; Extent = Extent->Next) {
 
-                Irp = IoMakeAssociatedIrp(
-                          MasterIrp,
-                          (CCHAR)(Vcb->TargetDeviceObject->StackSize + 1) );
+                do {
+                    Irp = IoMakeAssociatedIrp(
+                              MasterIrp,
+                              (CCHAR)(Vcb->TargetDeviceObject->StackSize + 1) );
+                } while (!Irp && Ext2WaitForMemory(&Start));
 
                 if (!Irp) {
                     Status = STATUS_INSUFFICIENT_RESOURCES;
                     __leave;
                 }
+                Extent->Irp = Irp;
 
-                Mdl = IoAllocateMdl( (PCHAR)MasterIrp->UserBuffer +
-                                     Extent->Offset,
-                                     Extent->Length,
-                                     FALSE,
-                                     FALSE,
-                                     Irp );
+                do {
+                    Mdl = IoAllocateMdl( (PCHAR)MasterIrp->UserBuffer +
+                                         Extent->Offset,
+                                         Extent->Length,
+                                         FALSE,
+                                         FALSE,
+                                         Irp );
+                } while (!Mdl && Ext2WaitForMemory(&Start));
 
                 if (!Mdl)  {
                     Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -567,7 +576,6 @@ Ext2SubmitBlocks(
                     SetFlag(IrpSp->Flags, SL_OVERRIDE_VERIFY_VOLUME);
                 }
 
-                Extent->Irp = Irp;
                 pContext->Blocks += 1;
             }
 
@@ -633,6 +641,15 @@ Ext2SubmitBlocks(
 
             if (bBugCheck) {
                 Ext2BugCheck(EXT2_BUGCHK_BLOCK, 0, 0, 0);
+            }
+
+        } else if (!bBugCheck) {
+
+            /* Nothing was sent to the disk. Status is the error: the one of
+               MasterIrp is still a success. */
+            if (pContext) {
+                Ext2FreePool(pContext, EXT2_RWC_MAGIC);
+                DEC_MEM_COUNT(PS_RW_CONTEXT, pContext, sizeof(EXT2_RW_CONTEXT));
             }
 
         } else {

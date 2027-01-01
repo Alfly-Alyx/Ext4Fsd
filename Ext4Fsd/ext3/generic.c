@@ -965,7 +965,7 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PVOID                buf )
 {
     struct buffer_head *bh = NULL;
-    BOOLEAN             rc;
+    BOOLEAN             rc = FALSE;
 
     __try {
 
@@ -1208,6 +1208,24 @@ Ext2UpdateVcbStat(
     Ext2SaveSuper(IrpContext, Vcb);
 }
 
+/* Free blocks, without those kept for the data that programs already wrote to
+   the cache. When it's written to the disk, the extent tree of the file can need
+   one more block, and the program can't get an error any more. Linux keeps the
+   same number of blocks. Files without extents get all their blocks before. */
+ULONGLONG
+Ext2AvailableBlocks(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG   Free = ext3_free_blocks_count(SUPER_BLOCK);
+    ULONGLONG   Kept = 0;
+
+    if (IsFlagOn(SUPER_BLOCK->s_feature_incompat,
+                 EXT4_FEATURE_INCOMPAT_EXTENTS)) {
+        Kept = min(ext3_blocks_count(SUPER_BLOCK) / 50, 4096);
+    }
+
+    return Free - min(Free, Kept);
+}
+
 NTSTATUS
 Ext2NewBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1239,6 +1257,20 @@ Ext2NewBlock(
     *Block = 0;
 
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
+
+    /* only the pages that the memory manager writes can use all the blocks */
+    if (!IrpContext || !IrpContext->Irp ||
+        !IsFlagOn(IrpContext->Irp->Flags, IRP_PAGING_IO)) {
+
+        ULONGLONG   Available = Ext2AvailableBlocks(Vcb);
+
+        if (Available == 0) {
+            goto errorout;
+        }
+        if (*Number > Available) {
+            *Number = (ULONG)Available;
+        }
+    }
 
     /* validate the hint group and hint block */
     if (GroupHint >= Vcb->sbi.s_groups_count) {
@@ -1460,6 +1492,31 @@ errorout:
     return Status;
 }
 
+/* CcPinRead raises an exception if the disk can't be read or if memory is missing */
+static BOOLEAN
+Ext2PinBitmap(
+    IN PEXT2_VCB            Vcb,
+    IN PLARGE_INTEGER       Offset,
+    OUT PBCB               *Bcb,
+    OUT PVOID              *Buffer
+)
+{
+    BOOLEAN     rc, bMissing;
+    ULONGLONG   Start = 0;
+
+    do {
+        bMissing = FALSE;
+        __try {
+            rc = CcPinRead(Vcb->Volume, Offset, Vcb->BlockSize, PIN_WAIT, Bcb, Buffer);
+        } __except (bMissing = IsMemoryMissing(GetExceptionCode()),
+                    EXCEPTION_EXECUTE_HANDLER) {
+            rc = FALSE;
+        }
+    } while (bMissing && Ext2WaitForMemory(&Start));
+
+    return rc;
+}
+
 NTSTATUS
 Ext2FreeBlock(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1546,16 +1603,11 @@ Again:
         __try {
 
             /* read and initialize bitmap */
-            if (!CcPinRead( Vcb->Volume,
-                            &Offset,
-                            Vcb->BlockSize,
-                            PIN_WAIT,
-                            &BitmapBcb,
-                            &BitmapCache ) ) {
+            if (!Ext2PinBitmap(Vcb, &Offset, &BitmapBcb, &BitmapCache)) {
 
                 DEBUG(DL_ERR, ("Ext2FreeBlock: failed to PinLock bitmap block %xh.\n",
                                bitmap_blk));
-                Status = STATUS_CANT_WAIT;
+                Status = STATUS_INSUFFICIENT_RESOURCES;
                 DbgBreak();
                 __leave;
             }
@@ -1589,7 +1641,9 @@ Again:
 
         Ext2SaveGroup(IrpContext, Vcb, Group);
 
-        /* remove dirty MCB to prevent Volume's lazy writing. */
+        /* remove dirty MCB to prevent Volume's lazy writing. A buffer that is
+           still dirty would add it again when it's released. */
+        forget_freed_blocks(&Vcb->bd, Block, Count);
         if (Ext2RemoveBlockExtent(Vcb, NULL, Block, Count)) {
         } else {
             DbgBreak();

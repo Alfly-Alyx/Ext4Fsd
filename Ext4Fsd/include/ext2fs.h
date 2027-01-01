@@ -1010,6 +1010,7 @@ typedef struct _EXT2_FCB {
 
 #define FCB_FROM_POOL               0x00000001
 #define FCB_PAGE_FILE               0x00000002
+#define FCB_MAPPED_TO_WRITE         0x00000010  /* by a program, now or before */
 #define FCB_FILE_MODIFIED           0x00000020
 
 #define FCB_ALLOC_IN_CREATE         0x00000080
@@ -1236,6 +1237,9 @@ typedef struct ext2_icb {
 
     // The exception code when an exception is in progress
     NTSTATUS            ExceptionCode;
+
+    // Why a part of a directory couldn't be read by ext3_find_entry
+    NTSTATUS            DirStatus;
 
 } EXT2_IRP_CONTEXT, *PEXT2_IRP_CONTEXT;
 
@@ -1888,6 +1892,15 @@ Ext2MapExtent(
     );
 
 NTSTATUS
+Ext2FillExtentHoles(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Start,
+    IN ULONG                End
+);
+
+NTSTATUS
 Ext2ExpandExtent(
     PEXT2_IRP_CONTEXT IrpContext,
     PEXT2_VCB         Vcb,
@@ -2175,6 +2188,9 @@ Ext2UpdateVcbStat(
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb
 );
+
+ULONGLONG
+Ext2AvailableBlocks(IN PEXT2_VCB Vcb);
 
 NTSTATUS
 Ext2NewBlock(
@@ -2477,6 +2493,13 @@ Ext2TruncateFile (
     PEXT2_VCB Vcb,
     PEXT2_MCB Mcb,
     PLARGE_INTEGER AllocationSize );
+
+VOID
+Ext2FreeNewBlocks (
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB Vcb,
+    IN PEXT2_FCB Fcb,
+    IN LONGLONG OldAllocation );
 
 NTSTATUS
 Ext2IsFileRemovable(
@@ -3214,6 +3237,34 @@ Ext2SplitSurrogates(
 VOID
 Ext2Sleep(ULONG ms);
 
+/* Nothing is wrong with the disk, it can be tried again. A flush of the cache gives
+   STATUS_FILE_LOCK_CONFLICT for a page that waits for memory. */
+#define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
+                                 (Status) == STATUS_NO_MEMORY || \
+                                 (Status) == STATUS_WORKING_SET_QUOTA || \
+                                 (Status) == STATUS_FILE_LOCK_CONFLICT)
+
+/* A page of the cache that can't be written because memory is missing must stay
+   modified. With this status, the cache manager and the memory manager write it
+   later: fastfat uses it when a page must not be written now. */
+#define Ext2PagingWriteStatus(Irp, Write, Status) \
+    (((Write) && IsFlagOn((Irp)->Flags, IRP_PAGING_IO) && IsMemoryMissing(Status)) ? \
+     STATUS_FILE_LOCK_CONFLICT : (Status))
+
+BOOLEAN
+Ext2WaitForMemory(IN OUT PULONGLONG Start);
+
+BOOLEAN
+Ext2IsMemoryAvailable(VOID);
+
+PVOID
+Ext2AllocateFromList(IN PNPAGED_LOOKASIDE_LIST List);
+
+/* Is this allocation done again by Ext2AllocatePool when memory is missing? Not the
+   large ones, nor those for the requests to the disk that the caller does again. */
+#define Ext2IsPoolWaiting(Size, Tag) ((Size) <= 64 * 1024 && \
+                                      (Tag) != 'EK2E' && (Tag) != 'SJ2E')
+
 int Ext2LinuxError (NTSTATUS Status);
 NTSTATUS Ext2WinntError(int rc);
 
@@ -3530,6 +3581,27 @@ Ext2ZeroCache (
     IN PLARGE_INTEGER End,
     IN BOOLEAN Wait,
     OUT PBOOLEAN Done );
+
+NTSTATUS
+Ext2ZeroBlocks (
+    IN PEXT2_VCB        Vcb,
+    IN ULONGLONG        Block,
+    IN ULONG            Number
+    );
+
+BOOLEAN
+Ext2IsRangeMapped (
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_MCB        Mcb,
+    IN LONGLONG         Offset,
+    IN ULONG            Length
+    );
+
+VOID
+Ext2FlushMappedData (
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          Offset
+);
 
 BOOLEAN
 Ext2ZeroData (

@@ -530,6 +530,8 @@ Ext2ZeroBeforeNewEnd (
                                        (ULONGLONG)BLOCK_SIZE);
     }
 
+    Ext2FlushMappedData(Fcb, End.QuadPart);
+
     /* extents have a mark for the blocks that were never written */
     if (INODE_HAS_EXTENT(Fcb->Inode) ||
         End.QuadPart >= Fcb->Header.FileSize.QuadPart ||
@@ -865,10 +867,15 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             if (AllocationSize.QuadPart > Fcb->Header.AllocationSize.QuadPart) {
 
+                LARGE_INTEGER OldSize = Fcb->Header.AllocationSize;
+
                 Status = Ext2ExpandFile(IrpContext, Vcb, Mcb, &AllocationSize); 
                 Fcb->Header.AllocationSize = AllocationSize;
                 NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
                 SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, OldSize.QuadPart);
+                }
 
             } else if (AllocationSize.QuadPart < Fcb->Header.AllocationSize.QuadPart) {
 
@@ -973,6 +980,9 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                              );
                 NotifyFilter = FILE_NOTIFY_CHANGE_SIZE;
                 SetLongFlag(Fcb->Flags, FCB_ALLOC_IN_SETINFO);
+                if (!NT_SUCCESS(Status)) {
+                    Ext2FreeNewBlocks(IrpContext, Vcb, Fcb, OldSize.QuadPart);
+                }
 
 
             } else if (NewSize.QuadPart == OldSize.QuadPart) {
@@ -1373,6 +1383,31 @@ Ext2TruncateFile(
     return status;
 }
 
+/* The volume was too full to make a file longer: give back the blocks that were
+   found, so that no commit keeps them after the end of the file */
+VOID
+Ext2FreeNewBlocks(
+    IN PEXT2_IRP_CONTEXT IrpContext,
+    IN PEXT2_VCB         Vcb,
+    IN PEXT2_FCB         Fcb,
+    IN LONGLONG          OldAllocation
+)
+{
+    LARGE_INTEGER   Size;
+
+    Size.QuadPart = CEILING_ALIGNED(ULONGLONG,
+                                    (ULONGLONG)Fcb->Header.FileSize.QuadPart,
+                                    (ULONGLONG)BLOCK_SIZE);
+    if (Size.QuadPart < OldAllocation) {
+        Size.QuadPart = OldAllocation;
+    }
+
+    if (Fcb->Header.AllocationSize.QuadPart > Size.QuadPart) {
+        Ext2TruncateFile(IrpContext, Vcb, Fcb->Mcb, &Size);
+        Fcb->Header.AllocationSize = Size;
+    }
+}
+
 NTSTATUS
 Ext2IsFileRemovable(
     IN PEXT2_IRP_CONTEXT    IrpContext,
@@ -1641,6 +1676,12 @@ Ext2SetRenameInfo(
                  &ExistingMcb,
                  0
              );
+
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
 
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
@@ -2004,6 +2045,12 @@ Ext2SetLinkInfo(
 
     Status = Ext2LookupFile(IrpContext, Vcb, &FileName,
                             TargetMcb, &ExistingMcb, 0);
+    /* without an answer, a second entry with the same name could be created */
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_FILE &&
+        Status != STATUS_OBJECT_NAME_NOT_FOUND) {
+        goto errorout;
+    }
+
     if (NT_SUCCESS(Status) && ExistingMcb != Mcb) {
 
         if (!ReplaceIfExists) {

@@ -228,7 +228,9 @@ Ext2FastIoWrite (
 
         if (IsWritingToEof(*FileOffset) ||
             Fcb->Header.ValidDataLength.QuadPart < FileOffset->QuadPart + Length ||
-            Fcb->Header.FileSize.QuadPart < FileOffset->QuadPart + Length ) {
+            Fcb->Header.FileSize.QuadPart < FileOffset->QuadPart + Length ||
+            !Ext2IsRangeMapped(Fcb->Vcb, Fcb->Mcb, FileOffset->QuadPart, Length)) {
+            /* in a hole, blocks must be allocated first */
             Status = FALSE;
             __leave;
         }
@@ -1003,6 +1005,11 @@ Ext2AcquireForCreateSection (
         ExAcquireResourceExclusiveLite(Fcb->Header.Resource, TRUE);
     }
 
+    /* the protection isn't known here */
+    if (Fcb->Identifier.Type == EXT2FCB) {
+        SetLongFlag(Fcb->Flags, FCB_MAPPED_TO_WRITE);
+    }
+
     DEBUG(FASTIO_DEBUG_LEVEL, ("Ext2AcquireForCreateSection:  Fcb=%p\n", Fcb));
 }
 
@@ -1119,6 +1126,13 @@ Ext2PreAcquireForCreateSection(
         status = STATUS_FILE_LOCKED_WITH_ONLY_READERS;
     } else {
         status = STATUS_FILE_LOCKED_WITH_WRITERS;
+    }
+
+    if (cd->Parameters.AcquireForSectionSynchronization.SyncType == SyncTypeCreateSection &&
+        (cd->Parameters.AcquireForSectionSynchronization.PageProtection &
+         (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) &&
+        Fcb->Identifier.Type == EXT2FCB) {
+        SetLongFlag(Fcb->Flags, FCB_MAPPED_TO_WRITE);
     }
 
     return status;

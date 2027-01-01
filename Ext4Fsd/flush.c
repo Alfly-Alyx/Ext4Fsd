@@ -91,6 +91,11 @@ Ext2FlushFile (
         CcFlushCache(&(Fcb->SectionObject), NULL, 0, &IoStatus);
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
+        /* see Ext2PagingWriteStatus: no program has locked the file */
+        if (IoStatus.Status == STATUS_FILE_LOCK_CONFLICT) {
+            IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+
     } __finally {
 
         /* do cleanup here */
