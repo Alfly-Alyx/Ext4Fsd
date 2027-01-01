@@ -2708,7 +2708,11 @@ Ext2MountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         Status = Ext2LoadSuper(Vcb, TRUE, &Ext2Sb);
         if (!NT_SUCCESS(Status)) {
             Vcb = NULL;
-            Status = STATUS_UNRECOGNIZED_VOLUME;
+            /* without memory nobody knows what it is: it must not be mounted as
+               an unknown volume, that Windows offers to format */
+            if (Status != STATUS_INSUFFICIENT_RESOURCES) {
+                Status = STATUS_UNRECOGNIZED_VOLUME;
+            }
             __leave;
         }
         ASSERT (NULL != Ext2Sb);
