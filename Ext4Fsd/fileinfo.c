@@ -683,8 +683,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
 
             /* Pages can stay in memory after the last handle was closed. The
                cache manager only drops those after the new end of the file if
-               it has a cache map. */
-            if ((FileInformationClass == FileAllocationInformation ||
+               it has a cache map. This isn't done for a paging request: with
+               it the memory manager makes a file longer while it creates the
+               section, and a new cache map would wait for that section. */
+            if (!IsFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+                (FileInformationClass == FileAllocationInformation ||
                  (FileInformationClass == FileEndOfFileInformation &&
                   !IoStackLocation->Parameters.SetFile.AdvanceOnly)) &&
                 !IsDirectory(Fcb) && !IsSpecialFile(Fcb) &&
@@ -702,7 +705,8 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
             /* When the size is reduced, the cache manager writes the page with the
                new end of the file. This makes everything before it valid, so
                this must not be old data of the disk. */
-            if ((FileInformationClass == FileAllocationInformation ||
+            if (!IsFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+                (FileInformationClass == FileAllocationInformation ||
                  (FileInformationClass == FileEndOfFileInformation &&
                   !IoStackLocation->Parameters.SetFile.AdvanceOnly)) &&
                 !IsDirectory(Fcb) && !IsSpecialFile(Fcb) &&
