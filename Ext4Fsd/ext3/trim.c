@@ -62,6 +62,11 @@ extern PEXT2_GLOBAL Ext2Global;
 /* groups that FSCTL_EXT2_TRIM_FREE_SPACE handles before it returns */
 #define EXT2_TRIM_MAX_GROUPS    16
 
+/* Some devices only free whole units, and only if one range covers them: 32 MB
+   for the default VHDX file of a virtual machine. The free space is split on
+   their boundaries. Must be a power of 2. */
+#define EXT2_TRIM_UNIT          (32 * 1024 * 1024)
+
 /* ranges in Trim.Pending. They are forgotten if there are more. */
 #define EXT2_TRIM_MAX_PENDING   65536
 
@@ -114,6 +119,7 @@ Ext2TrimSetup(IN PEXT2_VCB Vcb)
 {
     STORAGE_PROPERTY_QUERY      Query;
     DEVICE_TRIM_DESCRIPTOR      Trim;
+    PARTITION_INFORMATION_EX    Partition;
     ULONG                       Size = sizeof(Trim);
     NTSTATUS                    Status;
 
@@ -132,6 +138,14 @@ Ext2TrimSetup(IN PEXT2_VCB Vcb)
                                &Trim, &Size);
 
     if (NT_SUCCESS(Status) && Size >= sizeof(Trim) && Trim.TrimEnabled) {
+        Size = sizeof(Partition);
+        Status = Ext2DiskIoControl(Vcb->TargetDeviceObject,
+                                   IOCTL_DISK_GET_PARTITION_INFO_EX,
+                                   NULL, 0, &Partition, &Size);
+        if (NT_SUCCESS(Status)) {
+            Vcb->Trim.Offset = Partition.StartingOffset.QuadPart;
+        }
+
         Vcb->Trim.WorkItem = IoAllocateWorkItem(Vcb->DeviceObject);
         Vcb->TrimEnabled = (Vcb->Trim.WorkItem != NULL);
     }
@@ -274,8 +288,28 @@ Ext2TrimHideRequests(
     }
 }
 
-/* Add free blocks to a request. From now on they can't be allocated, so
-   Vcb->MetaBlock must be held exclusive until Ext2TrimBegin was called. */
+/* Does a block follow the last one of the request ? */
+static BOOLEAN
+Ext2TrimIsNext(
+    IN PEXT2_VCB        Vcb,
+    IN PEXT2_TRIM_WORK  Work,
+    IN ULONGLONG        Block
+)
+{
+    PDEVICE_DATA_SET_RANGE  Range;
+
+    if (Work->Count == 0) {
+        return FALSE;
+    }
+    Range = &Work->Request.Ranges[Work->Count - 1];
+
+    return ((ULONGLONG)Range->StartingOffset + Range->LengthInBytes ==
+            Block << BLOCK_BITS);
+}
+
+/* Add free blocks to a request, after those that it already has. From now on
+   they can't be allocated, so Vcb->MetaBlock must be held exclusive until
+   Ext2TrimBegin was called. */
 static VOID
 Ext2TrimAdd(
     IN PEXT2_VCB            Vcb,
@@ -286,13 +320,55 @@ Ext2TrimAdd(
 {
     PDEVICE_DATA_SET_RANGE  Range = &Work->Request.Ranges[Work->Count];
 
+    Work->Blocks += Number;
+
+    /* the free blocks at the end of a group can go on in the next one */
+    if (Ext2TrimIsNext(Vcb, Work, Block)) {
+        Range[-1].LengthInBytes += Number << BLOCK_BITS;
+        return;
+    }
+
     ASSERT(Work->Count < EXT2_TRIM_RANGES);
 
     Range->StartingOffset = (LONGLONG)(Block << BLOCK_BITS);
     Range->LengthInBytes = Number << BLOCK_BITS;
 
     Work->Count++;
-    Work->Blocks += Number;
+}
+
+/* A request ends before block End, but the blocks after it are or can be free
+   too. Leave the last part of a unit to the next request, which will cover all of
+   it. Returns the block after the request. */
+static ULONGLONG
+Ext2TrimAlignEnd(
+    IN PEXT2_VCB            Vcb,
+    IN OUT PEXT2_TRIM_WORK  Work,
+    IN ULONGLONG            End
+)
+{
+    PDEVICE_DATA_SET_RANGE  Range;
+    LONGLONG                Aligned;
+    ULONGLONG               Number;
+
+    if (!Ext2TrimIsNext(Vcb, Work, End)) {
+        return End;
+    }
+    Range = &Work->Request.Ranges[Work->Count - 1];
+
+    Aligned = (LONGLONG)(End << BLOCK_BITS) + Vcb->Trim.Offset;
+    Aligned &= ~(LONGLONG)(EXT2_TRIM_UNIT - 1);
+    Aligned -= Vcb->Trim.Offset;
+
+    /* nothing would be left, or the volume isn't aligned to its blocks */
+    if (Aligned <= Range->StartingOffset || (Aligned & (BLOCK_SIZE - 1))) {
+        return End;
+    }
+
+    Number = End - ((ULONGLONG)Aligned >> BLOCK_BITS);
+    Range->LengthInBytes -= Number << BLOCK_BITS;
+    Work->Blocks -= Number;
+
+    return End - Number;
 }
 
 static VOID
@@ -411,8 +487,13 @@ Ext2TrimTakePending(
             continue;
         }
 
-        Ext2TrimAdd(Vcb, Work, Vbn - 1,
-                    min((ULONGLONG)Length, Limit - Work->Blocks));
+        if ((ULONGLONG)Length > Limit - Work->Blocks) {
+            Length = (LONGLONG)(Limit - Work->Blocks);
+            Ext2TrimAdd(Vcb, Work, Vbn - 1, Length);
+            Ext2TrimAlignEnd(Vcb, Work, Vbn - 1 + Length);
+            break;
+        }
+        Ext2TrimAdd(Vcb, Work, Vbn - 1, Length);
     }
 }
 
@@ -718,31 +799,29 @@ errorout:
     return Status;
 }
 
-/* Begin a request for free blocks in the range [*Next, End) of the volume, that
-   are in the same group. *Next is moved after them, or to the next group if there
-   are no others. Journal.Lock must be held exclusive. */
+/* Begin a request for the free blocks in the range [*Next, End) of the volume,
+   and move *Next after what was handled. The caller stops at End, bMore tells if
+   it's not the end of what has to be trimmed. Journal.Lock must be held
+   exclusive. */
 static NTSTATUS
 Ext2TrimChooseFree(
     IN PEXT2_VCB        Vcb,
     IN OUT PULONGLONG   Next,
     IN ULONGLONG        End,
+    IN BOOLEAN          bMore,
     IN ULONGLONG        Minimum,
     OUT PEXT2_TRIM_WORK Work,
     IN PULONG           Buffer
 )
 {
     RTL_BITMAP  Bitmap;
-    ULONGLONG   First, Limit;
-    ULONG       Group = 0, From, To, Index, Number;
-    NTSTATUS    Status;
+    ULONGLONG   First, Limit, Block = *Next;
+    ULONG       Group, From, To, Index, Number;
+    BOOLEAN     bFull = FALSE;
+    NTSTATUS    Status = STATUS_SUCCESS;
 
     Work->Count = 0;
     Work->Blocks = 0;
-
-    if (*Next > EXT2_FIRST_DATA_BLOCK) {
-        Group = (ULONG)((*Next - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP);
-    }
-    First = (ULONGLONG)Group * BLOCKS_PER_GROUP + EXT2_FIRST_DATA_BLOCK;
 
     /* no block can be allocated while this is held */
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
@@ -759,50 +838,80 @@ Ext2TrimChooseFree(
         Status = STATUS_DEVICE_BUSY;
         goto errorout;
     }
+    Limit = max(Limit, 1);
 
-    Status = Ext2TrimLoadBitmap(Vcb, Group, Buffer, &Bitmap);
-    if (!NT_SUCCESS(Status)) {
-        goto errorout;
+    while (Block < End && !bFull) {
+
+        Group = 0;
+        if (Block > EXT2_FIRST_DATA_BLOCK) {
+            Group = (ULONG)((Block - EXT2_FIRST_DATA_BLOCK) / BLOCKS_PER_GROUP);
+        }
+        First = (ULONGLONG)Group * BLOCKS_PER_GROUP + EXT2_FIRST_DATA_BLOCK;
+        if (First >= End) {
+            Block = End;
+            break;
+        }
+
+        Status = Ext2TrimLoadBitmap(Vcb, Group, Buffer, &Bitmap);
+        if (!NT_SUCCESS(Status)) {
+            goto errorout;
+        }
+
+        From = (Block > First) ? (ULONG)(Block - First) : 0;
+        To = (ULONG)min(Bitmap.SizeOfBitMap, End - First);
+
+        while (From < To) {
+            Number = RtlFindNextForwardRunClear(&Bitmap, From, &Index);
+            if (Number == 0 || Index >= To) {
+                From = To;
+                break;
+            }
+            Number = min(Number, To - Index);
+            From = Index + Number;
+            if (Number < Minimum) {
+                continue;
+            }
+            if (Work->Blocks >= Limit ||
+                (Work->Count == EXT2_TRIM_RANGES &&
+                 !Ext2TrimIsNext(Vcb, Work, First + Index))) {
+                From = Index;
+                bFull = TRUE;
+                break;
+            }
+            if (Number > Limit - Work->Blocks) {
+                Number = (ULONG)(Limit - Work->Blocks);
+                From = Index + Number;
+                bFull = TRUE;
+            }
+            Ext2TrimAdd(Vcb, Work, First + Index, Number);
+            if (bFull) {
+                break;
+            }
+        }
+
+        if (bFull) {
+            Block = First + From;
+        } else {
+            Block = min(End, First + BLOCKS_PER_GROUP);
+        }
     }
 
-    From = (*Next > First) ? (ULONG)(*Next - First) : 0;
-    To = (ULONG)min(Bitmap.SizeOfBitMap, End - First);
-
-    while (From < To) {
-        Number = RtlFindNextForwardRunClear(&Bitmap, From, &Index);
-        if (Number == 0 || Index >= To) {
-            From = To;
-            break;
-        }
-        Number = min(Number, To - Index);
-        From = Index + Number;
-        if (Number < Minimum) {
-            continue;
-        }
-        if (Work->Count == EXT2_TRIM_RANGES || Work->Blocks >= Limit) {
-            From = Index;
-            break;
-        }
-        if (Number > Limit - Work->Blocks) {
-            Number = (ULONG)(Limit - Work->Blocks);
-            From = Index + Number;
-        }
-        Ext2TrimAdd(Vcb, Work, First + Index, Number);
+    if (bFull || bMore) {
+        Block = Ext2TrimAlignEnd(Vcb, Work, Block);
     }
 
     if (Work->Count) {
         Ext2TrimBegin(Vcb, Work);
     }
-
-    if (From < To) {
-        *Next = First + From;
-    } else {
-        *Next = min(End, First + BLOCKS_PER_GROUP);
-    }
+    *Next = Block;
 
 errorout:
 
     ExReleaseResourceLite(&Vcb->MetaBlock);
+
+    if (!NT_SUCCESS(Status)) {
+        Work->Count = 0;
+    }
 
     return Status;
 }
@@ -854,7 +963,8 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_TRIM_OUTPUT           Output;
     PEXT2_TRIM_WORK             Work = NULL;
     PULONG                      Buffer = NULL;
-    ULONGLONG                   Start, End, Next, Last, Trimmed = 0;
+    ULONGLONG                   Start, End, Next, Last, Unit, Trimmed = 0;
+    BOOLEAN                     bMore;
     ULONG                       Tries = 0;
     NTSTATUS                    Status = STATUS_SUCCESS;
 
@@ -920,10 +1030,12 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
 
         Last = min(End, Start + (ULONGLONG)EXT2_TRIM_MAX_GROUPS *
                                 BLOCKS_PER_GROUP);
+        Unit = EXT2_TRIM_UNIT >> BLOCK_BITS;
 
         while (TRUE) {
 
             Work->Count = 0;
+            bMore = FALSE;
 
             /* no operation can be in progress: a block must not be trimmed
                between its allocation and its use, or while a bitmap is being
@@ -932,7 +1044,8 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
 
             Status = Ext2TrimCheckVolume(Vcb);
             if (NT_SUCCESS(Status) && Next < Last) {
-                Status = Ext2TrimChooseFree(Vcb, &Next, Last,
+                bMore = (Last < End);
+                Status = Ext2TrimChooseFree(Vcb, &Next, Last, bMore,
                                             max(Input.MinimumClusters, 1),
                                             Work, Buffer);
             }
@@ -956,7 +1069,8 @@ Ext2TrimFreeSpace(IN PEXT2_IRP_CONTEXT IrpContext)
                 Trimmed += Work->Blocks;
             }
 
-            if (Next >= Last) {
+            /* the next call goes on from the last whole unit */
+            if (Next >= Last || (bMore && Next + Unit > Last)) {
                 break;
             }
         }
