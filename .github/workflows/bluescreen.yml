@@ -22,9 +22,13 @@ jobs:
             foreach ($f in Get-ChildItem x -Recurse -Filter 'Ext2Fsd*.sys') { $b = [IO.File]::ReadAllBytes($f.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); if ($m -eq 0x8664) { Copy-Item $f.FullName up\Ext2Fsd.sys } }
           } else {
             git log -1 --oneline
-            # the test "flush": one tick more for each file that is flushed with the volume, in all versions
-            $f = "$pwd\Ext4Fsd\flush.c"; $t = [IO.File]::ReadAllText($f); $r = [regex]'(?<=Ext2FlushFile\(IrpContext, Fcb, NULL\);)'
-            if ($r.Matches($t).Count -ne 1) { exit 1 }; [IO.File]::WriteAllText($f, $r.Replace($t, ' { LARGE_INTEGER Tick; Tick.QuadPart = -10000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); }')); git diff
+            # the test "flush": one tick more for each file that is flushed with the volume; the thread that frees the
+            # Fcbs looks each second and after 2 seconds, not 20 and 120. In all versions
+            foreach ($e in @('flush.c', 'Ext2FlushFile(IrpContext, Fcb, NULL);', 'Ext2FlushFile(IrpContext, Fcb, NULL); { LARGE_INTEGER Tick; Tick.QuadPart = -10000; KeDelayExecutionThread(KernelMode, FALSE, &Tick); }'),
+                           @('memory.c', '(LONGLONG)-10*1000*1000*20;', '(LONGLONG)-10*1000*1000;'), @('memory.c', 'Timeout.QuadPart = Timeout.QuadPart * 2;', 'Timeout.QuadPart = (LONGLONG)-10*1000*1000;'),
+                           @('memory.c', 'Fcb->TsDrop.QuadPart + 10*1000*1000*120', 'Fcb->TsDrop.QuadPart + 10*1000*1000*2')) {
+              $f = "$pwd\Ext4Fsd\$($e[0])"; $t = [IO.File]::ReadAllText($f); "$($e[1]) : $(($t -split [regex]::Escape($e[1])).Count - 1)"; [IO.File]::WriteAllText($f, $t.Replace($e[1], $e[2])) }
+            git diff; if ((git diff --numstat | % { [int]($_ -split '\s+')[0] } | measure -Sum).Sum -lt 4) { exit 1 }
             msbuild Ext4Fsd\Ext4Fsd.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$pwd\" /p:SignMode=Off /v:m
             if ($LASTEXITCODE) { exit 1 }
             $s = Get-ChildItem . -Recurse -Filter Ext2Fsd.sys | select -First 1; Copy-Item $s.FullName up\Ext2Fsd.sys
