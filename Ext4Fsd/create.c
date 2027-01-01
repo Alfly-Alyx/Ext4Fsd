@@ -1626,6 +1626,9 @@ Openit:
             if (DeleteOnClose)
                 SetLongFlag(Ccb->Flags, CCB_DELETE_ON_CLOSE);
 
+            if (IsFlagOn(Options, FILE_WRITE_THROUGH))
+                SetLongFlag(Ccb->Flags, CCB_WRITE_THROUGH);
+
             if (SymLink)
                 Ccb->filp.f_dentry = SymLink->de;
             else
