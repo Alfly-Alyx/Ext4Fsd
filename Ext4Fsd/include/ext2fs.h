@@ -2380,7 +2380,8 @@ Ext2UserFsRequest (IN PEXT2_IRP_CONTEXT IrpContext);
 BOOLEAN
 Ext2IsMediaWriteProtected (
     IN PEXT2_IRP_CONTEXT   IrpContext,
-    IN PDEVICE_OBJECT TargetDevice
+    IN PDEVICE_OBJECT TargetDevice,
+    IN BOOLEAN        Unknown
 );
 
 NTSTATUS
