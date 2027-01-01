@@ -21,7 +21,7 @@ jobs:
             powershell -NoProfile -Command "`$ErrorActionPreference = 'Stop'; Add-Type -Path $("'" + ($f -join "','") + "'") -ReferencedAssemblies System.dll, System.Core.dll"; if ($LASTEXITCODE) { exit 1 } } }
       - shell: pwsh
         working-directory: s
-        run: New-Item -ItemType Junction ci -Target ..\b | Out-Null; & .\ci\batch\build.ps1
+        run: Copy-Item ..\b ci -Recurse; & .\ci\batch\build.ps1
       - uses: actions/upload-artifact@v4
         with: { name: sys, path: s/up, retention-days: 1 }
   vm:

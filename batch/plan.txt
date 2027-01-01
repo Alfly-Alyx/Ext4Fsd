@@ -9,3 +9,4 @@ p3|defrag|std|80|busy
 p3|defrag|std|40|grow1
 p4|leak|std|104|next 'usb busy,refused'
 p4|journal|std|100|pulls
+p2|write-error|std|60|kept dm

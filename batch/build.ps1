@@ -10,7 +10,7 @@ msbuild $v "/p:SolutionDir=$top\vf\" /p:Configuration=Release /p:Platform=x64 /p
 Copy-Item (Get-ChildItem vf -Recurse -Filter defrag.com | select -First 1).FullName up\common\volformat.com
 $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Ext4Fsd test' -CertStoreLocation Cert:\CurrentUser\My
 [IO.File]::WriteAllBytes("$top\up\common\test.cer", $c.Export('Cert'))
-foreach ($n in Get-Content ci\batch\plan.txt | ? { $_ -match '^[a-z0-9]+\|' } | % { $_.Split('|')[2] } | sort -Unique) {
+foreach ($n in Get-Content ci\batch\plan.txt | ? { $_ -match '^[a-z0-9]+\|' } | % { $_.Split('|')[2] } | Sort-Object -Unique) {
   "##### $n"; git worktree add -q -f --detach "$top\w-$n" $sha; $s = "$top\w-$n"
   if ($n -in 'memory', 'shortage') { python ci\journal\faults.py $s $n } elseif ($n -like 'aim*') { python ci\journal\aims.py $s $n } elseif ($n -eq 'strace') { python ci\write-error\trace.py $s } elseif ($n -ne 'std') { throw "unknown driver $n" }
   if ($LASTEXITCODE) { throw "FAILED patch $n" }
