@@ -1,11 +1,5 @@
 # names in a directory that is reached through a link : ext volume compared with NTFS
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class M { [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool MoveFileExW(string a, string b, int f);
- [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateHardLinkW(string a, string b, IntPtr s);
- static string E(bool b) { return b ? "ok" : "error " + Marshal.GetLastWin32Error(); }
- public static string Mv(string a, string b, int f) { return E(MoveFileExW(a, b, f)); } public static string Ln(string a, string b) { return E(CreateHardLinkW(a, b, IntPtr.Zero)); } }
-'@
+. C:\t\path-types.ps1
 function Files($d) { (@(Get-ChildItem -LiteralPath $d -Recurse -Force | ? { !($_.Attributes -band 0x400) } | % { $n = $_.FullName.Substring($d.Length + 1); if ($_.PSIsContainer) { "$n\" } else { "$n=$([IO.File]::ReadAllText($_.FullName))" } } | sort)) -join ' ' }
 function PSame($name, [scriptblock]$do) { $v = foreach ($r in 'C:\pt', 'X:\pt') { try { "$(& $do $r | select -Last 1) : $(Files $r)" } catch { "exception $($_.Exception.GetBaseException().Message) : $(Files $r)" -replace '[CX]:', '' } }
   # NTFS refuses with 32 (Server 2022) or 87 (Server 2025) right below the directory, with 5 deeper
