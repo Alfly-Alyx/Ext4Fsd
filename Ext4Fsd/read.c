@@ -163,7 +163,7 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         if (Ccb != NULL && !PagingIo) {
 
             if (IsVcbJournaling(Vcb) &&
-                !FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE) &&
+                !FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE | CCB_VOLUME_DASD_FLUSH) &&
                 !FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
 
                 if (!IsFlagOn(IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT)) {
@@ -181,13 +181,14 @@ Ext2ReadVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             }
             MainResourceAcquired = TRUE;
 
-            if (!FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE)) {
+            if (!FlagOn(Ccb->Flags, CCB_VOLUME_DASD_PURGE | CCB_VOLUME_DASD_FLUSH)) {
 
                 if (!FlagOn(Vcb->Flags, VCB_VOLUME_LOCKED)) {
                     Ext2FlushVolume(IrpContext, Vcb, FALSE);
                 }
 
-                SetFlag(Ccb->Flags, CCB_VOLUME_DASD_PURGE);
+                /* the first write must still purge the cache */
+                SetFlag(Ccb->Flags, CCB_VOLUME_DASD_FLUSH);
             }
 
             ExReleaseResourceLite(&Vcb->MainResource);
