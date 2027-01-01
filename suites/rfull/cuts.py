@@ -20,7 +20,7 @@ def test(p, name):
     a = sh('e2fsck', '-fn', q).returncode; r = sh('e2fsck', '-fy', q); m = tempfile.mkdtemp(); bad = -1
     if sh('mount', '-o', 'loop,ro', q, m).returncode == 0:
         y = sh('md5sum', '-c', '--quiet', 'all.md5', cwd=m); bad = sum(l.endswith('FAILED') or 'FAILED open' in l for l in y.stdout.splitlines()); bad = bad or (y.returncode and 9999); sh('umount', m)
-    os.rmdir(m); os.remove(q); return name, len(part), a, r.returncode, bad, r.stdout[-400:]
+    os.rmdir(m); os.remove(q); return name, len(part), a, r.returncode, bad, r.stdout[-400:] + (' '.join(l for l in y.stdout.splitlines() if 'FAILED' in l)[:120] if bad > 0 else '')
 for disk in sys.argv[1:]:
     log = '%s/%s.log' % (W, disk); info = [(i, fl, len(d)) for i, _, fl, d in entries(log)]; writes = [i for i, fl, n in info if n]; fl = [i for i, f, n in info if f & 1]
     if not writes: print('FAIL %s: no writes' % disk); failed = True; continue
