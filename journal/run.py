@@ -230,7 +230,7 @@ for i, (s, m) in enumerate(sata): c += ['-drive', 'if=none,id=s%d,format=raw,fil
 c += ['-msg', 'timestamp=on']
 c += ['-device', 'ich9-ahci,id=ahci2', '-device', 'ich9-ahci,id=ahci3']
 for i, (s, m) in enumerate(cuts): c += ['-blockdev', 'driver=file,node-name=f%d,filename=%s/%s.raw' % (i, W, s), '-blockdev', 'driver=raw,node-name=r%d,file=f%d' % (i, i), '-blockdev', 'driver=file,node-name=l%d,filename=%s/%s.log' % (i, W, s),
-      '-blockdev', 'driver=blklogwrites,node-name=w%d,file=r%d,log=l%d,log-sector-size=512' % (i, i, i), '-device', 'ide-hd,bus=ahci2.%d,drive=w%d,serial=%s' % (i, i, s)]
+      '-blockdev', 'driver=blklogwrites,node-name=w%d,file=r%d,log=l%d,log-sector-size=512' % (i, i, i), '-device', 'ide-hd,bus=ahci%d.%d,drive=w%d,serial=%s' % (*((2, i) if i < 6 else (3, i - 4)), i, s)] # 6 ports each
 for s, _ in cuts: open('%s/%s.log' % (W, s), 'wb').close()
 for i, s in enumerate(lossy if BLOCKS else {}): c += ['-blockdev', 'driver=nbd,node-name=n%d,server.type=inet,server.host=127.0.0.1,server.port=%d,cache.direct=on' % (i, lossy[s].port), '-device', 'ide-hd,bus=ahci3.%d,drive=n%d,serial=%s,write-cache=on' % (i, i, s)]
 q = subprocess.Popen(c); time.sleep(3); assert q.poll() is None
