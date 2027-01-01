@@ -88,7 +88,7 @@ def do(*c, t=60, quiet=False):
 def ps(script, t=90): return do('ps', base64.b64encode(("$ProgressPreference='SilentlyContinue';" + script).encode('utf-16le')).decode(), t=t, quiet=True)
 def recover(tag):
     """After a hang: keep the screen, force a memory dump, then start Windows again."""
-    global resets; resets += 1; screen(tag + '-hang'); mon('nmi'); last = None; same = 0
+    global resets; resets += 1; screen(tag + '-hang'); c = open(W + '/s.ppm', 'rb').read()[-3:]; rec(tag, 'BLUE SCREEN' if c[2] > 180 and c[0] < 40 else 'no blue screen'); mon('nmi'); last = None; same = 0
     for i in range(40):
         time.sleep(10); mon('screendump %s/s.ppm' % W); time.sleep(1); h = hashlib.md5(open(W + '/s.ppm', 'rb').read()).hexdigest(); same = same + 1 if h == last else 0; last = h
         if same >= 5: break
@@ -250,7 +250,7 @@ TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D'
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
-ONLY and 'part1' not in ONLY and 'part2' not in ONLY and TESTS.extend([('refused again', refused, 'WERR', 'W'), ('NTFS refuses', refused, 'WERN', 'P'), ('NTFS forced', forced, 'NTFS', 'N')]); PART += 1; TESTS.insert(4, ('owned OWNR', simple, 'owned', 'OWNR', 'Q', 400))
+ONLY and 'part1' not in ONLY and 'part2' not in ONLY and TESTS.extend([('usb busy again', usb, 'USB', 'U', 'busy'), ('refused again', refused, 'WERR', 'W'), ('NTFS refuses', refused, 'WERN', 'P'), ('NTFS forced', forced, 'NTFS', 'N')]); PART += 1; TESTS.insert(4, ('owned OWNR', simple, 'owned', 'OWNR', 'Q', 400))
 if ONLY == ['part1']: TESTS, ONLY = TESTS[:PART], []
 if ONLY == ['part2']: TESTS, ONLY = TESTS[PART:], []
 code = 0

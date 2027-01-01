@@ -75,22 +75,6 @@ index e48188c..aac88f9 100644
                  __leave;
              }
  
-diff --git a/Ext4Fsd/linux.c b/Ext4Fsd/linux.c
-index 71b91e3..64a85e6 100644
---- a/Ext4Fsd/linux.c
-+++ b/Ext4Fsd/linux.c
-@@ -735,6 +735,11 @@ again:
-         ExReleaseResourceLite(&bdev->bd_bh_lock);
- 
-     } __finally {
-+
-+        /* the block could not be read: nobody else knows this bh yet */
-+        if (AbnormalTermination()) {
-+            free_buffer_head(bh);
-+        }
-         ExReleaseResourceLite(&Vcb->BhPinLock);
-     }
- 
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
 index 99ffefd..28d0a09 100644
 --- a/Ext4Fsd/memory.c

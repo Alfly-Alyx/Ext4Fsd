@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: fix, ref: f1a37472b5fbc0ede8e564e5aea3009cf364db0f, patch: fix.patch } ] } }
+    strategy: { matrix: { include: [ { n: next, ref: f9442d15d8d86f077f6275889c06c155a71ba1e6 }, { n: fix, ref: f9442d15d8d86f077f6275889c06c155a71ba1e6, patch: fix.patch }, { n: base, ref: bc1ded8d897a982be7bd207455abacebe7fcbb2a } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,7 +34,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ fix ], part: [ part1, part2 ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: base, part: 'stop,refused' }, { n: base, part: 'stop,refused,refused' }, { n: next, part: 'usb busy,refused' }, { n: fix, part: 'usb busy,refused' } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
