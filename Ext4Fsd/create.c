@@ -518,7 +518,7 @@ Ext2LookupFile (
                         }
 
                         /* set inode attribute */
-                        if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
+                        if (Ext2IsInodeReadOnly(Vcb, &Mcb->Inode)) {
                             SetFlag(Mcb->FileAttr, FILE_ATTRIBUTE_READONLY);
                         }
 
@@ -1229,6 +1229,13 @@ Dissecting:
                     __leave;
                 }
 
+                if (DeleteOnClose && !DirectoryFile &&
+                    IsFlagOn(IrpSp->Parameters.Create.FileAttributes,
+                             FILE_ATTRIBUTE_READONLY)) {
+                    Status = STATUS_CANNOT_DELETE;
+                    __leave;
+                }
+
                 /* allocate inode and construct entry for this file */
                 Status = Ext2CreateInode(
                              IrpContext,
@@ -1428,17 +1435,39 @@ Openit:
             if (BooleanFlagOn(DesiredAccess,  FILE_GENERIC_READ) &&
                 !Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanRead)) {
                 Status = STATUS_ACCESS_DENIED;
-                __leave;
-            }
-            if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
+            } else if (!Ext2CheckFileAccess(Vcb, Mcb, Ext2FileCanWrite)) {
                 if (BooleanFlagOn(DesiredAccess,  FILE_WRITE_DATA | FILE_APPEND_DATA |
                                   FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD)) {
                     Status = STATUS_ACCESS_DENIED;
-                    __leave;
                 } else if (IsFlagOn(Options, FILE_DELETE_ON_CLOSE )) {
                     Status = STATUS_CANNOT_DELETE;
-                    __leave;
                 }
+            }
+
+            /* As in NTFS: the read-only attribute stops writing and deleting,
+               but not for the handle that creates the file. Files can still be
+               created in a read-only directory. */
+            if (NT_SUCCESS(Status) && !bCreated && !OpenTargetDirectory) {
+                if (!IsMcbDirectory(Mcb) && IsMcbReadonly(Ext2InodeMcb(Mcb)) &&
+                    (BooleanFlagOn(DesiredAccess, FILE_WRITE_DATA | FILE_APPEND_DATA |
+                                   FILE_DELETE_CHILD) ||
+                     CreateDisposition == FILE_SUPERSEDE ||
+                     CreateDisposition == FILE_OVERWRITE ||
+                     CreateDisposition == FILE_OVERWRITE_IF)) {
+                    Status = STATUS_ACCESS_DENIED;
+                } else if (DeleteOnClose) {
+                    PEXT2_MCB Name = SymLink ? SymLink : Mcb;
+                    if (IsMcbReadonly(Ext2InodeMcb(Name))) {
+                        Status = STATUS_CANNOT_DELETE;
+                    }
+                }
+            }
+
+            if (!NT_SUCCESS(Status)) {
+                /* not referred yet, it's only the parent */
+                Fcb = NULL;
+                Ext2DerefMcb(Mcb);
+                __leave;
             }
 
             Fcb = Mcb->Fcb;
@@ -2153,6 +2182,13 @@ Ext2CreateInode(
     Inode.i_generation = Parent->Inode->i_generation;
     Inode.i_mode = S_IPERMISSION_MASK &
                    Parent->Inode->i_mode;
+    /* the permission of the owner is the read-only attribute, which isn't
+       inherited from the directory */
+    if (Type == EXT2_FT_REG_FILE && IsFlagOn(FileAttr, FILE_ATTRIBUTE_READONLY)) {
+        Ext2SetOwnerReadOnly(Inode.i_mode);
+    } else {
+        Ext2SetOwnerWritable(Inode.i_mode);
+    }
     if (Type == EXT2_FT_DIR)  {
         Inode.i_mode |= S_IFDIR;
     } else if (Type == EXT2_FT_REG_FILE) {
@@ -2261,6 +2297,11 @@ Ext2SupersedeOrOverWriteFile(
     }
     Ext2SetInodeTime(&CurrentTime, &Fcb->Inode->i_mtime, &Fcb->Inode->i_mtime_extra);
     Ext2SetInodeTime(&CurrentTime, &Fcb->Inode->i_atime, &Fcb->Inode->i_atime_extra);
+    if (IsFlagOn(IoGetCurrentIrpStackLocation(IrpContext->Irp)->Parameters.Create.FileAttributes,
+                 FILE_ATTRIBUTE_READONLY)) {
+        Ext2SetOwnerReadOnly(Fcb->Inode->i_mode);
+        SetFlag(Fcb->Mcb->FileAttr, FILE_ATTRIBUTE_READONLY);
+    }
     Ext2SaveInode(IrpContext, Vcb, Fcb->Inode);
 
     // See if we need to overwrite EA of the file
