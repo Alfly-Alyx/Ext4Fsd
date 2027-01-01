@@ -1411,8 +1411,11 @@ Ext2ReserveBlocks(
     ExAcquireResourceExclusiveLite(&Vcb->MetaBlock, TRUE);
 
     /* The old blocks are only free after the next commit. Meanwhile, data that
-       is still in the cache can need blocks for the extent trees. */
-    if (IsFlagOn(SUPER_BLOCK->s_feature_incompat,
+       is still in the cache can need blocks for the extent trees. The kernel is
+       not refused: BitLocker moves its files to blocks that are free in the
+       bitmap, and would try the same again for ever. */
+    if (IrpContext->Irp->RequestorMode != KernelMode &&
+        IsFlagOn(SUPER_BLOCK->s_feature_incompat,
                  EXT4_FEATURE_INCOMPAT_EXTENTS)) {
         Kept = min(TOTAL_BLOCKS / 50, 4096);
     }
