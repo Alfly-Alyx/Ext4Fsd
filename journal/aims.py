@@ -15,9 +15,10 @@ edit('ext3/htree.c', ('int ext3_is_dir_empty(struct', '#define ext3_bread(icb, d
 edit('write.c', ('                CcCopyWrite(FileObject, &ByteOffset, Length, TRUE, Buffer);', '                if (Ext2Aim(2)) Ext2AimRaise(STATUS_FILE_LOCK_CONFLICT);\n                CcCopyWrite(FileObject, &ByteOffset, Length, TRUE, Buffer);'))
 # 3: no memory to write the metadata to its final place. 4: none to begin a transaction that is larger than the journal. 6: such a transaction, without a failure
 edit('ext3/commit.c', ('    Status = Ext2JournalWritePending(Vcb, !Journal->PendingSuper);', '    Status = Ext2Aim(3) ? STATUS_INSUFFICIENT_RESOURCES : Ext2JournalWritePending(Vcb, !Journal->PendingSuper);'),
-     ('    if (Journal->PendingBlocks + Needed + 1 > Size) {', '    if (Journal->PendingBlocks + Needed + 1 > Size || (Journal->PendingBlocks && (Ext2AimIs(4) || Ext2Aim(6)))) {'),
+     ('    if (Journal->PendingBlocks + Needed + 1 > Size) {', '    if (Journal->PendingBlocks + Needed + 1 > Size || ((Ext2AimIs(4) || Ext2Aim(6)) && (Journal->PendingBlocks ? Ext2AimHit(0) : TRUE))) {'),
      ('Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE);', '(Ext2Aim(4) ? STATUS_INSUFFICIENT_RESOURCES : Ext2JournalWriteSuper(Vcb, FALSE, TRUE, FALSE));'))
-# 5 and 7: the volume must be verified when the memory manager makes a file longer for a section
+#    (the counter 0 tells how often the log still had other transactions then)
+# 5 and 7: the volume must be verified when the memory manager makes a file longer for a section. The lazy writer also sets a size (AdvanceOnly)
 s = '''        /* check Vcb */
         Vcb = (PEXT2_VCB) DeviceObject->DeviceExtension;
         ASSERT(Vcb != NULL);
@@ -26,4 +27,4 @@ s = '''        /* check Vcb */
         if (!IsMounted(Vcb)) {
             Status = STATUS_INVALID_DEVICE_REQUEST;
 '''
-edit('fileinfo.c', (s, '        if (IsFlagOn(Irp->Flags, IRP_PAGING_IO) && Ext2Aim(5)) { Ext2NormalizeAndRaiseStatus(IrpContext, STATUS_CANT_WAIT); }\n        if (IsFlagOn(Irp->Flags, IRP_PAGING_IO) && Ext2Aim(7)) { Ext2NormalizeAndRaiseStatus(IrpContext, STATUS_VERIFY_REQUIRED); }\n' + s))
+edit('fileinfo.c', (s, '        if (IsFlagOn(Irp->Flags, IRP_PAGING_IO) && !IoStackLocation->Parameters.SetFile.AdvanceOnly && Ext2Aim(5)) { Ext2NormalizeAndRaiseStatus(IrpContext, STATUS_CANT_WAIT); }\n        if (IsFlagOn(Irp->Flags, IRP_PAGING_IO) && !IoStackLocation->Parameters.SetFile.AdvanceOnly && Ext2Aim(7)) { Ext2NormalizeAndRaiseStatus(IrpContext, STATUS_VERIFY_REQUIRED); }\n' + s))

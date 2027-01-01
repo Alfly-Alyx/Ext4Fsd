@@ -319,7 +319,7 @@ def mapclose():
 def aimed(model):
     """One chosen failure at a time (aims.h), on a USB key."""
     s = 'AIM' + model[1]; disk(s, model, 900 + int(model[1])); k = plug(s, 'V'); aim = lambda i: do('isdir', 'V:\\aim%d' % i, quiet=True); files = []
-    hits = lambda: ps(r"$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Aims; if ($b) { (1..7 | % { [BitConverter]::ToInt32($b, 4*$_) }) -join ' ' } else { 'none' }")
+    hits = lambda: ps(r"$b=[byte[]](Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Ext2Fsd).Aims; if ($b) { (0..7 | % { [BitConverter]::ToInt32($b, 4*$_) }) -join ' ' } else { 'none' }")
     def put(f, seed, n, mode='keep'):
         r = do('write', 'V:\\' + f.replace('/', '\\'), seed, n, mode, quiet=True)
         if r == 'ok': files.append((f, seed, n)); mode == 'keep' and do('close', 'V:\\' + f.replace('/', '\\'), quiet=True)
@@ -333,12 +333,13 @@ def aimed(model):
     aim(0); rec('1 directory not read ' + s, r); rec('1 names ' + s, ps(r"""(('V:\','file1'),('V:\','file2'),('V:\','x'),('V:\','full'),('V:\big\','p7') | % { $n=$_[1]; "$n=$(@([IO.Directory]::GetFileSystemEntries($_[0]) | ? { $_.EndsWith('\' + $n) }).Count)" }) -join ' '""")); photo(s, '1', files)
     aim(2); rec('2 cache without memory ' + s, put('w1', 60, 5000) + '; then: ' + put('w2', 61, 5000)); aim(0)
     for a, what in ((3, 'final place'), (4, 'larger than the journal'), (6, 'larger, without a failure')):
-        b = [put('b%d-%d' % (a, i), 100 * a + i, 3000 + i) for i in range(6)]; h = hits(); aim(a); r = [put('h%d-%d' % (a, i), 100 * a + 50 + i, 3000 + 400 * i) for i in range(40)]; x = do('flush', 'V', t=90); aim(0); r += [put('i%d-%d' % (a, i), 100 * a + i, 2000 + i) for i in range(5)]
-        rec('%d %s %s' % (a, what, s), 'failures before: %s, now: %s; first %s, then %d of 45 written and flushed, %s; volume: %s' % (h, hits(), set(b), r.count('ok'), [(i, z) for i, z in enumerate(r) if z != 'ok'][:3], x)); photo(s, str(a), files)
-    y = [do('dismount', 'V', t=120) for _ in range(2)]; rec('dismount ' + s, y); photo(s, 'dismounted', files)
+        h = hits(); b = [put('b%d-%d' % (a, i), 100 * a + i, 3000 + i, 'keep' if a == 3 else 'close') for i in range(6)]; aim(a); # closed, so only in the log
+        r = [put('h%d-%d' % (a, i), 100 * a + 50 + i, 3000 + 400 * i) for i in range(40)]; x = do('flush', 'V', t=90); aim(0); r += [put('i%d-%d' % (a, i), 100 * a + i, 2000 + i) for i in range(5)]
+        rec('%d %s %s' % (a, what, s), 'failures (0 to 7) before: %s, now: %s; first %s, then %d of 45 written and flushed, %s; volume: %s' % (h, hits(), set(b), r.count('ok'), [(i, z) for i, z in enumerate(r) if z != 'ok'][:3], x)); photo(s, str(a), files)
+        y = [do('dismount', 'V', t=120) for _ in range(2)]; rec('dismount %d %s' % (a, s), y); photo(s, '%d-dismounted' % a, files) # mounted again by the next case, for the witness
     for a in (7, 5) if NAME == 'aimed' or model == 'E3' else (): # without the correction, the program is expected to hang
         aim(a)
-        try: r = ps(r"""try { [IO.File]::WriteAllBytes('V:\m%d', (New-Object byte[] 5000)); $m = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile('V:\m%d', 'Open', $null, 50000); $m.Dispose(); 'mapped' } catch { "refused: $($_.Exception.InnerException.Message)" }; (Get-Item V:\m%d).Length""" % (a, a, a), 60)
+        try: r = ps(r"""try { [IO.File]::WriteAllBytes('V:\m%d', (New-Object byte[] 5000)); $m = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile('V:\m%d', 'Open', [NullString]::Value, 50000); $m.Dispose(); 'mapped' } catch { "refused: $($_.Exception.InnerException.Message)" }; (Get-Item V:\m%d).Length""" % (a, a, a), 60)
         except Hang as e: rec('%d section %s' % (a, s), 'HANG, %s' % e); screen('hang-%s-%d' % (s, a)); raise SystemExit('the program hangs')
         aim(0); rec('%d section %s' % (a, s), '%s; failures: %s' % (r, hits()))
     rec('dismount ' + s, do('dismount', 'V', t=120)); pull(k); wait_gone('V'); photo(s, 'end', files)
