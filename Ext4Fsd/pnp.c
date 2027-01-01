@@ -146,6 +146,24 @@ Ext2Pnp (IN PEXT2_IRP_CONTEXT IrpContext)
 }
 
 
+/* Dismount the volume and give back the reference of the caller. The lock keeps
+   any other thread from freeing the Vcb in between. */
+static BOOLEAN
+Ext2PnpDismount (
+    PEXT2_IRP_CONTEXT IrpContext,
+    PEXT2_VCB         Vcb
+)
+{
+    BOOLEAN bDeleted;
+
+    ExAcquireResourceExclusiveLite(&Ext2Global->Resource, TRUE);
+    Ext2DerefXcb(&Vcb->ReferenceCount);
+    bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
+    ExReleaseResourceLite(&Ext2Global->Resource);
+
+    return bDeleted;
+}
+
 NTSTATUS
 Ext2PnpQueryRemove (
     PEXT2_IRP_CONTEXT IrpContext,
@@ -155,7 +173,11 @@ Ext2PnpQueryRemove (
     NTSTATUS Status = STATUS_SUCCESS;
     KEVENT   Event;
     BOOLEAN  bDeleted = FALSE;
+    BOOLEAN  Referenced = TRUE;
     BOOLEAN  VcbAcquired = FALSE;
+
+    /* the last file can be closed while the cache is purged */
+    Ext2ReferXcb(&Vcb->ReferenceCount);
 
     __try {
 
@@ -219,7 +241,8 @@ Ext2PnpQueryRemove (
             ASSERT(!VcbAcquired);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2CheckDismount ...\n"));
             Ext2StopWrites(Vcb);
-            bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
+            Referenced = FALSE;
+            bDeleted = Ext2PnpDismount(IrpContext, Vcb);
             DEBUG(DL_PNP, ("Ext2PnpQueryRemove: Ext2FlushVolume bDelted=%xh ...\n", bDeleted));
         }
 
@@ -227,6 +250,10 @@ Ext2PnpQueryRemove (
 
         if (VcbAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);
+        }
+
+        if (Referenced) {
+            Ext2DerefXcb(&Vcb->ReferenceCount);
         }
 
         IrpContext->Irp->IoStatus.Status = Status;
@@ -248,6 +275,10 @@ Ext2PnpRemove (
     NTSTATUS Status = STATUS_SUCCESS;
     KEVENT   Event;
     BOOLEAN  bDeleted;
+    BOOLEAN  Referenced = TRUE;
+
+    /* the last file can be closed while the cache is purged */
+    Ext2ReferXcb(&Vcb->ReferenceCount);
 
     __try {
 
@@ -303,9 +334,14 @@ Ext2PnpRemove (
         Ext2PurgeVolume(Vcb, FALSE);
 
         /* dismount volume */
-        bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        Referenced = FALSE;
+        bDeleted = Ext2PnpDismount(IrpContext, Vcb);
 
     } __finally {
+
+        if (Referenced) {
+            Ext2DerefXcb(&Vcb->ReferenceCount);
+        }
 
         IrpContext->Irp->IoStatus.Status = Status;
         Ext2CompleteRequest(
@@ -327,6 +363,10 @@ Ext2PnpSurpriseRemove (
     NTSTATUS Status;
     KEVENT   Event;
     BOOLEAN  bDeleted;
+    BOOLEAN  Referenced = TRUE;
+
+    /* the last file can be closed while the cache is purged */
+    Ext2ReferXcb(&Vcb->ReferenceCount);
 
     __try {
 
@@ -383,9 +423,14 @@ Ext2PnpSurpriseRemove (
         Ext2PurgeVolume(Vcb, FALSE);
 
         /* dismount volume */
-        bDeleted = Ext2CheckDismount(IrpContext, Vcb, TRUE);
+        Referenced = FALSE;
+        bDeleted = Ext2PnpDismount(IrpContext, Vcb);
 
     } __finally {
+
+        if (Referenced) {
+            Ext2DerefXcb(&Vcb->ReferenceCount);
+        }
 
         IrpContext->Irp->IoStatus.Status = Status;
         Ext2CompleteRequest(
