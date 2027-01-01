@@ -83,6 +83,21 @@ public static class Agent {
     for (int i = 0; i < n; i++) try { File.WriteAllBytes(d + "\\p" + i, b); } catch (Exception e) { if (bad++ == 0) e1 = " first: " + e.Message; } int ms = (int)(DateTime.Now - t).TotalMilliseconds;
     for (int i = 0; i < n; i++) try { if (!Same(File.ReadAllBytes(d + "\\p" + i), b)) throw new Exception("wrong data p" + i); } catch (Exception e) { if (lost++ == 0) e2 = " first: " + e.Message; }
     return n + " files in " + ms + " ms, failed=" + bad + e1 + ", not read back=" + lost + e2 + ", listed=" + Directory.GetFiles(d).Length; }
+  [DllImport("cfgmgr32", CharSet=CharSet.Unicode)] static extern int CM_Locate_DevNodeW(out uint i, string id, uint f);
+  [DllImport("cfgmgr32", CharSet=CharSet.Unicode)] static extern int CM_Query_And_Remove_SubTreeW(uint i, out int why, StringBuilder name, int len, uint f);
+  // the disk refuses some writes: what does each of these requests do with the data which is still in the cache?
+  static string Ask(string how, string l, string f, string id) { int r; uint share = how == "alone" ? 0u : 3u;
+    if (how == "nobuf") { IntPtr h = CreateRaw(f, 0x80000000, 7, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero); if (h == new IntPtr(-1)) return "open " + E(false); IntPtr m = Marshal.AllocHGlobal(8192), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); string o = "open ok, read " + E(ReadRaw(h, b, 4096, out r, IntPtr.Zero)); NtClose(h); return o; }
+    if (how == "remove") { uint i; int why = 0; var s = new StringBuilder(300); int c = CM_Locate_DevNodeW(out i, id, 0); if (c != 0) return "no device " + c; c = CM_Query_And_Remove_SubTreeW(i, out why, s, 300, 1); return c == 0 ? "ACCEPTED" : "refused " + c + " veto " + why + " " + s; }
+    for (int k = 0; ; k++) { string o; using (var v = CreateFileW(@"\\.\" + l + ":", 0xC0000000, share, IntPtr.Zero, 3, 0, IntPtr.Zero)) { if (v.IsInvalid) o = "open " + E(false);
+        else if (how == "direct") { var b = new byte[512]; o = "open ok, read " + E(ReadVol(v, b, 512, out r, IntPtr.Zero)); long p; SetVol(v, 0, out p, 0); o += ", write " + E(WriteVol(v, b, 512, out r, IntPtr.Zero)); }
+        else o = how == "alone" ? "open ok" : Io(v, "lock", 0x90018); }
+      if (k == 20 || !(o.EndsWith(" 5") || o.EndsWith(" 32"))) return o + (k > 0 ? " (try " + (k + 1) + ")" : ""); Thread.Sleep(500); } }
+  [DllImport("kernel32", SetLastError=true, EntryPoint="ReadFile")] static extern bool ReadVol(SafeFileHandle h, byte[] b, int n, out int r, IntPtr o);
+  [DllImport("kernel32", SetLastError=true, EntryPoint="WriteFile")] static extern bool WriteVol(SafeFileHandle h, byte[] b, int n, out int w, IntPtr o);
+  [DllImport("kernel32", SetLastError=true, EntryPoint="SetFilePointerEx")] static extern bool SetVol(SafeFileHandle h, long d, out long p, int how);
+  static string Keep(string how, string l, string f, int seed, int n, string id) { int w; var b = Buf(seed, n); IntPtr h = CreateRaw(f, 0xC0000000, 7, IntPtr.Zero, 2, 0, IntPtr.Zero); if (h == new IntPtr(-1)) return "create " + E(false);
+    string o = "write " + E(WriteRaw(h, b, n, out w, IntPtr.Zero)); NtClose(h); return o + ", " + how + ": " + Ask(how, l, f, id); }
   static string Ps(string b64) { var p = new Process(); p.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64) { UseShellExecute = false, RedirectStandardOutput = true }; p.Start(); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim(); }
   static string Hotplug(string n) { using (var h = CreateFileW(@"\\.\PhysicalDrive" + n, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) { var b = new byte[8]; int r; return DeviceIoControl(h, 0x2D0C14, null, 0, b, 8, out r, IntPtr.Zero) ? "MediaRemovable=" + b[4] + " MediaHotplug=" + b[5] + " DeviceHotplug=" + b[6] : "error " + Marshal.GetLastWin32Error(); } }
   static string Do(string[] a) {
@@ -100,6 +115,8 @@ public static class Agent {
       case "small": return Small(a[1], int.Parse(a[2]));
       case "hotplug": return Hotplug(a[1]);
       case "mix": return Mix(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4] == "open");
+      case "ask": return Ask(a[1], a[2], a[3], a[4]);
+      case "keep": return Keep(a[1], a[2], a[3], int.Parse(a[4]), int.Parse(a[5]), a[6]);
       case "raw": return Raw(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "copy": return Copy(a[1], int.Parse(a[2]), int.Parse(a[3]));
       case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]), a[5] == "nobuf" ? 0x20000000u : 0);
