@@ -244,7 +244,7 @@ try:
     free = [x for x in 'KLMRSTOPQXYZ' if x not in taken]
     for (s, _), l in zip(cuts[:-1], free): scenario('cut ' + s, cut, s, l)
     scenario('disabled OFF4', off, 'OFF4', 'U')
-    scenario('unplug SAS4', uas, 'SAS4', 'V'); scenario('unplug SAS2', uas, 'SAS2', 'W')
+    # unplug not tested: Windows doesn't see the SAS and UAS disks of QEMU, and a usual USB key has no TRIM
     scenario('damaged ERR4', damaged, 'ERR4', 'I'); scenario('damaged CNT4', damaged, 'CNT4', 'J')
     scenario('load LOAD4', load, 'LOAD4', 'N')
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
