@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy: { fail-fast: false, matrix: { include: [ { n: memory, ref: e4594d84f11a91be80de16908a1a0106ce32e043 }, { n: shortage, ref: e4594d84f11a91be80de16908a1a0106ce32e043 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { n: after, ref: 0e6d54cacff1abb09099e2dacb3037fc12d3fc0a }, { n: memory, ref: 0e6d54cacff1abb09099e2dacb3037fc12d3fc0a }, { n: shortage, ref: 0e6d54cacff1abb09099e2dacb3037fc12d3fc0a } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -32,13 +32,15 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 130
-    strategy: { fail-fast: false, matrix: { n: [ memory, shortage ], part: [ 1 ] } }
+    strategy: { fail-fast: false, matrix: { n: [ after, memory, shortage ], part: [ 1 ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: "sys-${{ matrix.n }}", path: journal/sys }
       - if: matrix.n == 'memory' || matrix.n == 'shortage'
         run: rm journal/stall-only
+      - if: matrix.n == 'after'
+        run: rm journal/stall-only; echo REF4 APP3 FUL3 LAT3 HOL3 CUT3 > journal/blocks-only
       - run: sudo -E LIMIT=100 bash run.sh ${{ matrix.n }}
         working-directory: journal
       - uses: actions/upload-artifact@v4

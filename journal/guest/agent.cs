@@ -14,7 +14,7 @@ public static class Agent {
   static string Io(SafeFileHandle h, string n, uint c) { int r; return DeviceIoControl(h, c, null, 0, null, 0, out r, IntPtr.Zero) ? n + " ok" : n + " error " + Marshal.GetLastWin32Error(); }
   static string Flush(string l) { using (var h = Vol(l)) return FlushFileBuffers(h) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
   static string Write(string f, int seed, int n, string mode) { var s = new FileStream(f, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite); try { s.Write(Data(seed, n), 0, n); } catch (Exception) { try { s.Close(); } catch (Exception) { } throw; }
-    if (mode == "keep") { s.Flush(true); lock (open) open[f] = s; } else s.Close(); return "ok"; }
+    if (mode == "keep") { try { s.Flush(true); } catch (Exception) { try { s.Close(); } catch (Exception) { } throw; } lock (open) open[f] = s; } else s.Close(); return "ok"; }
   static string Why(byte[] x, int g, int n) { var y = Data(g, n); int first = 0, zero = 0; while (first < x.Length && first < n && x[first] == y[first]) first++; for (int i = first; i < x.Length; i++) if (x[i] == 0) zero++;
     string old = "no"; for (int k = 12; k <= 120 && old == "no"; k += 12) if (g >= k && x.Length > 0 && Same(x, Data(g - k, x.Length))) old = k + " rounds before"; return "length=" + x.Length + "/" + n + " first difference=" + first + " zeros after=" + zero + " older file=" + old; }
   static string Load(string d, int sec, int nt, bool flushVol) {
@@ -85,7 +85,7 @@ public static class Agent {
       case "delete": File.Delete(a[1]); return File.Exists(a[1]) ? "still there" : "ok";
       case "setea": return SetEa(a[1], a[2], a[3]);
       case "late": { var s = new FileStream(a[1], FileMode.Create, FileAccess.ReadWrite); lock (open) open[a[1]] = s; s.SetLength(long.Parse(a[3]) * 4096); int n = int.Parse(a[4]) * 4096; s.Write(Data(int.Parse(a[2]), n), 0, n); return "ok"; }
-      case "patch": { var s = new FileStream(a[1], FileMode.Open, FileAccess.ReadWrite); lock (open) open[a[1]] = s; s.Position = long.Parse(a[2]); int n = int.Parse(a[4]); s.Write(Data(int.Parse(a[3]), n), 0, n); return "ok"; }
+      case "patch": { var s = new FileStream(a[1], FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 1); lock (open) open[a[1]] = s; s.Position = long.Parse(a[2]); int n = int.Parse(a[4]); s.Write(Data(int.Parse(a[3]), n), 0, n); return "ok"; }
       case "scatter": { var s = new FileStream(a[1], FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 1); lock (open) open[a[1]] = s; long z = long.Parse(a[2]) - 16384; int k = 0; for (long p = 0; p < z; p += 8192, k++) { s.Position = p + 1024 * (k % 5) + 100; s.Write(Data(int.Parse(a[3]) + k, 3000), 0, 3000); } return "ok"; }
       case "sync": { FileStream s; lock (open) { s = open[a[1]]; open.Remove(a[1]); } try { s.Flush(true); if (long.Parse(a[2]) >= 0) s.SetLength(long.Parse(a[2])); return "ok"; } finally { try { s.Close(); } catch (Exception) { } } }
       case "fill": { var t = DateTime.Now; int files = 0, blocks = 0; string e = ""; foreach (int z in new int[] { 64, 8, 1 }) while (true) { try { using (var s = new FileStream(a[1] + files, FileMode.Create)) s.Write(Data(files, z * 4096), 0, z * 4096); files++; blocks += z; } catch (Exception x) { e = x.Message; try { File.Delete(a[1] + files); } catch (Exception) { } break; } } return files + " files, " + blocks + " blocks in " + (int)(DateTime.Now - t).TotalMilliseconds + " ms, then " + e; }
