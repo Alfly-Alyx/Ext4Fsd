@@ -770,11 +770,6 @@ again:
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* the volume isn't verified yet, but it's known to be the same */
-    if (Again) {
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-    }
-
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
@@ -782,7 +777,7 @@ again:
     }
 
     /* A commit must not fail because the device was only reset */
-    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2VerifySameMedia(Vcb)) {
         Again = TRUE;
         goto again;
     }
@@ -815,17 +810,13 @@ again:
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (Again) {
-        SetFlag(IoGetNextIrpStackLocation(Irp)->Flags, SL_OVERRIDE_VERIFY_VOLUME);
-    }
-
     Status = IoCallDriver(Vcb->TargetDeviceObject, Irp);
     if (Status == STATUS_PENDING) {
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
     }
 
-    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2IsSameMedia(Vcb)) {
+    if (Status == STATUS_VERIFY_REQUIRED && !Again && Ext2VerifySameMedia(Vcb)) {
         Again = TRUE;
         goto again;
     }
