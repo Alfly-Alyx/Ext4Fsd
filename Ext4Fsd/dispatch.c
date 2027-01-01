@@ -380,7 +380,9 @@ Ext2BuildRequest (PDEVICE_OBJECT   DeviceObject, PIRP Irp)
 
             if (!IrpContext) {
 
-                Status = STATUS_INSUFFICIENT_RESOURCES;
+                Status = Ext2PagingWriteStatus(
+                             Irp, IoGetCurrentIrpStackLocation(Irp)->MajorFunction ==
+                             IRP_MJ_WRITE, STATUS_INSUFFICIENT_RESOURCES);
                 Irp->IoStatus.Status = Status;
 
                 Ext2CompleteRequest(Irp, TRUE, IO_NO_INCREMENT);

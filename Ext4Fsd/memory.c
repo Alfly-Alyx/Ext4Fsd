@@ -44,7 +44,7 @@ Ext2AllocateIrpContext (IN PDEVICE_OBJECT   DeviceObject,
     irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     IrpContext = (PEXT2_IRP_CONTEXT) (
-                     ExAllocateFromNPagedLookasideList(
+                     Ext2AllocateFromList(
                          &(Ext2Global->Ext2IrpContextLookasideList)));
 
     if (IrpContext == NULL) {
