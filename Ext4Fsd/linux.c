@@ -910,9 +910,19 @@ void mark_buffer_dirty(struct buffer_head *bh)
 int sync_blockdev(struct block_device *bdev)
 {
     PEXT2_VCB Vcb = (PEXT2_VCB) bdev->bd_priv;
+    NTSTATUS  Status;
+
+    /* what could not be written is still in Vcb->Extents */
     Ext2FlushVolume(NULL, Vcb, FALSE);
-    Ext2WriteRemainingMetadata(Vcb);
-    return 0;
+    Status = Ext2WriteRemainingMetadata(Vcb);
+
+    /* The journal can only be marked as empty when the device has written the
+       recovered blocks, and those that it accepted before the mount. */
+    if (NT_SUCCESS(Status)) {
+        Status = Ext2FlushDisk(Vcb);
+    }
+
+    return NT_SUCCESS(Status) ? 0 : -EIO;
 }
 
 /*

@@ -657,6 +657,9 @@ typedef struct _EXT2_JOURNAL {
     LARGE_MCB                   Freed;
     ULONGLONG                   FreedBlocks;
 
+    // Some are missing in Freed, because there was no memory
+    BOOLEAN                     FreedUnknown;
+
     // Modified metadata that left the cache before being committed
     LIST_ENTRY                  Stash[EXT2_JOURNAL_HASH];
     ULONG                       StashCount;
@@ -674,6 +677,15 @@ typedef struct _EXT2_JOURNAL {
     // Asynchronous writes of file data in progress
     LONG                        DataWrites;
     KEVENT                      DataWritten;
+
+    // The disk refused a write or a flush: what it had accepted before could
+    // be lost, so nothing can be committed until the volume is mounted again
+    LONG                        WriteFailed;
+
+    // A change of the metadata could not be written to the cache, because memory
+    // was missing for a long time. Nothing more is committed, and programs that
+    // flush a file get an error.
+    LONG                        ChangeLost;
 
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
@@ -705,6 +717,14 @@ typedef struct _EXT2_JOURNAL {
     struct ext4_super_block    *Super;
     BOOLEAN                     SkipSuper;
     ULONG                       BufferBlocks;
+
+    // A request that is always available, so that a commit can write what is in
+    // the buffers above when there is no memory left
+    PIRP                        Irp;
+    PMDL                        Mdl;
+
+    // Until when a commit tries again if memory is missing
+    ULONGLONG                   Deadline;
 
 } EXT2_JOURNAL, *PEXT2_JOURNAL;
 
@@ -922,6 +942,14 @@ typedef struct _EXT2_VCB {
 #define IsVcbJournaling(Vcb) ((Vcb)->Journal.State != EXT2_JOURNAL_NONE)
 /* Journal.Lock is held shared while blocks are freed or allocated */
 #define IsVcbUsingJournalLock(Vcb) (IsVcbJournaling(Vcb) || (Vcb)->TrimEnabled)
+
+/* Nothing is wrong with the disk, it can be tried again. MmFlushSection does it for
+   the same errors. */
+#define IsMemoryMissing(Status) ((Status) == STATUS_INSUFFICIENT_RESOURCES || \
+                                 (Status) == STATUS_NO_MEMORY || \
+                                 (Status) == STATUS_WORKING_SET_QUOTA || \
+                                 (Status) == STATUS_FILE_LOCK_CONFLICT)
+
 #define IsLazyWriter(Fcb)    ((Fcb)->LazyWriterThread == PsGetCurrentThread())
 //
 // EXT2_FCB File Control Block
@@ -2575,6 +2603,9 @@ Ext2CheckDismount (
     IN BOOLEAN           bForce   );
 
 NTSTATUS
+Ext2JournalPurge (IN PEXT2_VCB Vcb);
+
+NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge);
 
@@ -2886,6 +2917,12 @@ Ext2CheckExtent(
 
 VOID
 Ext2ClearAllExtents(PLARGE_MCB  Zone);
+
+VOID
+Ext2ChangeLost (IN PEXT2_VCB Vcb);
+
+LONG
+Ext2ChangeFilter (IN PEXT2_VCB Vcb, IN NTSTATUS Status);
 
 BOOLEAN
 Ext2AddVcbExtent (
@@ -3289,6 +3326,9 @@ Ext2JournalBeginRequest(IN PEXT2_IRP_CONTEXT IrpContext);
 
 VOID
 Ext2JournalEndRequest(IN PEXT2_VCB Vcb);
+
+BOOLEAN
+Ext2JournalWaitForData(IN PEXT2_VCB Vcb);
 
 VOID
 Ext2JournalDataStart(IN PEXT2_VCB Vcb);

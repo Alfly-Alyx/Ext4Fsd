@@ -197,7 +197,16 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
             /* the owner of the lock can read and write the disk */
             ExReleaseResourceLite(&Vcb->MainResource);
             VcbResourceAcquired = FALSE;
-            Ext2JournalSync(Vcb, TRUE);
+            Status = Ext2JournalSync(Vcb, TRUE);
+
+            if (IsMemoryMissing(Status)) {
+                /* it would not see the last changes */
+                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                VcbResourceAcquired = TRUE;
+                Ext2UnlockVcb(Vcb, IrpSp->FileObject);
+            } else {
+                Status = STATUS_SUCCESS;
+            }
         }
 
     } __finally {
@@ -2734,6 +2743,28 @@ Ext2VerifyVcb (IN PEXT2_IRP_CONTEXT IrpContext,
 
 }
 
+/* Acquire Vcb->MainResource when no commit is in progress. Returns TRUE if
+   Vcb->Journal.Lock was acquired too, to be released by the caller. */
+static BOOLEAN
+Ext2LockVcbAfterCommit (IN PEXT2_VCB Vcb)
+{
+    ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+
+    if (!IsVcbJournaling(Vcb)) {
+        return FALSE;
+    }
+
+    /* don't wait with the Vcb lock held, or it could deadlock */
+    while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
+        ExReleaseResourceLite(&Vcb->MainResource);
+        ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
+        ExReleaseResourceLite(&Vcb->Journal.Lock);
+        ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+    }
+
+    return TRUE;
+}
+
 NTSTATUS
 Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 {
@@ -2742,6 +2773,7 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
     PEXT2_SUPER_BLOCK       ext2_sb = NULL;
     PEXT2_VCB               Vcb = NULL;
     BOOLEAN                 VcbResourceAcquired = FALSE;
+    BOOLEAN                 JournalLocked = FALSE;
     ULONG                   ChangeCount = 0;
     PDEVICE_OBJECT          RealDevice;
 
@@ -2765,10 +2797,14 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ASSERT((Vcb->Identifier.Type == EXT2VCB) &&
                (Vcb->Identifier.Size == sizeof(EXT2_VCB)));
 
-        VcbResourceAcquired =
-            ExAcquireResourceExclusiveLite(
-                &Vcb->MainResource,
-                TRUE );
+        /* If the verify fails, the system mounts the volume again at once. The
+           new Vcb must not recover the journal during a commit of this one. */
+        JournalLocked = Ext2LockVcbAfterCommit(Vcb);
+        VcbResourceAcquired = TRUE;
+
+        if (JournalLocked) {
+            Ext2JournalWaitForData(Vcb);
+        }
 
         /* the flag is set on the real device, there can be filters above it */
         RealDevice = Vcb->Vpb->RealDevice;
@@ -2792,7 +2828,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         /* If the media was taken out, it could have been changed elsewhere
            before it came back. The cached metadata must not be used or written
            then, so it's mounted again like another volume. */
-        if (NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
+        /* After a failed commit, the volume can only be used again when a new Vcb
+           has recovered the journal. */
+        if (!(JournalLocked && Vcb->Journal.State == EXT2_JOURNAL_ABORTED) &&
+                NT_SUCCESS(Status) && ChangeCount == Vcb->ChangeCount &&
                 (ext2_sb->s_magic == EXT2_SUPER_MAGIC) &&
                 (memcmp(ext2_sb->s_uuid, SUPER_BLOCK->s_uuid, 16) == 0) &&
                 (memcmp(ext2_sb->s_volume_name, SUPER_BLOCK->s_volume_name, 16) ==0)) {
@@ -2819,6 +2858,13 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
             /* files still opened must not be written to the new media */
             SetLongFlag(Vcb->Flags, VCB_DEVICE_REMOVED);
+
+            /* The Vcb can't write any more. The purge needs the Fcb locks, that
+               can be held by a thread waiting for Journal.Lock. */
+            if (JournalLocked) {
+                ExReleaseResourceLite(&Vcb->Journal.Lock);
+                JournalLocked = FALSE;
+            }
             Ext2PurgeVolume(Vcb, FALSE);
 
             /* the device gets a new vpb, keep the old one until the Vcb is
@@ -2839,6 +2885,10 @@ Ext2VerifyVolume (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (ext2_sb)
             Ext2FreePool(ext2_sb, EXT2_SB_MAGIC);
+
+        if (JournalLocked) {
+            ExReleaseResourceLite(&Vcb->Journal.Lock);
+        }
 
         if (VcbResourceAcquired) {
             ExReleaseResourceLite(&Vcb->MainResource);
@@ -2928,9 +2978,12 @@ Ext2DismountVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         ExReleaseResourceLite(&Vcb->MainResource);
         VcbResourceAcquired = FALSE;
 
-        Ext2JournalSync(Vcb, FALSE);
-        Ext2PurgeVolume(Vcb, TRUE);
-        Ext2JournalSync(Vcb, TRUE);
+        /* the last changes would be lost if memory is missing */
+        Status = Ext2JournalPurge(Vcb);
+        if (IsMemoryMissing(Status)) {
+            DEBUG(DL_ERR, ( "Ext2Dismount: no memory for the last commit.\n"));
+            __leave;
+        }
         Ext2CheckDismount(IrpContext, Vcb, TRUE);
         Ext2CryptForgetKeys(Vcb, NULL);
 
@@ -2976,20 +3029,8 @@ Ext2CheckDismount (
     ExAcquireResourceExclusiveLite(
         &Ext2Global->Resource, TRUE );
 
-    ExAcquireResourceExclusiveLite(
-        &Vcb->MainResource, TRUE );
-
-    /* another Vcb could use the disk afterwards, so wait for the end of a
-       commit. Don't wait with the Vcb lock held, or it could deadlock. */
-    if (IsVcbJournaling(Vcb)) {
-        while (!ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, FALSE)) {
-            ExReleaseResourceLite(&Vcb->MainResource);
-            ExAcquireResourceExclusiveLite(&Vcb->Journal.Lock, TRUE);
-            ExReleaseResourceLite(&Vcb->Journal.Lock);
-            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
-        }
-        bJournalLocked = TRUE;
-    }
+    /* another Vcb could use the disk afterwards */
+    bJournalLocked = Ext2LockVcbAfterCommit(Vcb);
 
     if (IrpContext && 
         IrpContext->MajorFunction == IRP_MJ_CREATE &&
@@ -3081,6 +3122,30 @@ Ext2CheckDismount (
     return bDeleted;
 }
 
+/* Commit and purge everything before the volume is dismounted. If memory is missing,
+   returns an error and the volume can still be used: nothing was lost. */
+NTSTATUS
+Ext2JournalPurge(IN PEXT2_VCB Vcb)
+{
+    ULONGLONG       Start = KeQueryInterruptTime();
+    NTSTATUS        Status;
+    BOOLEAN         bAgain = FALSE;
+
+    do {
+        Status = Ext2JournalSync(Vcb, bAgain);
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2PurgeVolume(Vcb, TRUE);
+        }
+        if (!IsMemoryMissing(Status)) {
+            Status = Ext2JournalSync(Vcb, TRUE);
+        }
+        bAgain = TRUE;
+    } while (IsMemoryMissing(Status) &&
+             KeQueryInterruptTime() - Start < 10 * 10 * 1000 * 1000);
+
+    return Status;
+}
+
 NTSTATUS
 Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                  IN BOOLEAN  FlushBeforePurge )
@@ -3091,6 +3156,8 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
     BOOLEAN         VcbResourceAcquired = FALSE;
     BOOLEAN         FcbResourceAcquired = FALSE;
     BOOLEAN         gdResourceAcquired = FALSE;
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS        Status = STATUS_SUCCESS;
 
     __try {
 
@@ -3129,7 +3196,10 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
                         &Fcb->MainResource,
                         TRUE )) {
 
-                Ext2PurgeFile(Fcb, FlushBeforePurge);
+                IoStatus.Status = Ext2PurgeFile(Fcb, FlushBeforePurge);
+                if (IsMemoryMissing(IoStatus.Status)) {
+                    Status = IoStatus.Status;
+                }
 
                 if (Fcb->ReferenceCount <= 1) {
                     Fcb->TsDrop.QuadPart = 0;
@@ -3157,7 +3227,18 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
             ExAcquireSharedStarveExclusive(&Vcb->PagingIoResource, TRUE);
             ExReleaseResourceLite(&Vcb->PagingIoResource);
 
-            CcFlushCache(&Vcb->SectionObject, NULL, 0, NULL);
+            CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+
+            /* keep the pages that could not be written. The second error comes from
+               Ext2JournalStash, and the next commit needs these pages. */
+            if (IsMemoryMissing(IoStatus.Status) ||
+                (IsVcbJournaling(Vcb) &&
+                 IoStatus.Status == STATUS_FILE_LOCK_CONFLICT)) {
+                DEBUG(DL_ERR, ( "Ext2PurgeVolume: not purged: %xh\n",
+                                IoStatus.Status));
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                __leave;
+            }
         }
 
         if (Vcb->SectionObject.ImageSectionObject) {
@@ -3185,14 +3266,14 @@ Ext2PurgeVolume (IN PEXT2_VCB Vcb,
         }
     }
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS
 Ext2PurgeFile ( IN PEXT2_FCB Fcb,
                 IN BOOLEAN  FlushBeforePurge )
 {
-    IO_STATUS_BLOCK    IoStatus;
+    IO_STATUS_BLOCK    IoStatus = {0};
 
     ASSERT(Fcb != NULL);
 
@@ -3205,6 +3286,11 @@ Ext2PurgeFile ( IN PEXT2_FCB Fcb,
         ExAcquireSharedStarveExclusive(&Fcb->PagingIoResource, TRUE);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         CcFlushCache(&Fcb->SectionObject, NULL, 0, &IoStatus);
+
+        /* the data would be lost, but it can still be written later */
+        if (IsMemoryMissing(IoStatus.Status)) {
+            return IoStatus.Status;
+        }
         ClearFlag(Fcb->Flags, FCB_FILE_MODIFIED);
     }
 

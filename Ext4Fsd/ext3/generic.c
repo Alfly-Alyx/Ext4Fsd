@@ -713,8 +713,8 @@ errorout:
     return rc;
 }
 
-BOOLEAN
-Ext2SaveInode ( IN PEXT2_IRP_CONTEXT IrpContext,
+static BOOLEAN
+Ext2SaveInodeOnce ( IN PEXT2_IRP_CONTEXT IrpContext,
                 IN PEXT2_VCB Vcb,
                 IN struct inode *Inode)
 {
@@ -757,6 +757,27 @@ Ext2SaveInode ( IN PEXT2_IRP_CONTEXT IrpContext,
     Ext2FreePool(ext4i, EXT2_INODE_MAGIC);
 
 errorout:
+    return rc;
+}
+
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveInode (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN struct inode *Inode
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveInodeOnce(IrpContext, Vcb, Inode);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+
     return rc;
 }
 
@@ -877,8 +898,8 @@ Ext2LoadBlock (IN PEXT2_VCB Vcb,
     return rc; 
 }
 
-BOOLEAN
-Ext2SaveBlock ( IN PEXT2_IRP_CONTEXT    IrpContext,
+static BOOLEAN
+Ext2SaveBlockOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN ULONG                Index,
                 IN PVOID                Buf )
@@ -910,6 +931,27 @@ Ext2SaveBlock ( IN PEXT2_IRP_CONTEXT    IrpContext,
 
         if (bh)
             fini_bh(&bh);
+    }
+
+    return rc;
+}
+
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveBlock (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN ULONG Index, IN PVOID Buf
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveBlockOnce(IrpContext, Vcb, Index, Buf);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
     }
 
     return rc;
@@ -976,8 +1018,8 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
     return rc;
 }
 
-BOOLEAN
-Ext2ZeroBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
+static BOOLEAN
+Ext2ZeroBufferOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN LONGLONG             offset,
                 IN ULONG                size
@@ -1046,8 +1088,29 @@ Ext2ZeroBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
     return rc;
 }
 
+/* A change that is lost must not be committed in part */
 BOOLEAN
-Ext2SaveBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
+Ext2ZeroBuffer (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN LONGLONG offset, IN ULONG size
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2ZeroBufferOnce(IrpContext, Vcb, offset, size);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
+    }
+
+    return rc;
+}
+
+static BOOLEAN
+Ext2SaveBufferOnce ( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PEXT2_VCB            Vcb,
                 IN LONGLONG             offset,
                 IN ULONG                size,
@@ -1108,6 +1171,27 @@ Ext2SaveBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
         if (bh)
             fini_bh(&bh);
 
+    }
+
+    return rc;
+}
+
+/* A change that is lost must not be committed in part */
+BOOLEAN
+Ext2SaveBuffer (
+    IN PEXT2_IRP_CONTEXT IrpContext, IN PEXT2_VCB Vcb, IN LONGLONG offset, IN ULONG size, IN PVOID buf
+)
+{
+    BOOLEAN rc = FALSE;
+
+    __try {
+        rc = Ext2SaveBufferOnce(IrpContext, Vcb, offset, size, buf);
+    } __except (Ext2ChangeFilter(Vcb, GetExceptionCode())) {
+        /* never executed */
+    }
+
+    if (!rc) {
+        Ext2ChangeLost(Vcb);
     }
 
     return rc;

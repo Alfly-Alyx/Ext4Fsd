@@ -642,6 +642,33 @@ Ext2ClearAllExtents(PLARGE_MCB  Zone)
     }
 }
 
+/* A change of the metadata is lost. Stop the journal: after the next mount, the
+   volume is as it was after the last commit, which is complete. */
+VOID
+Ext2ChangeLost (IN PEXT2_VCB Vcb)
+{
+    if (IsVcbReadOnly(Vcb)) {
+        return;
+    }
+
+    if (!InterlockedExchange(&Vcb->Journal.ChangeLost, TRUE)) {
+        DbgPrint("Ext2Fsd: a change of the metadata is lost.\n");
+    }
+    InterlockedExchange(&Vcb->Journal.WriteFailed, TRUE);
+}
+
+/* After another exception, the request is done again when the volume was verified,
+   or the disk has already refused something */
+LONG
+Ext2ChangeFilter (IN PEXT2_VCB Vcb, IN NTSTATUS Status)
+{
+    if (IsMemoryMissing(Status)) {
+        Ext2ChangeLost(Vcb);
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 BOOLEAN
 Ext2AddVcbExtent (
     IN PEXT2_VCB Vcb,
@@ -693,6 +720,11 @@ Again:
 
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
+    } else {
+        /* These blocks would be missing in the next transaction, and the file
+           system would be damaged. So nothing is committed any more until the
+           volume is mounted again. */
+        Ext2ChangeLost(Vcb);
     }
 
     return rc;
@@ -719,6 +751,8 @@ Ext2RemoveVcbExtent (
     Length = (Length >> Vcb->IoUnitBits);
 
 Again:
+
+    rc = TRUE;
 
     __try {
         FsRtlRemoveLargeMcbEntry(
