@@ -193,6 +193,9 @@ def refused(serial, l):
         for i in range(n): arm(serial); r = do('repeat', 'small', l, 20, t=600, quiet=True); do('dismount', l, t=600, quiet=True); arm(serial, 0); do('dismount', l, t=600, quiet=True)
         return r
     measure('refused writes ' + serial, 8, cycle, first=2)
+def forced(serial, l):
+    """Forced dismounts while files are written."""
+    for i in range(6): j = start('load', '%s:\\load%d' % (l, i), 8, 3, 0); time.sleep(3); say(do('dismount', l, t=300)); say(wait(j, 200, 'load around a dismount')); time.sleep(3)
 def counters(): return dict(zip(COUNTERS, (int(x) for x in do('perf', quiet=True).split(','))))
 def kept(serial, l):
     """The volume stays mounted: is there an end to what the driver keeps?"""
@@ -243,7 +246,7 @@ ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(t
 N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, slash=300, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'OWNR', 'Q'), ('NTFS refuses', refused, 'WERN', 'P')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'OWNR', 'Q'), ('NTFS refuses', refused, 'WERN', 'P'), ('NTFS forced', forced, 'NTFS', 'N')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
@@ -259,7 +262,7 @@ try:
             if i in (18, 38, 58): say('no answer, started again'); mon('system_reset') # the first session sometimes stays at the welcome screen
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping'); snap('start')
-    for x in ('EXT4', 'NTFS', 'OWNR'): attach(x, SIZES[x][3])
+    for x in ('NTFS',) if NAME == 'nodrv' else ('EXT4', 'NTFS', 'OWNR'): attach(x, SIZES[x][3])
     for t in TESTS:
         if ONLY and not any(o in t[0] for o in ONLY): continue
         if time.time() - T0 > 85 * 60: rec(t[0], 'NOT DONE, no time left'); continue

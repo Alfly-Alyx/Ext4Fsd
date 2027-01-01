@@ -5,7 +5,7 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
-    strategy: { matrix: { include: [ { n: next, ref: bc1ded8d897a982be7bd207455abacebe7fcbb2a }, { n: old, ref: bc1ded8d897a982be7bd207455abacebe7fcbb2a, patch: fix-old.patch }, { n: fix, ref: test/next, patch: fix.patch } ] } }
+    strategy: { matrix: { include: [ { n: next, ref: test/next } ] } }
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.ref }}" }
@@ -34,11 +34,11 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 115
-    strategy: { fail-fast: false, matrix: { n: [ next, old, fix ], part: [ 'stop,refused' ] } }
+    strategy: { fail-fast: false, matrix: { n: [ nodrv, next ], part: [ 'NTFS refuses,NTFS forced' ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: "sys-${{ matrix.n }}", path: leak/sys }
+        with: { name: "sys-${{ matrix.n == 'nodrv' && 'next' || matrix.n }}", path: leak/sys }
       - run: sudo -E bash run.sh ${{ matrix.n }} '${{ matrix.part }}'
         working-directory: leak
       - uses: actions/upload-artifact@v4
