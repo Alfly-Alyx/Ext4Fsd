@@ -720,6 +720,9 @@ typedef struct _EXT2_TRIM {
     LIST_ENTRY                  Requests;
     ULONGLONG                   Blocks;         /* sum of the requests */
 
+    // Where the volume starts on the disk, 0 if unknown
+    LONGLONG                    Offset;
+
     // Ext2TrimWorker will handle what is added to Pending
     BOOLEAN                     Queued;
     PIO_WORKITEM                WorkItem;
