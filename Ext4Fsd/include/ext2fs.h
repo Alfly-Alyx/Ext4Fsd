@@ -669,6 +669,10 @@ typedef struct _EXT2_JOURNAL {
     LONG                        DataWrites;
     KEVENT                      DataWritten;
 
+    // The disk refused a write or a flush: what it had accepted before could
+    // be lost, so nothing can be committed until the volume is mounted again
+    LONG                        WriteFailed;
+
     // How many times the periodic commit gave up
     ULONG                       BusyCount;
 
@@ -1334,6 +1338,15 @@ Ext2GetUserBuffer (IN PIRP Irp);
 
 
 NTSTATUS
+Ext2CheckMedia (
+    IN PDEVICE_OBJECT   TargetDevice,
+    OUT PULONG          ChangeCount
+);
+
+BOOLEAN
+Ext2IsSameMedia (IN PEXT2_VCB Vcb);
+
+NTSTATUS
 Ext2ReadWriteBlocks(
     IN PEXT2_IRP_CONTEXT IrpContext,
     IN PEXT2_VCB        Vcb,
@@ -1346,7 +1359,8 @@ Ext2ReadSync(
     IN PEXT2_VCB        Vcb,
     IN ULONGLONG        Offset,
     IN ULONG            Length,
-    OUT PVOID           Buffer );
+    OUT PVOID           Buffer,
+    IN BOOLEAN          bVerify );
 
 NTSTATUS
 Ext2WriteSync(
