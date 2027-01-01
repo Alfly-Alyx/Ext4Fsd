@@ -592,8 +592,10 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 Ext2FlushCache(Fcb, &ByteOffset,
                               Length,
                              &Irp->IoStatus );
-                if (!NT_SUCCESS(Irp->IoStatus.Status))
+                if (!NT_SUCCESS(Irp->IoStatus.Status)) {
+                    Status = Irp->IoStatus.Status;
                     __leave;
+                }
                 ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
 
                 if (ExAcquireResourceExclusiveLite(&(Fcb->PagingIoResource), TRUE)) {
@@ -621,6 +623,13 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                         &Fcb->FileLockAnchor,
                         Irp         )) {
                 Status = STATUS_FILE_LOCK_CONFLICT;
+                __leave;
+            }
+
+            /* the disk still has what was there before the lost write */
+            if (Nocache && Ccb != NULL &&
+                Ext2IsStale(Fcb, ByteOffset.QuadPart, Length)) {
+                Status = Fcb->Refused.Status;
                 __leave;
             }
         }
