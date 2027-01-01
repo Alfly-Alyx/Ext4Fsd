@@ -198,6 +198,31 @@ Ext2JournalRetry(
     return TRUE;
 }
 
+/* The same for a read. Any other error is tried again twice: the volume must not
+   become read-only because a single read was refused. */
+static BOOLEAN
+Ext2JournalRetryRead(
+    IN PEXT2_VCB    Vcb,
+    IN NTSTATUS     Status,
+    IN OUT PULONG   Tries
+)
+{
+    if (NT_SUCCESS(Status)) {
+        return FALSE;
+    }
+    if (IsMemoryMissing(Status)) {
+        return Ext2JournalRetry(Vcb, Status);
+    }
+    if (Status == STATUS_VERIFY_REQUIRED ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) || ++*Tries > 2) {
+        return FALSE;
+    }
+
+    Ext2Sleep(50);
+
+    return TRUE;
+}
+
 static NTSTATUS
 Ext2JournalReadCacheOnce(
     IN PEXT2_VCB    Vcb,
@@ -216,10 +241,11 @@ Ext2JournalReadCache(
 )
 {
     NTSTATUS        Status;
+    ULONG           Tries = 0;
 
     do {
         Status = Ext2JournalReadCacheOnce(Vcb, Block, Number, Buffer);
-    } while (Ext2JournalRetry(Vcb, Status));
+    } while (Ext2JournalRetryRead(Vcb, Status, &Tries));
 
     return Status;
 }
@@ -269,10 +295,11 @@ Ext2JournalRead(
 )
 {
     NTSTATUS        Status;
+    ULONG           Tries = 0;
 
     do {
         Status = Ext2ReadSync(Vcb, Offset, Length, Buffer, FALSE);
-    } while (Ext2JournalRetry(Vcb, Status));
+    } while (Ext2JournalRetryRead(Vcb, Status, &Tries));
 
     return Status;
 }
@@ -940,9 +967,13 @@ Ext2JournalWriteCommitBlock(
 }
 
 /* The transaction is larger than the journal. Write it without the journal, but
-   tell e2fsck to check everything if this is interrupted. */
+   tell e2fsck to check everything if this is interrupted. Started is set when the
+   metadata could be half written. */
 static NTSTATUS
-Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
+Ext2JournalWriteOversized(
+    IN PEXT2_VCB    Vcb,
+    OUT PBOOLEAN    Started
+)
 {
     PEXT2_JOURNAL   Journal = &Vcb->Journal;
     __le16          State = Vcb->SuperBlock->s_state;
@@ -960,6 +991,7 @@ Ext2JournalWriteOversized(IN PEXT2_VCB Vcb)
         return Status;
     }
 
+    *Started = TRUE;
     Journal->TailBlocks = 0;
     Vcb->SuperBlock->s_state &= cpu_to_le16(~EXT4_VALID_FS);
     Ext2JournalSaveSuper(Vcb);
@@ -1076,8 +1108,11 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
     Size = Journal->Last - Journal->First;
 
     if (Needed + 1 > Size) {
-        Status = Ext2JournalWriteOversized(Vcb);
-        if (!NT_SUCCESS(Status)) {
+        BOOLEAN Started = FALSE;
+
+        /* it can be tried again if nothing was written */
+        Status = Ext2JournalWriteOversized(Vcb, &Started);
+        if (!NT_SUCCESS(Status) && (Started || Journal->WriteFailed)) {
             Ext2JournalAbort(Vcb, Status);
         }
         return Status;
