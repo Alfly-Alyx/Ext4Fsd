@@ -184,6 +184,17 @@ def share(serial, l, kind):
     for i in range(1, 21): do('write', u + 's%d' % i, i, 7000 * i, 'x', quiet=True); fs.append(('s%d' % i, i, 7000 * i))
     rec('writes in two steps ' + serial, 'counter %s before, %s after' % (old, ps(MDL))); rec('read on the volume ' + serial, ' '.join('%s:%s' % (f, do('read', l + ':\\' + f, s, n, quiet=True)) for f, s, n in fs))
     ps('Remove-SmbShare -Name %s -Force' % serial); end(serial, l, kind, fs)
+def through(serial, l, kind):
+    """A disk that loses its power right after a write to a file opened for write-through: is the file there, with its size and its data?"""
+    attach(serial, l); events(serial + ' before'); fs = []; tot = {}
+    for i in range(20):
+        mode = ('cached', 'nobuf')[i % 2]; part = (5000, 8192)[i % 2]; f = 't%d' % i; time.sleep(6); w = do('append', l + ':\\' + f, 90 + i, 3, part, mode); t = time.time()
+        sh('dmsetup', 'suspend', '--noflush', '--nolockfs', serial); t = time.time() - t; p = W + '/photo'
+        with open('%s/%s.raw' % (W, serial), 'rb') as a, open(p, 'wb') as b: a.seek(MB); b.write(a.read(SIZE * MB))
+        sh('dmsetup', 'resume', serial); rep = 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout; rep and sh('e2fsck', '-y', '-E', 'journal_only', p); x = W + '/x'; open(x, 'wb').close(); sh('debugfs', '-R', 'dump /%s %s' % (f, x), p)
+        got = open(x, 'rb').read(); good = got == data(90 + i, 3 * part); tot.setdefault(mode, []).append(good); rec('round %d %s %s' % (i, mode, serial), '%s, photo %d ms later: %s, e2fsck=%d, replayed=%s' % (w, t * 1000, 'intact' if good else '%d of %d bytes%s' % (len(got), 3 * part, '' if len(got) != 3 * part else ', WRONG DATA'), sh('e2fsck', '-fn', p).returncode, rep))
+        do('oldclose'); fs.append((f, 90 + i, 3 * part))
+    rec('on the disk when the write has returned ' + serial, ', '.join('%s %d of %d' % (m, sum(v), len(v)) for m, v in tot.items())); end(serial, l, kind, fs)
 def hot(serial, l, kind):
     """Forced dismounts while three files are written: nothing may reach the disk afterwards, and the blocks that are written exist already."""
     n = 16 * MB; attach(serial, l); moved = 0
@@ -209,6 +220,8 @@ if NAME == 'n119': LIST = [x for x in LIST if x[0] in ('ECOPY', 'EPROT', 'NPROT'
 if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
 if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N'), ('EHOT', 'ext4', [], hot, 'U'), ('THOT', 'ext3', [], hot, 'V'), ('JHOT', 'ext4-nojournal', [], hot, 'W'), ('NHOT', 'ntfs', [], hot, 'X')]
 if NAME in ('share', 'shareold'): LIST = [('ESHA', 'ext4', [], share, 'R'), ('TSHA', 'ext3', [], share, 'S'), ('NSHA', 'ntfs', [], share, 'N')]
+if NAME in ('thru', 'thruold'): LIST = [('ETHR', 'ext4', [], through, 'R'), ('JTHR', 'ext4-nojournal', [], through, 'S'), ('TTHR', 'ext3', [], through, 'T')]
+if NAME == 'thru': LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']

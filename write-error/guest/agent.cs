@@ -53,6 +53,10 @@ public static class Agent {
         if (view != null) { view.Dispose(); mm.Dispose(); } NtClose(h); } catch (Exception e) { hotBad[id]++; hotErr[id] = e.Message; if (!sig) ready.Signal(); } }); t.IsBackground = true; t.Start(); hot.Add(t); }
     ready.Wait(); Thread.Sleep(2000 + new Random().Next(1000)); string before = string.Join("/", hotOk); var t0 = DateTime.Now; string res; using (var v = Vol(l)) res = Io(v, "dismount", 0x90020); return res + " in " + (int)(DateTime.Now - t0).TotalMilliseconds + " ms, writes before " + before; }
   static string HotStop() { string ok = string.Join("/", hotOk); hotEnd = true; int stuck = 0; foreach (var t in hot) if (!t.Join(60000)) stuck++; return "writes " + ok + ", refused " + string.Join("/", hotBad) + " (" + string.Join("; ", hotErr) + "), stuck " + stuck; }
+  // appends parts to a new file opened for write-through, and leaves it open: what is on the disk at this moment?
+  static string Append(string f, int seed, int parts, int part, uint fl) { kept = CreateRaw(f, 0xC0000000, 3, IntPtr.Zero, 2, 0x80000000 | fl, IntPtr.Zero); if (kept == new IntPtr(-1)) return "create ERROR " + Marshal.GetLastWin32Error();
+    IntPtr m = Marshal.AllocHGlobal(part + 4096), b = new IntPtr((m.ToInt64() + 4095) & ~4095L); var d = Data(seed, parts * part); string o = "";
+    for (int i = 0; i < parts; i++) { int w; Marshal.Copy(d, i * part, b, part); if (!WriteRaw(kept, b, part, out w, IntPtr.Zero)) o += " ERROR " + Marshal.GetLastWin32Error(); } return "written" + o; }
   static string Old(int n) { int w; string o = "old handle: write " + E(WriteRaw(kept, Buf(62, n), n, out w, IntPtr.Zero)); return o + ", flush " + E(FlushRaw(kept)); }
   static string Load(string d, int sec, int nt, bool flushVol) {
     long ops = 0, bad = 0; double worst = 0; var err = new List<string>(); var end = DateTime.Now.AddSeconds(sec); var ts = new List<Thread>();
@@ -87,6 +91,7 @@ public static class Agent {
       case "hotplug": return Hotplug(a[1]);
       case "raw": return Raw(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "copy": return Copy(a[1], int.Parse(a[2]), int.Parse(a[3]));
+      case "append": return Append(a[1], int.Parse(a[2]), int.Parse(a[3]), int.Parse(a[4]), a[5] == "nobuf" ? 0x20000000u : 0);
       case "inval": return Inval(a[1], a[2], int.Parse(a[3]));
       case "hot": return Hot(a[1], int.Parse(a[2]));
       case "hotstop": return HotStop();
