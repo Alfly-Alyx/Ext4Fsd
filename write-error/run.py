@@ -13,7 +13,7 @@ class Hang(Exception): pass
 # ---- disks: MBR, one partition at 1 MiB, some sectors refuse to be written
 import numpy as np
 MB = 1 << 20; SIZE = 256; FILE = 15 * MB
-def data(seed, n): i = np.arange(n, dtype=np.int64); return ((i * 31 + seed * 7 + (i >> 8) * 13 + (i >> 16)) & 255).astype(np.uint8).tobytes()
+def data(seed, n): i = np.arange(n, dtype=np.int64); d = ((i * 31 + seed * 7 + (i >> 8) * 13 + (i >> 16)) & 255).astype(np.uint8).tobytes(); return d if seed < 1000 else bytes(n // 2) + d[n // 2:]  # the first half is a hole
 def disk(serial, kind, zones, sig):
     f = '%s/%s.raw' % (W, serial); p = W + '/fs'; typ = 7  # diskpart gives no letter to 0x83
     if os.path.exists(p): os.remove(p)
@@ -175,6 +175,15 @@ def invalidate(serial, l, kind):
     rec('old ' + serial, do('old', n, t=300)); time.sleep(20); c = io(serial); rec('writes of the old handle ' + serial, '%d, %d KiB' % (c[4] - b[4], (c[6] - b[6]) // 2))
     rec('mounted again ' + serial, do('format', l, t=120) + ', kept ' + do('read', l + ':\\kept', 60, n) + ', new file ' + do('write', l + ':\\new', 63, n, 'keep')); do('close', l + ':\\new')
     rec('old close ' + serial, do('oldclose', t=120)); rec('new file ' + serial, do('read', l + ':\\new', 63, n)); end(serial, l, kind, [('kept', 60, n), ('new', 63, n)])
+MDL = "$v = (Get-ItemProperty HKLM:\\SOFTWARE -EA SilentlyContinue).ExtMdl; if ($v) { $v } else { 0 }"
+def share(serial, l, kind):
+    """Files written through a network share of this computer: the server can write in two steps (IRP_MN_MDL, IRP_MN_COMPLETE)."""
+    attach(serial, l); events(serial + ' before'); rec('share ' + serial, ps("New-SmbShare -Name %s -Path '%s:\\' -FullAccess Everyone -EA Stop | Out-Null; $u = '\\\\127.0.0.1\\%s'; if (!(Test-Path $u)) { net use $u /user:Administrator 'Temp-Vm-Only-1' 2>&1 }; Test-Path $u" % (serial, l, serial), 200)); u = '\\\\127.0.0.1\\%s\\' % serial; fs = []; old = ps(MDL)
+    for i, m in enumerate(('close', 'flush', 'through', 'nobuf')): rec('share %s %s' % (m, serial), do('raw', u + m, 80 + i, FILE, m, t=600)); fs.append((m, 80 + i, FILE))
+    for name, seed, mode in (('hole', 1000, 'hole'), ('plain', 86, 'x')): rec('share %s %s' % (name, serial), do('write', u + name, seed, FILE, mode, t=600)); fs.append((name, seed, FILE))
+    for i in range(1, 21): do('write', u + 's%d' % i, i, 7000 * i, 'x', quiet=True); fs.append(('s%d' % i, i, 7000 * i))
+    rec('writes in two steps ' + serial, 'counter %s before, %s after' % (old, ps(MDL))); rec('read on the volume ' + serial, ' '.join('%s:%s' % (f, do('read', l + ':\\' + f, s, n, quiet=True)) for f, s, n in fs))
+    ps('Remove-SmbShare -Name %s -Force' % serial); end(serial, l, kind, fs)
 def hot(serial, l, kind):
     """Forced dismounts while three files are written: nothing may reach the disk afterwards, and the blocks that are written exist already."""
     n = 16 * MB; attach(serial, l); moved = 0
@@ -199,6 +208,7 @@ if NAME == 'next': LIST = [('EREF', 'ext4', [(0, SIZE * MB)], refuse, 'R')]
 if NAME == 'n119': LIST = [x for x in LIST if x[0] in ('ECOPY', 'EPROT', 'NPROT')]
 if NAME == 'append': LIST = [('EAPP', 'ext4', [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140], append, 'R')]
 if NAME in ('inval', 'invold'): LIST = [('EINV', 'ext4', [], invalidate, 'R'), ('JINV', 'ext4-nojournal', [], invalidate, 'S'), ('TINV', 'ext3', [], invalidate, 'T'), ('NINV', 'ntfs', [], invalidate, 'N'), ('EHOT', 'ext4', [], hot, 'U'), ('THOT', 'ext3', [], hot, 'V'), ('JHOT', 'ext4-nojournal', [], hot, 'W'), ('NHOT', 'ntfs', [], hot, 'X')]
+if NAME in ('share', 'shareold'): LIST = [('ESHA', 'ext4', [], share, 'R'), ('TSHA', 'ext3', [], share, 'S'), ('NSHA', 'ntfs', [], share, 'N')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
