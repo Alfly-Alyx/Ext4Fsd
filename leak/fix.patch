@@ -82,7 +82,7 @@ index bc1574d..2bbefe5 100644
              }
          }
 diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
-index 4b7eb37..7eddd4a 100644
+index c05e90b..1fa7306 100644
 --- a/Ext4Fsd/create.c
 +++ b/Ext4Fsd/create.c
 @@ -1473,15 +1473,18 @@ Openit:
@@ -121,10 +121,10 @@ index 4b7eb37..7eddd4a 100644
          }
      } else {
 diff --git a/Ext4Fsd/fileinfo.c b/Ext4Fsd/fileinfo.c
-index 4b6a115..b597067 100644
+index e615a9f..60ea5ef 100644
 --- a/Ext4Fsd/fileinfo.c
 +++ b/Ext4Fsd/fileinfo.c
-@@ -1606,7 +1606,9 @@ Ext2SetRenameInfo(
+@@ -1607,7 +1607,9 @@ Ext2SetRenameInfo(
              goto errorout;
          }
  
@@ -132,9 +132,9 @@ index 4b6a115..b597067 100644
          TargetMcb = TargetDcb->Mcb;
 +        TargetDcb = NULL;
          FileName = TargetObject->FileName;
+         TargetDcb = NULL;   /* not referred yet, it is searched again below */
      }
- 
-@@ -2002,7 +2004,9 @@ Ext2SetLinkInfo(
+@@ -2029,7 +2031,9 @@ Ext2SetLinkInfo(
              goto errorout;
          }
  
@@ -142,13 +142,13 @@ index 4b6a115..b597067 100644
          TargetMcb = TargetDcb->Mcb;
 +        TargetDcb = NULL;
          FileName = TargetObject->FileName;
+         TargetDcb = NULL;   /* not referred yet, it is searched again below */
      }
- 
 diff --git a/Ext4Fsd/fsctl.c b/Ext4Fsd/fsctl.c
-index 6544f88..9dbd5b6 100644
+index 0820da2..eb5c7f6 100644
 --- a/Ext4Fsd/fsctl.c
 +++ b/Ext4Fsd/fsctl.c
-@@ -832,6 +832,9 @@ Ext2QueryExtentMappings(
+@@ -836,6 +836,9 @@ Ext2QueryExtentMappings(
                           &Extent);
  
              if (!NT_SUCCESS(Status)) {
@@ -159,7 +159,7 @@ index 6544f88..9dbd5b6 100644
              }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index 1c280cc..4012dea 100644
+index 1c280cc..a30d4ee 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -477,6 +477,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
@@ -198,3 +198,54 @@ index 1c280cc..4012dea 100644
      }
  
      wake = IsListEmpty(&Vcb->bd.bd_bh_free);
+@@ -3748,6 +3745,34 @@ again:
+     return 0;
+ }
+ 
++/* The device was removed. The cache manager keeps a file whose last data could not
++   be written, or whose cleanup was interrupted by an error, and this file keeps the
++   Vcb: throw this data away, nobody can write it any more. */
++static VOID
++Ext2PurgeClosedFiles(PEXT2_VCB Vcb)
++{
++    PEXT2_FCB       Fcb;
++    PLIST_ENTRY     Next;
++
++    ExAcquireResourceExclusiveLite(&Vcb->FcbLock, TRUE);
++
++    for (Next = Vcb->FcbList.Flink; Next != &Vcb->FcbList; Next = Next->Flink) {
++
++        Fcb = CONTAINING_RECORD(Next, EXT2_FCB, Next);
++        if (Fcb->OpenHandleCount != 0 || Fcb->ReferenceCount == 0 ||
++            Fcb->SectionObject.DataSectionObject == NULL) {
++            continue;
++        }
++
++        if (ExAcquireResourceExclusiveLite(&Fcb->MainResource, FALSE)) {
++            CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, TRUE);
++            ExReleaseResourceLite(&Fcb->MainResource);
++        }
++    }
++
++    ExReleaseResourceLite(&Vcb->FcbLock);
++}
++
+ /* Reaper thread to release Fcb */
+ VOID
+ Ext2FcbReaperThread(
+@@ -3839,9 +3864,13 @@ Ext2FcbReaperThread(
+ 
+                     Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
+                     Link = Link->Flink;
+-                    if ((!IsMounted(Vcb) || IsDispending(Vcb)) &&
+-                        0 == Vcb->ReferenceCount) {
++                    if (IsMounted(Vcb) && !IsDispending(Vcb)) {
++                        continue;
++                    }
++                    if (0 == Vcb->ReferenceCount) {
+                         Ext2CheckDismount(NULL, Vcb, FALSE);
++                    } else if (IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
++                        Ext2PurgeClosedFiles(Vcb);
+                     }
+                 }
+                 ExReleaseResourceLite(&Ext2Global->Resource);

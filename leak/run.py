@@ -132,10 +132,10 @@ def compare(name, n, s):
     bad = []; zero = (0, 0, 0, 0); least = max(3, n * .2)
     for t in sorted(set(s[1][0]) | set(s[2][0])):
         v = [x[0].get(t, zero) for x in s]; c = [x[0] + x[2] for x in v]; b = [x[1] + x[3] for x in v]
-        if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((b[2] - b[0], '%r +%.1f +%.1f blocks, %+d bytes each time' % (t, (c[1] - c[0]) / n, (c[2] - c[1]) / n, (b[2] - b[0]) // (2 * n))))
+        if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((b[2] - b[0] + (1 << 40) * (re.match('E2|EXT|MDBJ', t) is not None), '%r +%.1f +%.1f blocks, %+d bytes each time' % (t, (c[1] - c[0]) / n, (c[2] - c[1]) / n, (b[2] - b[0]) // (2 * n))))
     for t in COUNTERS:
         c = [x[1].get(t, 0) for x in s]
-        if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((0, 'counter %s %d %d %d' % (t, *c)))
+        if min(c[1] - c[0], c[2] - c[1]) >= least: bad.append((1 << 41, 'counter %s %d %d %d' % (t, *c)))
     tot = [sum(v[1] + v[3] for v in x[0].values()) // 1024 for x in s]
     rec(name, ('GROWS ' + '; '.join(x[1] for x in sorted(bad, reverse=True)[:14]) if bad else 'nothing grows') + ' | whole pool, KiB: %d %d %d | device objects: %d %d %d | driver: %s' % (*tot, *[x[0].get('Devi', zero)[0] + x[0].get('Devi', zero)[2] for x in s], ' '.join('%s=%d' % x for x in s[2][1].items() if x[1])))
 def measure(name, n, cycle, letter=None, first=None, settle=12):
@@ -163,12 +163,13 @@ def usb(serial, l, how, n=8, first=2):
             except Hang: raise
             except Exception as e: k = 'u%d' % nplug; i or say(e) # not mounted
             r = do('luks', l, KEY, 16 * MB, 2, t=200, quiet=True) if how == 'luks' else do('repeat', 'damaged' if how == 'damaged' else 'small', l, 5, t=200, quiet=True)
-            if how == 'busy': start('load', '%s:\\load' % l, 8, 3, 0); time.sleep(3)
+            if how == 'busy': j = start('load', '%s:\\load' % l, 8, 3, 0); time.sleep(3)
             if how == 'open': r = [do('write', f + str(x), 5, 9000, 'keep', quiet=True) for x in range(3)]
             if how == 'refused': arm(serial); r = do('repeat', 'small', l, 5, t=300, quiet=True)
             if how == 'reset':
                 j = start('load', '%s:\\load' % l, 40, 3, 0); time.sleep(3); sh('dmsetup', 'suspend', '--noflush', '--nolockfs', serial); time.sleep(24); sh('dmsetup', 'resume', serial); r = wait(j, 200, 'load around a reset')
-            pull(k); time.sleep(12 if how == 'busy' else 3)
+            pull(k); time.sleep(3)
+            if how == 'busy': r = wait(j, 120, 'load around a removal'); say(r)
             if how == 'open': r = [do('close', f + str(x), quiet=True) for x in range(3)]
             if how == 'refused': arm(serial, 0)
         return r
@@ -235,7 +236,7 @@ ser = socket.socket(socket.AF_UNIX); ser.connect(W + '/ser'); threading.Thread(t
 N = dict(mount=60, denied=200, volshare=500, files=150, absent=300, list=15, ea=150, links=100, unlink=100, io=100, query=150)
 TESTS = [('%s %s' % (op, x), simple, op, x, SIZES[x][3], n) for op, n in N.items() for x in ('EXT4', 'NTFS')]
 if NAME != 'master': TESTS.append(('luks', luks, 'LUKS', 'K'))
-TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
+TESTS += [('damaged ' + x, broken, x, SIZES[x][3]) for x in FIXED if x[0] == 'D']; TESTS += [('refused', refused, 'WERR', 'W'), ('kept', kept, 'EXT4', 'R'), ('clock', clock, 'EXT4', 'R'), ('held', held, 'EXT4', 'R')]; PART = len(TESTS); TESTS += [('usb idle', usb, 'USB', 'U', 'idle'), ('usb busy', usb, 'USB', 'U', 'busy'), ('usb NTFS', usb, 'USBN', 'V', 'idle'), ('usb NTFS busy', usb, 'USBN', 'V', 'busy'), ('usb open', usb, 'USB', 'U', 'open'), ('usb damaged', usb, 'USBG', 'Y', 'damaged'), ('usb reset', usb, 'USBD', 'X', 'reset', 4, 2)]
 if os.path.exists('sys/Ext2Srv.exe'): TESTS += [('service', service), ('manager', manager)]
 TESTS.append(('usb refused', usb, 'USBD', 'X', 'refused', 34, 2)) # 70 removals
 if NAME != 'master': TESTS.insert(-1, ('usb luks', usb, 'USBL', 'Z', 'luks'))
@@ -245,7 +246,9 @@ code = 0
 try:
     for i in range(80):
         try: hello.get(timeout=30); break
-        except queue.Empty: i % 4 or screen('boot-%02d' % i)
+        except queue.Empty:
+            i % 4 or screen('boot-%02d' % i)
+            if i in (18, 38, 58): say('no answer, started again'); mon('system_reset') # the first session sometimes stays at the welcome screen
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping'); snap('start')
     for x in ('EXT4', 'NTFS'): attach(x, SIZES[x][3])
@@ -255,7 +258,8 @@ try:
         scenario(*t)
 except (SystemExit, queue.Empty, Hang) as e: say('END', repr(e)); code = 1
 screen('end')
-try: ps('Stop-Computer -Force', 20)
+try:
+    if not code: ps('Stop-Computer -Force', 20)
 except Exception: pass
 try: q.wait(90)
 except subprocess.TimeoutExpired: mon('quit'); time.sleep(3); q.kill()
