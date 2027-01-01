@@ -776,7 +776,7 @@ Ext2LoadBuffer( IN PEXT2_IRP_CONTEXT    IrpContext,
                 IN PVOID                buf )
 {
     struct buffer_head *bh = NULL;
-    BOOLEAN             rc;
+    BOOLEAN             rc = FALSE;
 
     __try {
 
@@ -2743,6 +2743,9 @@ static int ext4_group_used_meta_blocks(struct super_block *sb,
         struct buffer_head *bh = NULL;
 
         gdp = ext4_get_group_desc(sb, block_group, &bh);
+        if (!gdp)
+            return used_blocks;
+
         if (!ext4_block_in_group(sb, ext4_block_bitmap(sb, gdp),
                                  block_group))
             used_blocks--;
