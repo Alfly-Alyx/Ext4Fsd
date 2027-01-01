@@ -205,6 +205,28 @@ def mark(serial, path, seed, n):
 def replay(serial, l):
     """A copy taken during a load is recovered by the driver itself."""
     photo(serial, 'before-recovery'); k = plug(serial, l); rec('write after recovery ' + serial, do('write', l + ':\\after', 9, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after-recovery', [('after', 9, 5000)] + [(p, s, n) for _, p, s, n in marks.get(serial[1:], [])]); pull(k)
+def diskpart(*c): return ps("%s | Set-Content C:\\t\\v.txt; (diskpart /s C:\\t\\v.txt | Select -Skip 6) -join ' '" % ', '.join("'%s'" % x for x in c), 300)
+def vhdx(name, mb, l):
+    """Does the VHDX file get smaller when the space of deleted files is trimmed ? NTFS is the reference."""
+    f = 'C:\\v\\%s.vhdx' % name; ps("mkdir C:\\v -Force"); say(diskpart('create vdisk file=%s maximum=%d type=expandable' % (f, mb + 2)))
+    size = lambda: int(ps("(Get-Item %s).Length" % f)) >> 20
+    def on(first=False):
+        say(diskpart('select vdisk file=' + f, 'attach vdisk')); time.sleep(3); d = ps("(Get-Disk | ? { $_.Location -eq '%s' }).Number" % f)
+        if first and name != 'ntfs': say('image', do('image', d, 'C:\\t\\%s.bin' % name, t=300))
+        c = ['select disk ' + d, 'online disk noerr', 'attributes disk clear readonly noerr', 'rescan']
+        if first and name == 'ntfs': c += ['create partition primary', 'format fs=ntfs quick']
+        say(diskpart(*c)); time.sleep(3); say(diskpart('select disk ' + d, 'select partition 1', 'remove all noerr', 'assign letter=' + l)); say(do('format', l))
+    def off(): say('dismount', do('dismount', l, t=90)); say(diskpart('select vdisk file=' + f, 'detach vdisk')); time.sleep(2)
+    res = []
+    for i, way in enumerate(('no TRIM', 'deletion', 'whole free space')):
+        ps("fsutil behavior set DisableDeleteNotify %d" % (way != 'deletion')); on(i == 0); time.sleep(7); do('mkdir', l + ':\\f'); n = int(mb * .6 / 6)
+        for j in range(n): do('write', l + ':\\f\\%d' % j, j, 6000000, 'close', quiet=True)
+        do('flush', l, quiet=True); full = size(); ps("Remove-Item %s:\\f\\*" % l); time.sleep(12); do('flush', l); time.sleep(3)
+        if way == 'whole free space':
+            ps("fsutil behavior set DisableDeleteNotify 0"); time.sleep(7)
+            say('TRIM', ps("Optimize-Volume -DriveLetter %s -ReTrim -Verbose 4>&1 | Out-String" % l, 200) if name == 'ntfs' else do('trim', l, 0, 1 << 40))
+        live = size(); off(); res.append('%s: full %d, emptied %d, detached %d' % (way, full, live, size()))
+    ps("fsutil behavior set DisableDeleteNotify 0"); say(diskpart('select vdisk file=' + f, 'compact vdisk')); rec('VHDX in MB, %s' % name, ' | '.join(res) + ' | compacted %d' % size())
 marks = {}
 def journal(serial, l): attach(serial, l); rec('write with a damaged journal', do('write', l + ':\\forbidden', 5, 5000, 'close')); rec('dismount ' + serial, do('dismount', l, t=90)); photo(serial, 'after')
 
@@ -242,11 +264,14 @@ try:
     say('trim', ps("Get-PhysicalDisk | % { $_.SerialNumber + ' ' + $_.MediaType }; fsutil behavior query DisableDeleteNotify"))
     taken = ps("([IO.DriveInfo]::GetDrives() | % { $_.Name[0] }) -join ''"); say('letters in use', taken, '; online disks', ps("(Get-Disk | ? { !$_.IsOffline } | % { $_.SerialNumber }) -join ' '"))
     free = [x for x in 'KLMRSTOPQXYZ' if x not in taken]
-    for (s, _), l in zip(cuts[:-1], free): scenario('cut ' + s, cut, s, l)
-    scenario('disabled OFF4', off, 'OFF4', 'U')
-    # unplug not tested: Windows doesn't see the SAS and UAS disks of QEMU, and a usual USB key has no TRIM
-    scenario('damaged ERR4', damaged, 'ERR4', 'I'); scenario('damaged CNT4', damaged, 'CNT4', 'J')
-    scenario('load LOAD4', load, 'LOAD4', 'N')
+    if NAME.startswith('vhdx'):
+        for (v, mb), l in zip((('ntfs', 1000), ('v4', 1000), ('v3', 1000), ('v1', 480)), free): scenario('vhdx ' + v, vhdx, v, mb, l)
+    else:
+        for (s, _), l in zip(cuts[:-1], free): scenario('cut ' + s, cut, s, l)
+        scenario('disabled OFF4', off, 'OFF4', 'U')
+        # unplug not tested: Windows doesn't see the SAS and UAS disks of QEMU, and a usual USB key has no TRIM
+        scenario('damaged ERR4', damaged, 'ERR4', 'I'); scenario('damaged CNT4', damaged, 'CNT4', 'J')
+        scenario('load LOAD4', load, 'LOAD4', 'N')
 except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
 screen('end')
 try: hold('all')

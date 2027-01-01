@@ -9,9 +9,10 @@ qemu-img convert -f $F -O raw $W/win.vhd $W/win.raw && rm $W/win.vhd || exit 1
 L=$(losetup -fP --show $W/win.raw); P=$(lsblk -bnro NAME,SIZE ${L}p* | sort -k2 -n | tail -1 | cut -d' ' -f1)
 mkdir -p m; ntfs-3g -o remove_hiberfile /dev/$P m || exit 1
 mkdir m/t; cp guest/* sys/Ext2Fsd.sys sys/test.cer m/t/; mkdir -p m/Windows/Panther; cp guest/unattend.xml m/Windows/Panther/; [ -d m/Windows/System32/Sysprep ] && cp guest/unattend.xml m/Windows/System32/Sysprep/
+python3 mkvhd.py m/t
 umount m; losetup -d $L; sync
 fdisk -l $W/win.raw | grep -q "type: gpt" && cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/v.fd
-set +x; python3 -u run.py $1; R=$?; python3 -u cuts.py $1
+set +x; python3 -u run.py $1; R=$?; case $1 in vhdx*) ;; *) python3 -u cuts.py $1;; esac
 L=$(losetup -rfP --show $W/win.raw); ntfs-3g -o ro ${L}p${P##*p} m
 ls -lh m/Windows/MEMORY.DMP && mkdir -p dump && zstd -q -T0 m/Windows/MEMORY.DMP -o dump/MEMORY.DMP.zst; ls -lh dump
 umount m; losetup -d $L; exit $R

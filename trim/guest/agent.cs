@@ -47,6 +47,8 @@ public static class Agent {
   static string Do(string[] a) {
     switch (a[0]) {
       case "ping": return "ok";
+      case "image": using (var h = CreateFileW(@"\\.\PhysicalDrive" + a[1], 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) using (var d = new FileStream(h, FileAccess.ReadWrite, 65536)) using (var f = File.OpenRead(a[2])) {
+          var b = new byte[65544]; int n = 0; while (f.Read(b, 0, 65544) == 65544) { d.Position = BitConverter.ToInt64(b, 0); var c = new byte[65536]; Array.Copy(b, 8, c, 0, 65536); d.Write(c, 0, 65536); n++; } d.Flush(true); return n + " pieces"; }
       case "write": return Write(a[1], int.Parse(a[2]), int.Parse(a[3]), a[4]);
       case "close": { FileStream s; lock (open) { s = open[a[1]]; open.Remove(a[1]); } s.Close(); return "ok"; }
       case "read": return Same(File.ReadAllBytes(a[1]), Data(int.Parse(a[2]), int.Parse(a[3]))) ? "same" : "DIFFERENT";
