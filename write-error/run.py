@@ -213,13 +213,24 @@ def busylock(serial, l, kind):
         for k in range(5): a = time.time(); r = do('volflush', l, t=300); ts.append('%s %.1f s' % (r, time.time() - a))
         a = time.time(); r = do('dismount', l, t=300); rec('round %d %s' % (i, serial), 'flushes: %s; %s in %.1f s; %s' % (', '.join(ts), r, time.time() - a, wait(n, 200, 'load')))
     end(serial, l, kind, [])
+def photo(serial, name, seed, n):
+    """Is the file already on the disk at this moment? Its blocks in KiB, to compare with the refused zones."""
+    sh('dmsetup', 'suspend', '--noflush', '--nolockfs', serial); p = W + '/photo'; x = W + '/x'
+    with open('%s/%s.raw' % (W, serial), 'rb') as a, open(p, 'wb') as b: a.seek(MB); b.write(a.read(SIZE * MB))
+    sh('dmsetup', 'resume', serial); rep = 'needs_recovery' in sh('dumpe2fs', '-h', p).stdout; rep and sh('e2fsck', '-y', '-E', 'journal_only', p); open(x, 'wb').close(); sh('debugfs', '-R', 'dump /%s %s' % (name, x), p)
+    got = np.fromfile(x, np.uint8); want = np.frombuffer(data(seed, n), np.uint8); bl = [int(y) for y in re.findall(r'\d+', sh('debugfs', '-R', 'blocks /' + name, p).stdout)]
+    if len(got) != n: return 'NOT ON THE DISK (size %d)' % len(got)
+    bad = [int(k) for k in np.unique(np.nonzero(got != want)[0] // 4096)]
+    return ('on the disk' if not bad else 'NOT ON THE DISK (%d KiB)' % (4 * len(bad))) + (', blocks %d-%d KiB' % (4 * min(bl), 4 * max(bl)) if bl else '')
 def kept(serial, l, kind):
-    """The disk refuses a part of a file which is still in the cache, when somebody locks the volume, opens it alone, writes to it, opens the file without the cache, or asks for the removal of the disk. It accepts again later: nothing may be lost."""
-    n = attach(serial, l); fs = []; size = 4 * MB; dev = ps("(Get-CimInstance Win32_DiskDrive | ? Index -eq %s).PNPDeviceID" % n, 200)
-    for i, how in enumerate(('lock', 'alone', 'direct', 'nobuf', 'remove')):
-        f = '%s:\\k_%s' % (l, how); arm(serial); rec('%s, refused writes %s' % (how, serial), do('keep', how, l, f, 30 + i, size, dev, t=300)); arm(serial, 0); fs.append(('k_' + how, 30 + i, size))
-        rec('%s, accepted again %s' % (how, serial), do('ask', how, l, f, dev, t=300) + (', file ' + do('read', f, 30 + i, size, t=300) if how != 'remove' else ''))
-    time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
+    """The disk refuses a part of a file which is still in the cache, when somebody locks the volume, opens it alone, writes to it, opens the file without the cache, or asks for the removal of the disk. It accepts again later: nothing may be lost, and what is accepted must be on the disk (but not nobuf)."""
+    n = attach(serial, l); fs = []; size = 4 * MB; wrong = []; dev = ps("(Get-CimInstance Win32_DiskDrive | ? Index -eq %s).PNPDeviceID" % n, 200); events(serial + ' before')
+    for i, how in enumerate(('lock', 'lock', 'lock', 'lock', 'alone', 'alone', 'direct', 'direct', 'nobuf', 'remove')):
+        f = 'k%d_%s' % (i, how); arm(serial); r = do('keep', how, l, '%s:\\%s' % (l, f), 30 + i, size, dev, t=300); a = photo(serial, f, 30 + i, size); arm(serial, 0); fs.append((f, 30 + i, size)); rec('%s, refused writes %s' % (f, serial), r + '; ' + a)
+        q = do('ask', how, l, '%s:\\%s' % (l, f), dev, t=300); b = photo(serial, f, 30 + i, size); rec('%s, accepted again %s' % (f, serial), q + '; ' + b + ('; file ' + do('read', '%s:\\%s' % (l, f), 30 + i, size, t=300) if how != 'remove' else ''))
+        for x, y in ((r.split(': ', 1)[-1], a), (q, b)):
+            if how != 'nobuf' and not re.search('ERROR|error|refused', x) and y.startswith('NOT'): wrong.append(f)
+    rec('accepted before the file was on the disk ' + serial, ' '.join(wrong) or 'never'); time.sleep(3); events(serial + ' end'); check(serial, kind, fs)
 def through(serial, l, kind):
     """A disk that loses its power right after a write to a file opened for write-through: is the file there, with its size and its data?"""
     attach(serial, l); events(serial + ' before'); fs = []; tot = {}
@@ -271,7 +282,7 @@ if NAME in ('share', 'shareold'): LIST = [('ESHA', 'ext4', [], share, 'R'), ('TS
 if NAME in ('thru', 'thruold'): LIST = [('ETHR', 'ext4', [], through, 'R'), ('JTHR', 'ext4-nojournal', [], through, 'S'), ('TTHR', 'ext3', [], through, 'T')]
 if NAME in ('thru', 'thruold'): LIST += [('ESHA', 'ext4', [], share, 'U'), ('TSHA', 'ext3', [], share, 'V'), ('NSHA', 'ntfs', [], share, 'W'), ('EINP', 'ext4', [], inplace, 'H'), ('JINP', 'ext4-nojournal', [], inplace, 'I'), ('TINP', 'ext3', [], inplace, 'J'), ('NINP', 'ntfs', [], inplace, 'K')]
 if NAME == 'strace': LIST = [('ETRA', 'ext4', [], sharetrace, 'R'), ('TTRA', 'ext3', [], sharetrace, 'S'), ('EMIX', 'ext4', [], mixed, 'T'), ('TMIX', 'ext3', [], mixed, 'U'), ('NMIX', 'ntfs', [], mixed, 'V'), ('EBUS', 'ext4', [], busylock, 'W'), ('TBUS', 'ext3', [], busylock, 'H'), ('NBUS', 'ntfs', [], busylock, 'I')]
-if NAME == 'kept': PART = [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140]; LIST = [('EKEP', 'ext4', PART, kept, 'R'), ('TKEP', 'ext3', PART, kept, 'S'), ('JKEP', 'ext4-nojournal', PART, kept, 'T'), ('NKEP', 'ntfs', PART, kept, 'U')]
+if NAME == 'kept': PART = [(m * MB + MB // 2, 65536) for m in range(20, 250) if not 120 <= m <= 140]; LIST = [('EKEP', 'ext4', PART, kept, 'R'), ('TKEP', 'ext3', PART, kept, 'S'), ('JKEP', 'ext4-nojournal', PART, kept, 'T')]
 for i, x in enumerate(LIST): disk(x[0], x[1], x[2], i + 1)
 c = ['qemu-system-x86_64', '-enable-kvm', '-machine', 'pc', '-cpu', 'host,pmu=off', '-smp', '4', '-m', '6G', '-drive', 'if=ide,index=0,format=raw,file=%s/win.raw,cache=unsafe' % W, '-device', 'ich9-ahci,id=ahci0', '-device', 'ich9-ahci,id=ahci1',
      '-nic', 'user,model=e1000e,restrict=on' if NAME.startswith(('thru', 'share', 'strace')) else 'none', '-vga', 'std', '-display', 'none', '-chardev', 'socket,id=ser,path=%s/ser,server=on,wait=off,logfile=%s/serial.log' % (W, OUT), '-serial', 'chardev:ser', '-monitor', 'unix:%s/mon,server,nowait' % W, '-rtc', 'base=localtime']
