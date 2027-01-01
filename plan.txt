@@ -104,3 +104,7 @@ f2 next-fskey1 fskey next write
 f2 next-fswrite fswrite next
 f2 next-fskey2 fskey next write
 f2 next-fskey3 fskey next write
+q1 all-dataloss dataloss all
+q1 all-journaling journal all
+q1 all-churn churn all
+q1 all-repair-limited repair all limited
