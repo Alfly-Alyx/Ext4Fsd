@@ -41,9 +41,9 @@ PSame 'trailing backslash' { param($r) "$([M]::Mv("$r\src\dir\", "$r\rel\dir5\",
 PSame 'removal of renamed links' { param($r) "$([V]::Rd("$r\rel2")) $([M]::Mv("$r\abs", "$r\abs2", 0)) $([V]::Rd("$r\abs2")) $([M]::Mv("$r\jun\", "$r\jun2\", 0)) $([V]::Rd("$r\jun2")) $((Get-ChildItem $r | sort Name | % { $_.Name }) -join ',')" }
 PSame 'rename to the same name' { param($r) $o = foreach ($i in 1..50) { [M]::Mv("$r\real\old1", "$r\real\old1", 0); [M]::Mv("$r\real\sub", "$r\real\sub", 0); [M]::Ln("$r\real\old1", "$r\real\old1") }; "$(($o | select -Unique) -join ',') $((Get-ChildItem $r\real | sort Name | % { $_.Name }) -join ',')" }
 PSame 'directory below itself, new directory' { param($r) mkdir $r\up\a\b\c | Out-Null; [IO.File]::WriteAllText("$r\up\a\f", 'f'); cmd /c "move $r\up\a $r\up\a\b\c\x >nul 2>&1"; $x = $LASTEXITCODE; $m = try { Move-Item $r\up\a $r\up\a\b -EA Stop; 'moved' } catch { 'refused' }; "$x $m $([M]::Mv("$r\up\a\b", "$r\up\b2", 0)) $([M]::Mv("$r\up\a", "$r\up\b2\c\a", 0))" }
-PSame 'directory below itself, other case' { param($r) "$([M]::Mv("$r\up\a", "$($r.ToUpper())\UP\A\B2", 0)) $([M]::Mv("$r\UP", "$r\up\a\x", 0)) $(Test-Path $r\up\a\f)" }
+PSame 'directory below itself, other case' { param($r) "$([M]::Mv("$r\up\b2", "$($r.ToUpper())\UP\B2\C\X", 0)) $([M]::Mv("$r\UP", "$r\up\b2\x", 0)) $(Test-Path $r\up\b2\c\a\f)" }
 PSame 'directory below itself, through links' { param($r) cmd /c "mklink /d $r\srel up\b2 & mklink /d $r\sabs $r\up\b2 & mklink /j $r\sjun $r\up\b2 & mklink /d $r\two sjun" | Out-Null
-  $o = foreach ($l in 'srel', 'sabs', 'sjun', 'two') { [M]::Mv("$r\up", "$r\$l\c\x", 0) }; "$o $(Test-Path $r\up\a\f)" }
+  $o = foreach ($l in 'srel', 'sabs', 'sjun', 'two') { [M]::Mv("$r\up", "$r\$l\c\x", 0) }; "$o $(Test-Path $r\up\b2\c\a\f)" }
 # two moves at the same time, each directory into the other one : one of them at most can succeed
 Add-Type -TypeDefinition @'
 using System; using System.IO; using System.Threading; using System.Runtime.InteropServices;
@@ -53,7 +53,9 @@ public static class X2 { [DllImport("kernel32", SetLastError=true, CharSet=CharS
   if (x && y) both++; else if (x || y) one++; else none++; if (Directory.GetFiles(d, "f*", SearchOption.AllDirectories).Length != 2) lost++; } Last = r + ": one " + one + ", none " + none; return "both " + both + " lost " + lost; } public static string Last; }
 '@
 PSame 'crossed moves' { param($r) mkdir $r\cross | Out-Null; $o = [X2]::Go("$r\cross", 300); Note "crossed $([X2]::Last)"; cmd /c "rd /s /q $r\cross"; "$o $(Test-Path $r\cross)" }
-PSame 'everything is deleted' { param($r) cmd /c "rd /s /q $r"; $x = Test-Path $r; mkdir $r -Force | Out-Null; "$x" }
+PSame 'dead directory link' { param($r) mkdir $r\gone | Out-Null; cmd /c "mklink /d $r\g1 gone & mklink /d $r\g2 gone & rd $r\gone" | Out-Null; "$([V]::Rd("$r\g1")) $(cmd /c "rd $r\g2 2>&1") $(Test-Path $r\g1) $((Get-ChildItem $r | ? Name -like 'g*').Count)" }
+PSame 'rd of a file' { param($r) "$([V]::Rd("$r\src\a")) $(Test-Path $r\src\a)" }
+PSame 'everything is deleted' { param($r) $o = "$(cmd /c "rd /s /q $r 2>&1")"; $x = "$(Test-Path $r) $((Get-ChildItem $r -Force -EA 0 | % { $_.Name }) -join ',') $($o -replace '[CX]:', '')"; cmd /c "rd /s /q $r 2>nul"; mkdir $r -Force | Out-Null; "$x" }
 # links on C: that lead to the ext volume, compared with links that lead to C:
 New 'C:\pt'; New 'X:\pt'; foreach ($r in 'C:\pt', 'X:\pt') { $c = "C:\lk$($r[0])"; if (Test-Path $c) { cmd /c "rd /s /q $c" }; mkdir $c | Out-Null; cmd /c "mklink /d $c\l $r\real & mklink /j $c\j $r\real" | Out-Null }
 foreach ($l in 'l', 'j') { PSame "$l from C:" { param($r) $c = "C:\lk$($r[0])\$l"; cmd /c "move $r\src\a $c\a$l >nul 2>&1"; $x = $LASTEXITCODE; cmd /c "ren $c\a$l r$l"; "$x $([M]::Mv("$c\r$l", "$r\src\a", 0)) $([M]::Ln("$c\h$l", "$r\src\b")) $([M]::Ln("$c\h$l", "$r\src\b"))" } }
