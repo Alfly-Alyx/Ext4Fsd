@@ -1197,6 +1197,9 @@ Ext2CheckMedia (
 BOOLEAN
 Ext2IsSameMedia (IN PEXT2_VCB Vcb);
 
+BOOLEAN
+Ext2VerifySameMedia (IN PEXT2_VCB Vcb);
+
 NTSTATUS
 Ext2ReadWriteBlocks(
     IN PEXT2_IRP_CONTEXT IrpContext,
