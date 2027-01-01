@@ -649,21 +649,15 @@ Ext2ReadFile(IN PEXT2_IRP_CONTEXT IrpContext)
                 }
                 MainResourceAcquired = TRUE;
 
+                /* Only what is read is written. Don't purge anything, as fastfat
+                   does: the rest of the cache can have data that is not on the
+                   disk yet, and an antivirus reads the new files this way. */
                 CcFlushCache(&Fcb->SectionObject,
                              &ByteOffset,
                               Length,
                              &Irp->IoStatus );
                 if (!NT_SUCCESS(Irp->IoStatus.Status))
                     __leave;
-                ClearLongFlag(Fcb->Flags, FCB_FILE_MODIFIED);
-
-                if (ExAcquireResourceExclusiveLite(&(Fcb->PagingIoResource), TRUE)) {
-                    ExReleaseResourceLite(&(Fcb->PagingIoResource));
-                }
-                CcPurgeCacheSection( &Fcb->SectionObject,
-                                     NULL,
-                                     0,
-                                     FALSE );
 
                 ExConvertExclusiveToShared(&Fcb->MainResource);
 
