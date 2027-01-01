@@ -146,7 +146,7 @@ Ext2CheckSuperBlock(IN PEXT2_VCB Vcb)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Status = Ext2ReadSync(Vcb, 0, PAGE_SIZE, Buffer);
+    Status = Ext2ReadSync(Vcb, 0, PAGE_SIZE, Buffer, FALSE);
     if (NT_SUCCESS(Status)) {
         Super = (PEXT2_SUPER_BLOCK)(Buffer + SUPER_BLOCK_OFFSET);
         if (Super->s_magic != SUPER_BLOCK->s_magic ||
@@ -405,7 +405,8 @@ Ext2MoveCopy(IN PEXT2_MOVE Move)
         while (Left > 0) {
 
             Size = min(Left, Move->BufferSize - Filled);
-            Status = Ext2ReadSync(Vcb, Source, Size, Move->Buffer + Filled);
+            Status = Ext2ReadSync(Vcb, Source, Size, Move->Buffer + Filled,
+                                  FALSE);
             if (!NT_SUCCESS(Status)) {
                 return Status;
             }
