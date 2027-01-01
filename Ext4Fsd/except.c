@@ -222,6 +222,18 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
                     ASSERT( RealDevice != NULL );
                 }
 
+                /* forget it, as fastfat does: a pointer left in the thread could
+                   be used again after the device was removed and deleted */
+                IoSetDeviceToVerify( Thread, NULL );
+
+                /* nothing keeps that device. The one which the file was opened
+                   on exists as long as the file. */
+                if (IrpContext->ExceptionCode == STATUS_VERIFY_REQUIRED &&
+                    IrpSp->FileObject != NULL &&
+                    IrpSp->FileObject->DeviceObject != NULL) {
+                    RealDevice = IrpSp->FileObject->DeviceObject;
+                }
+
                 Status =  IrpContext->ExceptionCode;
 
                 if (RealDevice != NULL) {
@@ -279,7 +291,6 @@ Ext2ExceptionHandler (IN PEXT2_IRP_CONTEXT IrpContext)
 
                         IoMarkIrpPending( Irp );
                         IoRaiseHardError( Irp, Vpb, RealDevice );
-                        IoSetDeviceToVerify( Thread, NULL );
                         goto release_context;
                     }
                 }
