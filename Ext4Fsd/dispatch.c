@@ -220,6 +220,17 @@ Ext2DispatchRequest (IN PEXT2_IRP_CONTEXT IrpContext)
     ASSERT((IrpContext->Identifier.Type == EXT2ICX) &&
            (IrpContext->Identifier.Size == sizeof(EXT2_IRP_CONTEXT)));
 
+    /* closing this handle writes the metadata if the device can be unplugged */
+    if ((IrpContext->MajorFunction == IRP_MJ_WRITE ||
+         IrpContext->MajorFunction == IRP_MJ_SET_INFORMATION ||
+         IrpContext->MajorFunction == IRP_MJ_SET_EA ||
+         IrpContext->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL) &&
+        IrpContext->Ccb != NULL &&
+        IrpContext->Ccb->Identifier.Type == EXT2CCB &&
+        !IsFlagOn(IrpContext->Ccb->Flags, CCB_METADATA_MODIFIED)) {
+        SetLongFlag(IrpContext->Ccb->Flags, CCB_METADATA_MODIFIED);
+    }
+
     switch (IrpContext->MajorFunction) {
 
     case IRP_MJ_CREATE:

@@ -1765,6 +1765,11 @@ Openit:
             Ext2DerefMcb(ParentMcb);
         }
 
+        if (NT_SUCCESS(Status) && Ccb != NULL &&
+            Irp->IoStatus.Information != FILE_OPENED) {
+            SetLongFlag(Ccb->Flags, CCB_METADATA_MODIFIED);
+        }
+
         /* cleanup Fcb and Ccb, Mcb if necessary */
         if (!NT_SUCCESS(Status)) {
 
