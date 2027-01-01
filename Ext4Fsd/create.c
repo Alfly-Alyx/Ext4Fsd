@@ -1369,8 +1369,14 @@ Dissecting:
 
             } else {
 
-                if (DirectoryFile) {
-                    Status = STATUS_NOT_A_DIRECTORY;;
+                /* ext doesn't tell whether a link without a target led to a
+                   directory: RemoveDirectory must be able to open it. "rd /s"
+                   left the links whose target it had just deleted. */
+                if (DirectoryFile &&
+                    !(OpenReparsePoint && CreateDisposition == FILE_OPEN &&
+                      IsInodeSymLink(&Mcb->Inode) &&
+                      (!IsMcbSymLink(Mcb) || IsFileDeleted(Mcb->Target)))) {
+                    Status = STATUS_NOT_A_DIRECTORY;
                     Ext2DerefMcb(Mcb);
                     __leave;
                 }
