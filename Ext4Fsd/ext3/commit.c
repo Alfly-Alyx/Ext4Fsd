@@ -802,21 +802,6 @@ Ext2JournalWaitForData(IN PEXT2_VCB Vcb)
     return (Journal->DataWrites == 0);
 }
 
-/* A removable disk can be changed without any refused request, for example if
-   another volume of the same disk was verified in the meantime. Nothing may be
-   written to the new one. */
-static BOOLEAN
-Ext2JournalIsSameMedia(IN PEXT2_VCB Vcb)
-{
-    if (!IsFlagOn(Vcb->Flags, VCB_REMOVABLE_MEDIA) || Ext2IsSameMedia(Vcb)) {
-        return TRUE;
-    }
-
-    SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
-
-    return FALSE;
-}
-
 /* Commit everything that was modified. Journal.Lock must be held exclusive. */
 static NTSTATUS
 Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
@@ -855,7 +840,8 @@ Ext2JournalCommitAll(IN PEXT2_VCB Vcb)
         return STATUS_IO_TIMEOUT;
     }
 
-    if (!Ext2JournalIsSameMedia(Vcb)) {
+    /* nothing may be written to another media */
+    if (Ext2IsNewMedia(Vcb, FALSE)) {
         return STATUS_VERIFY_REQUIRED;
     }
 
@@ -967,7 +953,8 @@ Ext2JournalDeactivate(IN PEXT2_VCB Vcb)
         return STATUS_VOLUME_DISMOUNTED;
     }
 
-    if (!Ext2JournalIsSameMedia(Vcb)) {
+    /* nothing may be written to another media */
+    if (Ext2IsNewMedia(Vcb, FALSE)) {
         return STATUS_VERIFY_REQUIRED;
     }
 

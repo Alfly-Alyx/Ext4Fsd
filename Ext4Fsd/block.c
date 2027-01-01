@@ -148,7 +148,59 @@ Ext2IsSameMedia (IN PEXT2_VCB Vcb)
     return TRUE;
 }
 
-/* The same for a write or a flush that will be done again. The disk driver would
+/* Mark the volume to be verified, or remove the mark. The device can already
+   belong to another Vcb, when its media was changed. */
+VOID
+Ext2MarkVerify (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bVerify
+)
+{
+    PDEVICE_OBJECT  RealDevice = Vcb->Vpb->RealDevice;
+    KIRQL           Irql;
+
+    IoAcquireVpbSpinLock(&Irql);
+    if (Vcb->Vpb == RealDevice->Vpb) {
+        if (bVerify) {
+            SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        } else {
+            ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        }
+    }
+    IoReleaseVpbSpinLock(Irql);
+}
+
+/* Was the media changed without any refused request? It's possible for example
+   if another volume of the same disk was verified since. An error doesn't mean
+   a change, and the next request will get it too. With bRecently, the device
+   isn't asked more than every 200 ms. */
+BOOLEAN
+Ext2IsNewMedia (
+    IN PEXT2_VCB    Vcb,
+    IN BOOLEAN      bRecently
+)
+{
+    ULONGLONG   Now = KeQueryInterruptTime();
+    ULONG       ChangeCount = 0;
+
+    if (!IsFlagOn(Vcb->Flags, VCB_REMOVABLE_MEDIA) ||
+        IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) || !IsMounted(Vcb) ||
+        (bRecently && Now - Vcb->MediaChecked < 200 * 10 * 1000)) {
+        return FALSE;
+    }
+
+    if (NT_SUCCESS(Ext2CheckMedia(Vcb->TargetDeviceObject, &ChangeCount)) &&
+        ChangeCount != Vcb->ChangeCount) {
+        Ext2MarkVerify(Vcb, TRUE);
+        return TRUE;
+    }
+
+    Vcb->MediaChecked = Now;
+
+    return FALSE;
+}
+
+/* The same as Ext2IsSameMedia for a write or a flush that will be done again. The disk driver would
    not refuse it if the media is changed just now and the request had the flag
    SL_OVERRIDE_VERIFY_VOLUME, and it would go to the new media. So the volume is
    marked as verified instead: a change that this function doesn't see marks it
@@ -156,19 +208,17 @@ Ext2IsSameMedia (IN PEXT2_VCB Vcb)
 BOOLEAN
 Ext2VerifySameMedia (IN PEXT2_VCB Vcb)
 {
-    PDEVICE_OBJECT  RealDevice = Vcb->Vpb->RealDevice;
-
     /* After a failed commit, the volume has to be mounted again. The mark must
        stay until then. */
     if (IsFlagOn(Vcb->Flags, VCB_READ_ONLY) || !Ext2IsSameMedia(Vcb)) {
         return FALSE;
     }
 
-    ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+    Ext2MarkVerify(Vcb, FALSE);
 
     /* was it changed before the mark was cleared? */
     if (!Ext2IsSameMedia(Vcb)) {
-        SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+        Ext2MarkVerify(Vcb, TRUE);
         return FALSE;
     }
 
@@ -610,6 +660,11 @@ Ext2ReadWriteBlocks(
     )
 {
     NTSTATUS    Status;
+
+    if (IrpContext->MajorFunction != IRP_MJ_READ && Ext2CanIWait() &&
+        Ext2IsNewMedia(Vcb, TRUE)) {
+        return STATUS_VERIFY_REQUIRED;
+    }
 
     Status = Ext2SubmitBlocks(IrpContext, Vcb, Chain, Length);
 
