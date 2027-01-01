@@ -369,6 +369,7 @@ else:
     if NAME in ('tails', 'mapold'): sata = [('TSA4', 'E4'), ('TSA3', 'E3'), ('NTFSA', 'NT')]
     cuts = [('CUT4', 'E4'), ('CUT3', 'E3'), ('CUTC', 'E4'), ('CUTK', 'E4')]; keys = [('CUK4', 'E4'), ('CUK3', 'E3')] if NAME == 'tails' else []
     if keys or NAME in ('aimed', 'aimold'): cuts = []
+    if NAME == 'pulls': cuts = []; usb = [u for u in usb if u[0][:3] != 'DIR']; sata = [('FIX4', 'E4'), ('FIX3', 'E3')]
     mkfs = {'CUTC': ['-b', '4096', '-O', 'metadata_csum,64bit'], 'CUTK': ['-b', '1024', '-O', 'metadata_csum']}
     for i, (s, m) in enumerate(usb + sata + cuts + keys): disk(s, m, i + 1)
     for s, o in mkfs.items() if cuts else ():
@@ -398,6 +399,14 @@ try:
         except queue.Empty: i % 4 or screen('boot-%02d' % i)
     else: raise SystemExit('Windows did not start')
     time.sleep(10); do('ping')
+    if NAME == 'pulls':   # files closed on a key or a fixed disk, and a key that is unplugged while it is written
+        for s, l in (('FIX4', 'P'), ('FIX3', 'Q')): scenario('fixed ' + s, fixed, s, l)
+        for s, l in (('KEY4', 'K'), ('KEY3', 'L'), ('KEY2', 'M')): scenario('key ' + s, key, s, l)
+        scenario('repeated unplugs', rounds, [('RND4', 'R'), ('RND3', 'S'), ('RND2', 'T')], 6)
+        for i in range(30):
+            for s, m, l in (('BSY2', 'E2', 'W'), ('BSY4', 'E4', 'U'), ('BSY3', 'E3', 'V'))[:1 if i % 6 else 3]:
+                if resets < 2 and time.time() - T0 < 3000: disk(s, m, {'BSY4': 7, 'BSY3': 8, 'BSY2': 9}[s]); scenario('unplug %d while writing %s' % (i + 1, s), busy, s, l)
+        raise SystemExit('done')
     if NAME == 'swaps': scenario('swaps', swap, 'qdqdqd'); raise SystemExit('end of the short run')
     if NAME in ('aimed', 'aimold'): [scenario('aimed ' + m, aimed, m) for m in ('E4', 'E3')]; raise SystemExit('end of the short run')
     if NAME == 'mapold': scenario('maps', maps); raise SystemExit('end of the short run')
@@ -427,7 +436,10 @@ try:
         for s, l in (('DIR4', 'H'), ('DIR3', 'I'), ('DIR2', 'Y')): scenario('folders ' + s, folder, s, l)
         for s, l in (('LOAD4', 'N'), ('LOAD3', 'O')): scenario('load ' + s, load, s, l)
         scenario('pauses', stall, 12)
-except (SystemExit, queue.Empty) as e: say('END', repr(e)); code = 1
+except (SystemExit, queue.Empty) as e:
+    say('END', repr(e)); code = 1
+    # ext2 has no journal: e2fsck can have something to repair after an unplug in the middle of a write; on a fixed disk, the last file can be missing
+    if str(e) == 'done': code = int(any(re.search('HANG|STOPPED|wrong=[1-9]|stuck threads=[1-9]', str(b)) or 'e2fsck=' in str(b) and 'e2fsck=0' not in str(b) and 'BSY2 1-' not in a or 'photo' in a and 'FIX' not in a and re.search(r'=absent|=wrong', str(b)) for a, b in results))
 screen('end')
 try: ps('Stop-Computer -Force', 20)
 except Exception: pass
