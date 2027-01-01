@@ -50,10 +50,10 @@ index 44230aa..9cef197 100644
      _endthread();
  }
 diff --git a/Ext4Fsd/create.c b/Ext4Fsd/create.c
-index a3b229d..1478f26 100644
+index 75e6a6f..a076f85 100644
 --- a/Ext4Fsd/create.c
 +++ b/Ext4Fsd/create.c
-@@ -2077,6 +2077,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
+@@ -2080,6 +2080,7 @@ Ext2CreateVolume(PEXT2_IRP_CONTEXT IrpContext, PEXT2_VCB Vcb)
                                       &(Vcb->ShareAccess), TRUE);
  
          if (!NT_SUCCESS(Status)) {
@@ -62,7 +62,7 @@ index a3b229d..1478f26 100644
          }
      } else {
 diff --git a/Ext4Fsd/fsctl.c b/Ext4Fsd/fsctl.c
-index 5fc2d5e..fcce520 100644
+index 87ed7f4..21680bb 100644
 --- a/Ext4Fsd/fsctl.c
 +++ b/Ext4Fsd/fsctl.c
 @@ -868,6 +868,9 @@ Ext2QueryExtentMappings(
@@ -92,7 +92,7 @@ index 71b91e3..64a85e6 100644
      }
  
 diff --git a/Ext4Fsd/memory.c b/Ext4Fsd/memory.c
-index eaa7512..2e39524 100644
+index eaa7512..de72794 100644
 --- a/Ext4Fsd/memory.c
 +++ b/Ext4Fsd/memory.c
 @@ -493,6 +493,7 @@ struct dentry *Ext2BuildEntry(PEXT2_VCB Vcb, PEXT2_MCB Dcb, PUNICODE_STRING File
@@ -173,7 +173,7 @@ index eaa7512..2e39524 100644
          }
  
          Ext2UnlinkFcb(Fcb);
-@@ -3815,18 +3808,62 @@ again:
+@@ -3815,18 +3808,75 @@ again:
          }
      }
  
@@ -223,18 +223,31 @@ index eaa7512..2e39524 100644
 +}
 +
 +/* Throw their data away, nobody can write it any more. That can wait for the cache
-+   manager: the locks of the driver and of the volume must not be held. */
++   manager: the locks of the driver and of the volume must not be held. An offset and
++   a length are given, otherwise it would wait as long as a page is locked in memory:
++   such a file is tried again the next time. */
 +static VOID
 +Ext2PurgeClosedFiles(PEXT2_FCB *Files, ULONG Count)
 +{
 +    PEXT2_FCB       Fcb;
++    LARGE_INTEGER   Offset;
++    LONGLONG        Size;
 +
 +    while (Count > 0) {
 +
 +        Fcb = Files[--Count];
 +        if (ExAcquireResourceExclusiveLite(&Fcb->MainResource, FALSE)) {
 +            if (Fcb->OpenHandleCount == 0) {
-+                CcPurgeCacheSection(&Fcb->SectionObject, NULL, 0, TRUE);
++                Size = max(Fcb->Header.AllocationSize.QuadPart,
++                           Fcb->Header.FileSize.QuadPart);
++                for (Offset.QuadPart = 0;
++                     CcPurgeCacheSection(&Fcb->SectionObject, &Offset,
++                                         0x40000000, TRUE);
++                     Offset.QuadPart += 0x40000000) {
++                    if (Offset.QuadPart + 0x40000000 >= Size) {
++                        break;
++                    }
++                }
 +            }
 +            ExReleaseResourceLite(&Fcb->MainResource);
 +        }
@@ -243,7 +256,7 @@ index eaa7512..2e39524 100644
  }
  
  /* Reaper thread to release Fcb */
-@@ -3839,6 +3876,8 @@ Ext2FcbReaperThread(
+@@ -3839,6 +3889,8 @@ Ext2FcbReaperThread(
      PEXT2_VCB       Vcb = NULL;
      LIST_ENTRY      List, *Link;
      LARGE_INTEGER   Timeout;
@@ -252,7 +265,7 @@ index eaa7512..2e39524 100644
  
      BOOLEAN         GlobalAcquired = FALSE;
      BOOLEAN         DidNothing = FALSE;
-@@ -3862,8 +3901,6 @@ Ext2FcbReaperThread(
+@@ -3862,8 +3914,6 @@ Ext2FcbReaperThread(
              } else if (NonWait) {
                  Timeout.QuadPart = (LONGLONG)-10*1000*100;
                  NonWait = FALSE;
@@ -261,7 +274,7 @@ index eaa7512..2e39524 100644
              } else {
                  Timeout.QuadPart = (LONGLONG)-10*1000*1000*20; /* 20 seconds */
              }
-@@ -3889,7 +3926,9 @@ Ext2FcbReaperThread(
+@@ -3889,7 +3939,9 @@ Ext2FcbReaperThread(
                   Link  = Link->Flink ) {
  
                  Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
@@ -272,7 +285,7 @@ index eaa7512..2e39524 100644
                  if (!IsMounted(Vcb) || IsDispending(Vcb)) {
                      Pending = TRUE;
                  }
-@@ -3920,13 +3959,19 @@ Ext2FcbReaperThread(
+@@ -3920,13 +3972,19 @@ Ext2FcbReaperThread(
  
                      Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
                      Link = Link->Flink;
