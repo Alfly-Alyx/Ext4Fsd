@@ -1406,6 +1406,7 @@ typedef struct _EXT2_FILLDIR_CONTEXT {
 
 int Ext2CheckInodeAccess(PEXT2_VCB Vcb, struct inode *in, int attempt);
 int Ext2CheckFileAccess (PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt);
+BOOLEAN Ext2IsInodeReadOnly(PEXT2_VCB Vcb, struct inode *in);
 
 //
 // bitlocker.c

@@ -52,3 +52,15 @@ int Ext2CheckFileAccess(PEXT2_VCB Vcb, PEXT2_MCB Mcb, int attempt)
 {
     return Ext2CheckInodeAccess(Vcb, &Mcb->Inode, attempt);
 }
+
+/* Is it shown with the read-only attribute ? For a file, the attribute is the
+   write permission of it's owner. For a directory it has an other meaning in
+   Windows, files can be created in it, so it isn't made of the permissions. */
+BOOLEAN Ext2IsInodeReadOnly(PEXT2_VCB Vcb, struct inode *in)
+{
+    if (S_ISREG(in->i_mode) && !Ext2IsOwnerWritable(in->i_mode)) {
+        return TRUE;
+    }
+
+    return !Ext2CheckInodeAccess(Vcb, in, Ext2FileCanWrite);
+}

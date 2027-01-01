@@ -217,7 +217,7 @@ Ext2ProcessEntry(
             FileAttributes = FILE_ATTRIBUTE_NORMAL;
         }
 
-        if (!Ext2CheckInodeAccess(Vcb, &Inode, Ext2FileCanWrite)) {
+        if (Ext2IsInodeReadOnly(Vcb, &Inode)) {
             SetFlag(FileAttributes, FILE_ATTRIBUTE_READONLY);
         }
     }

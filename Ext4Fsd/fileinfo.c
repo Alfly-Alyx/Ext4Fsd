@@ -833,7 +833,11 @@ Ext2SetFileInformation (IN PEXT2_IRP_CONTEXT IrpContext)
                 NotifyFilter |= FILE_NOTIFY_CHANGE_ATTRIBUTES;
 
                 if (IsFlagOn(FBI->FileAttributes, FILE_ATTRIBUTE_READONLY)) {
-                    Ext2SetOwnerReadOnly(Inode->i_mode);
+                    /* files can be created in a read-only directory, which Linux
+                       would refuse to the owner */
+                    if (!bIsDirectory) {
+                        Ext2SetOwnerReadOnly(Inode->i_mode);
+                    }
                 } else {
                     Ext2SetOwnerWritable(Inode->i_mode);
                 }
@@ -1495,6 +1499,7 @@ Ext2SetDispositionInfo(
     PIO_STACK_LOCATION IrpSp;
     NTSTATUS status = STATUS_SUCCESS;
     PEXT2_MCB  Mcb = Fcb->Mcb;
+    PEXT2_MCB  NameMcb = Ccb->SymLink ? Ccb->SymLink : Mcb;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -1504,6 +1509,10 @@ Ext2SetDispositionInfo(
 
         DEBUG(DL_INF, ( "Ext2SetDispositionInformation: Removing %wZ.\n",
                         &Mcb->FullName));
+
+        if (IsMcbReadonly(Ext2InodeMcb(NameMcb))) {
+            return STATUS_CANNOT_DELETE;
+        }
 
         if (Ccb->SymLink) {
             /* the link was followed, but only the link is to be deleted:
@@ -1777,7 +1786,8 @@ Ext2SetRenameInfo(
             }
 
             /* also for the kernel: a filter can send the request of a program again */
-            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE) ||
+                IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
@@ -2175,7 +2185,8 @@ Ext2SetLinkInfo(
             }
 
             /* also for the kernel: a filter can send the request of a program again */
-            if (Ext2IsBitLockerFile(ExistingMcb, TRUE)) {
+            if (Ext2IsBitLockerFile(ExistingMcb, TRUE) ||
+                IsMcbReadonly(Ext2InodeMcb(ExistingMcb))) {
                 Status = STATUS_ACCESS_DENIED;
                 goto errorout;
             }
